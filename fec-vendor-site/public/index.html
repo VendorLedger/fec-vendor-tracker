@@ -60,6 +60,8 @@
   .src.fec { background: var(--accent-bg); color: var(--accent); border: 1px solid #b9c6db; }
   .src.irs { background: #fdf0d8; color: #8a5300; border: 1px solid #e9c98c; }
   .total.irs { background: #fdf0d8; color: #8a5300; }
+  .src.npo { background: #efe7fb; color: #5b2c9e; border: 1px solid #cdb6ef; }
+  .total.npo { background: #efe7fb; color: #5b2c9e; }
   .note { color: var(--muted); font-size: 14px; margin: 4px 0 10px; }
   .err { color: var(--oppose); }
   details.key { margin-top: 10px; color: var(--muted); font-size: 14px; }
@@ -93,7 +95,7 @@
 <body>
 <main>
   <h1>Outside Spending Lookup</h1>
-  <p class="sub">See what super PACs and other outside groups spent in federal elections, and who they paid. Data from the FEC <span class="src fec">FEC</span>, plus IRS reports from 527 groups <span class="src irs">IRS</span> when you tick that box.</p>
+  <p class="sub">See what super PACs and other outside groups spent in federal elections, and who they paid. Data from the FEC <span class="src fec">FEC</span>, plus IRS reports from 527 groups <span class="src irs">IRS</span> and nonprofits <span class="src npo">990</span> when you tick those boxes.</p>
 
   <div class="card">
     <div class="tabs" id="tabs">
@@ -114,6 +116,7 @@
         <label><input type="checkbox" id="whoOutside" checked> Outside groups</label>
         <label><input type="checkbox" id="whoParty" checked> Party committees</label>
         <label title="Political groups that report to the IRS on Form 8872 instead of the FEC, mostly for state and local races"><input type="checkbox" id="whoIrs"> 527 groups <span class="src irs">IRS</span></label>
+        <label title="Nonprofits that did political activity (such as 501(c)(4) groups and unions): their top paid contractors from IRS Form 990"><input type="checkbox" id="whoNpo"> Nonprofits <span class="src npo">990</span></label>
       </span>
       <select id="side" hidden>
         <option value="dem" selected>Democratic side only</option>
@@ -228,9 +231,14 @@ const tag = ind => ind === "S" ? `<span class="tag S">Support</span>` : ind === 
 const vendorLink = name => `<button class="link" data-vendor="${esc(name)}">${esc(name)}</button>`;
 const groupLink = (id, name) => `<button class="link" data-group="${esc(id)}" data-name="${esc(name)}">${esc(name)}</button>`;
 // Small label showing where a payment was reported: FEC or IRS
-const srcBadge = s => `<span class="src ${s}" title="${s === "irs" ? "Reported to the IRS on Form 8872 (527 political organization)" : "Reported to the FEC"}">${s.toUpperCase()}</span>`;
+const SRC = {
+  fec: { label: "FEC", title: "Reported to the FEC" },
+  irs: { label: "IRS", title: "Reported to the IRS on Form 8872 (527 political organization)" },
+  npo: { label: "990", title: "From a nonprofit's yearly IRS Form 990: one of its top paid contractors, as a yearly total" },
+};
+const srcBadge = s => `<span class="src ${s}" title="${SRC[s].title}">${SRC[s].label}</span>`;
 // IRS-only groups have no FEC page, so show their name as plain text instead of a clickable FEC link
-const payerLink = (id, name, showSrc) => String(id).startsWith("irs:") ? `${esc(name)} ${srcBadge("irs")}`
+const payerLink = (id, name, showSrc) => /^(irs|npo):/.test(String(id)) ? `${esc(name)} ${srcBadge(String(id).slice(0, 3))}`
   : groupLink(id, name) + (showSrc ? ` ${srcBadge("fec")}` : "");
 const sourceLink = url => url ? `<a href="${esc(url)}" target="_blank" title="Open the original FEC filing">filing</a>` : "";
 const sumBy = (rows, key, amt) => {
@@ -476,8 +484,8 @@ const kindOf = r => {
 };
 async function showVendor(q) {
   const cycle = $("cycle").value, who = getWho();
-  if (!who.camp && !who.outside && !who.party && !who.irs) {
-    $("results").innerHTML = `<div class="card"><p class="err">Tick at least one box: campaigns, outside groups, party committees or 527 groups.</p></div>`;
+  if (!who.camp && !who.outside && !who.party && !who.irs && !who.npo) {
+    $("results").innerHTML = `<div class="card"><p class="err">Tick at least one box: campaigns, outside groups, party committees, 527 groups or nonprofits.</p></div>`;
     return;
   }
   loading(`payments to "${q}"`);
@@ -485,11 +493,12 @@ async function showVendor(q) {
     const spenderTypes = [...(who.outside ? OUTSIDE_TYPES : []), ...(who.camp ? ["H", "S", "P"] : []), ...(who.party ? ["X", "Y"] : [])];
     const spellings = spellingVariants(q);
     const none = { rows: [], total: 0 };
-    const [ie, other, sf, irsInfo] = await Promise.all([
+    const [ie, other, sf, irsInfo, npoInfo] = await Promise.all([
       who.outside || who.party ? fecAllSpellings("/schedules/schedule_e/", { cycle, ...ieParams(cycle) }, "payee_name", spellings) : none,
       spenderTypes.length ? fecAllSpellings("/schedules/schedule_b/", { two_year_transaction_period: cycle, spender_committee_type: spenderTypes, sort: "-disbursement_amount" }, "recipient_name", spellings) : none,
       who.party ? fecAllSpellings("/schedules/schedule_f/", { cycle, sort: "-expenditure_amount" }, "payee_name", spellings) : none,
       who.irs ? getIrs(cycle) : null,
+      who.npo ? get990(cycle) : null,
     ]);
     // Same cleanup as the leaderboard: no fake filers, transfers, loan repayments, own-account moves or ActBlue/WinRed
     const fake = [...ie.rows, ...other.rows].filter(r => !isRegistered(r)).length;
@@ -514,14 +523,21 @@ async function showVendor(q) {
     const { keep: irsPay, dup: irsDup } = irsOverlap(irsMatch.filter(p => !irsSkip(p)).map(p => ({
       r: {}, kind: "irs", src: "irs", how: "527 group spending", amt: p.amt, gid: "irs:" + p.ein, gname: p.org, party: irsLean2[p.side],
       name: p.name, date: p.date, desc: [p.purpose, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), fecPay);
-    const pay = [...fecPay, ...irsPay].sort((a, b) => (b.amt || 0) - (a.amt || 0));
-    const showSrc = who.irs;
+    // Nonprofits' top contractors (Form 990): yearly totals
+    const npoMatch = npoInfo ? npoInfo.rows.filter(p => keys.some(k => vendorMatchKey(p.name).includes(k))) : [];
+    const { keep: npoPay, cut: npoCut } = npoOverlap(npoMatch.map(p => ({
+      r: {}, kind: "npo", src: "npo", how: "Top contractor, yearly total", amt: p.amt, gid: "npo:" + p.ein, gname: p.org, party: irsLean2[p.side],
+      name: p.name, date: p.end, desc: [p.what, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · "), sub: p.sub })), fecPay);
+    const pay = [...fecPay, ...irsPay, ...npoPay].sort((a, b) => (b.amt || 0) - (a.amt || 0));
+    const showSrc = who.irs || who.npo;
+    const srcs = ["fec", who.irs && "irs", who.npo && "npo"].filter(Boolean);
+    const srcWord = { fec: "in FEC reports", irs: "in IRS 527 reports", npo: "in nonprofits' 990s" };
 
     // Draws the results. It runs again whenever a spelling is ticked or unticked, without searching again.
     const excluded = new Set();
     let spellingsOpen = false;
     const render = () => {
-      const kinds = ["camp", "outside", "party", "irs"].filter(k => who[k]);
+      const kinds = ["camp", "outside", "party", "irs", "npo"].filter(k => who[k]);
       let html = `<div class="card">${printBar()}<h2>Payments to "${esc(q)}"</h2>${printStamp()}
         <p class="msg" style="margin:0">${cycleLabel(cycle)} · from ${listJoin(kinds.map(k => KIND[k].plural))}</p>
         <p class="note">Searched these spellings: ${spellings.map(x => `“${esc(x)}”`).join(", ")}. To add another, separate spellings with commas, e.g. <i>TargetSmart, Target Smart</i>.</p>`;
@@ -538,9 +554,9 @@ async function showVendor(q) {
       html += `<p class="note">The FEC matches names loosely, so results can include similarly named vendors. Click a name to search for it exactly.</p>
         <div class="totals">
           <div class="total n"><div>Total received</div><div class="num">${money(total)}</div></div>
-          ${kinds.map(k => `<div class="total ${k === "irs" ? "irs" : "n"}"><div>${KIND[k].col}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}</div><div class="num">${money(byKind(k))}</div></div>`).join("")}
+          ${kinds.map(k => `<div class="total ${k === "irs" || k === "npo" ? k : "n"}"><div>${KIND[k].col}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}</div><div class="num">${money(byKind(k))}</div></div>`).join("")}
         </div>
-        ${showSrc ? `<p class="note">By where it was reported: ${srcBadge("fec")} <b>${money(bySrc("fec"))}</b> in FEC reports · ${srcBadge("irs")} <b>${money(bySrc("irs"))}</b> in IRS reports.</p>` : ""}`;
+        ${showSrc ? `<p class="note">By where it was reported: ${srcs.map(x => `${srcBadge(x)} <b>${money(bySrc(x))}</b> ${srcWord[x]}`).join(" · ")}.</p>` : ""}`;
       // Every spelling of the name that turned up, so look-alike vendors that don't belong are easy to spot
       const spelled = sumBy(pay, p => p.name, p => p.amt);
       const offSum = pay.filter(p => excluded.has(p.name)).reduce((a, p) => a + (p.amt || 0), 0);
@@ -563,18 +579,19 @@ async function showVendor(q) {
       html += `<h3>Individual payments</h3>
         <div class="limited"><div class="scroll"><table><tr><th>Date</th>${showSrc ? "<th>Source</th>" : ""}<th>Paid by</th><th>Paid to / for</th><th>Type</th><th class="amt">Amount</th></tr>
         ${limitRows(active.map(p => `<tr>
-          <td>${esc((p.date || "").slice(0, 10))}</td>${showSrc ? `<td>${srcBadge(p.src)}</td>` : ""}
-          <td>${p.src === "irs" ? esc(p.gname) : groupLink(p.gid, p.gname || p.gid)}${partyTag(p.party)}<br><small class="msg">${KIND[p.kind].one}</small></td>
+          <td>${p.src === "npo" ? `<small class="msg">${esc(yearEnding(p.date))}</small>` : esc((p.date || "").slice(0, 10))}</td>${showSrc ? `<td>${srcBadge(p.src)}</td>` : ""}
+          <td>${p.src !== "fec" ? esc(p.gname) : groupLink(p.gid, p.gname || p.gid)}${partyTag(p.party)}<br><small class="msg">${KIND[p.kind].one}${p.sub ? ` · ${esc(p.sub)}` : ""}</small></td>
           <td>${vendorLink(p.name)}<br><small class="msg">${esc(p.desc || "")}</small>${memoNote(p.r)}</td>
-          <td><small class="msg">${esc(p.how)}${p.src === "irs" ? "<br>IRS Form 8872" : ""}${p.cand ? `<br>${p.so ? (p.so === "O" ? "Against " : "For ") : "About "}${esc(p.cand)}` : ""}</small></td>
-          <td class="amt">${money(p.amt)}${p.amt < 0 ? `<br><small class="msg">refund or correction</small>` : ""}<br><small>${sourceLink(p.r.pdf_url)}</small></td></tr>`), 75)}
+          <td><small class="msg">${esc(p.how)}${p.src === "irs" ? "<br>IRS Form 8872" : p.src === "npo" ? "<br>IRS Form 990" : ""}${p.cand ? `<br>${p.so ? (p.so === "O" ? "Against " : "For ") : "About "}${esc(p.cand)}` : ""}</small></td>
+          <td class="amt">${money(p.amt)}${p.amt < 0 ? `<br><small class="msg">refund or correction</small>` : ""}${p.trimmed ? `<br><small class="msg">${money(p.trimmed)} less, already counted from FEC reports</small>` : ""}<br><small>${sourceLink(p.r.pdf_url)}</small></td></tr>`), 75)}
         </table></div>${showAllBtn(active.length, 75, "payments")}</div>`;
       const loaded = ie.rows.length + other.rows.length + sf.rows.length, all = ie.total + other.total + sf.total;
       html += `<p class="note">${loaded < all ? `Based on the ${loaded.toLocaleString()} largest of ${all.toLocaleString()} payment records.${hasOwnKey() ? "" : " Add your own API key to load more."} ` : ""}
         ${active.length > 75 ? `The screen shows the 75 largest payments until you click "Show all"; printing always includes all ${active.length.toLocaleString()}. ` : ""}
         Left out: transfers between committees, loan repayments, refunds to donors, payments between a committee's own accounts, and ActBlue/WinRed processing payments${fake ? `, plus ${fake} report${fake === 1 ? "" : "s"} from filers with no FEC registration record` : ""}.
         Negative amounts are refunds or corrections.</p>
-        ${who.irs ? irsNote(irsInfo, `For this search: ${active.filter(p => p.src === "irs").length.toLocaleString()} IRS payment${active.filter(p => p.src === "irs").length === 1 ? "" : "s"} counted${irsLeftOut.length ? `, ${irsLeftOut.length} left out as gifts, transfers or refunds` : ""}${irsDup.length ? `, and <b>${irsDup.length} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days), so they aren't counted twice` : ", and none looked like copies of FEC payments"}. The IRS side matches any name containing your search, so check the spellings list.`) : ""}`;
+        ${who.irs ? irsNote(irsInfo, `For this search: ${active.filter(p => p.src === "irs").length.toLocaleString()} IRS payment${active.filter(p => p.src === "irs").length === 1 ? "" : "s"} counted${irsLeftOut.length ? `, ${irsLeftOut.length} left out as gifts, transfers or refunds` : ""}${irsDup.length ? `, and <b>${irsDup.length} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days), so they aren't counted twice` : ", and none looked like copies of FEC payments"}. The IRS side matches any name containing your search, so check the spellings list.`) : ""}
+        ${who.npo ? npoNote(npoInfo, `${npoCut > 0 ? `${money(npoCut)} was subtracted from 990 figures because the same group already reported paying this vendor to the FEC.` : ""}`) : ""}`;
       $("results").innerHTML = html + `</div>`;
     };
     vendorView = {
@@ -713,24 +730,28 @@ async function appendOrgReports(cycle, ecFilter, ccFilter) {
 }
 
 const campCache = {}, partyCache = {};
-const getWho = () => ({ camp: $("whoCamp").checked, outside: $("whoOutside").checked, party: $("whoParty").checked, irs: $("whoIrs").checked });
+const getWho = () => ({ camp: $("whoCamp").checked, outside: $("whoOutside").checked, party: $("whoParty").checked, irs: $("whoIrs").checked, npo: $("whoNpo").checked });
 
 // ---------- 527 groups (IRS Form 8872) ----------
 // Some political groups ("527s", such as the Democratic Governors Association) report to the IRS instead of the FEC,
 // mostly because they work on state and local races. tools/build_irs.py turns the IRS's weekly bulk file into
 // irs-data/irs527_<cycle>.json.gz, which the app loads from this folder.
 const irsCache = {};
+// Loads one of the app's compressed (gzip) data files; null if it isn't there.
+// Some web hosts unpack the file on the way, so only unpack it here if it still is.
+async function loadGz(url) {
+  const r = await fetch(url);
+  if (!r.ok) return null;
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  const packed = bytes[0] === 0x1f && bytes[1] === 0x8b;
+  const text = packed ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text()
+                      : new TextDecoder().decode(bytes);
+  return JSON.parse(text);
+}
 function getIrs(cycle) {
   if (!irsCache[cycle]) {
-    irsCache[cycle] = fetch(`irs-data/irs527_${cycle}.json.gz`).then(async r => {
-      if (!r.ok) throw new Error(`IRS 527 data for ${cycle - 1}–${cycle} hasn't been downloaded. Run the refresh command, or untick "527 groups".`);
-      // The file is compressed (gzip) to keep it small. Some web hosts unpack it on the way, so only unpack it here if it still is.
-      const bytes = new Uint8Array(await r.arrayBuffer());
-      const packed = bytes[0] === 0x1f && bytes[1] === 0x8b;
-      const text = packed ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text()
-                          : new TextDecoder().decode(bytes);
-      return JSON.parse(text);
-    }).then(d => {
+    irsCache[cycle] = loadGz(`irs-data/irs527_${cycle}.json.gz`).then(d => {
+      if (!d) throw new Error(`IRS 527 data for ${cycle - 1}–${cycle} hasn't been downloaded. Run the refresh command, or untick "527 groups".`);
       const rows = d.rows.map(([ein, name, city, st, amt, date, purpose, fid]) => ({ ein, org: d.orgs[ein], name, city, st, amt, purpose, fid,
         date: /^\d{8}$/.test(date) ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}` : date }));
       const side = irsSides(d.orgs, rows);
@@ -785,14 +806,67 @@ function irsOverlap(irsPays, fecPays) {
   }
   return { keep, dup };
 }
+// ---------- Nonprofits (IRS Form 990) ----------
+// Each year a nonprofit lists its five highest-paid contractors over $100,000 (Form 990, Part VII, Section B).
+// tools/build_990.py keeps only nonprofits that reported political campaign activity.
+// These are yearly totals per contractor, not individual dated payments.
+const npoCache = {};
+const NPO_TYPES = ["501(c)(4)", "501(c)(5)", "501(c)(6)"];
+function get990(cycle) {
+  if (!npoCache[cycle]) {
+    npoCache[cycle] = loadGz(`irs-data/irs990_${cycle}.json.gz`).then(d => {
+      if (!d) return { missing: true, rows: [], orgs: {} };
+      // Only advocacy groups (501(c)(4)), unions (c)(5) and trade groups (c)(6). Hospitals, insurers, co-ops and
+      // credit unions sometimes tick the political-activity box too, but their contractors aren't political vendors.
+      const rows = d.rows.map(([ein, end, name, city, st, what, amt]) => {
+        const o = d.orgs[ein] || {};
+        return { ein, end, name, city, st, what, amt, org: o.name, sub: o.sub, side: npoLean(o.name) };
+      }).filter(r => NPO_TYPES.includes(r.sub));
+      return { built: d.built_from, rows, orgs: d.orgs };
+    });
+    npoCache[cycle].catch(() => delete npoCache[cycle]);
+  }
+  return npoCache[cycle];
+}
+// Side, judged by name like 527 groups, plus well-known groups whose names don't say.
+const NPO_DEM = /MAJORITY FORWARD|SIXTEEN THIRTY|\b1630 FUND|AMERICA VOTES|FUTURE FORWARD|CENTER FOR AMERICAN PROGRESS ACTION|PATRIOT MAJORITY|DEMOCRACY FORWARD|NRDC ACTION|EVERYTOWN|VOTEVETS|COMMON DEFENSE|AFL-?CIO|NATIONAL EDUCATION ASSOCIATION|AMERICAN FEDERATION OF (TEACHERS|STATE)|UNITED AUTOMOBILE|COMMUNICATIONS WORKERS|UNITE HERE|COLOR OF CHANGE|STAND UP AMERICA|PROTECT OUR CARE|HUMAN RIGHTS CAMPAIGN|REPRODUCTIVE FREEDOM FOR ALL|NARAL|SIERRA CLUB|CLIMATE POWER|ENVIRONMENTAL DEFENSE ACTION|NATIONAL NURSES UNITED/i;
+const NPO_REP = /AMERICANS FOR PROSPERITY|CROSSROADS|ONE NATION|AMERICAN ACTION NETWORK|CLUB FOR GROWTH|NATIONAL RIFLE|CONCERNED VETERANS|SUSAN B\.? ANTHONY|SBA PRO-LIFE|45COMMITTEE|TURNING POINT|HERITAGE ACTION|FREEDOMWORKS|FAITH (&|AND) FREEDOM|AMERICA FIRST POLICY|BUILDING AMERICA'?S FUTURE|AMERICANS FOR TAX REFORM|JUDICIAL CRISIS NETWORK|CONCORD FUND|RIGHT TO LIFE/i;
+const npoLean = org => {
+  const d = IRS_DEM.test(org || "") || NPO_DEM.test(org || ""), r = IRS_REP.test(org || "") || NPO_REP.test(org || "");
+  return d && !r ? "dem" : r && !d ? "rep" : null;
+};
+const yearEnding = end => { const d = new Date(end + "T12:00:00"); return isNaN(d) ? end : `year ending ${d.toLocaleString("en-US", { month: "short", year: "numeric" })}`; };
+// A nonprofit that also reports to the FEC (for example its ad spending) may list the same vendor in both places.
+// For each nonprofit + vendor pair, FEC payments from a same-named committee are subtracted from the 990 figure,
+// so the money is counted once.
+function npoOverlap(npoPays, fecPays) {
+  const fec = new Map();
+  for (const p of fecPays) { const k = vendorMatchKey(p.gname) + "|" + vendorMatchKey(p.name); fec.set(k, (fec.get(k) || 0) + (p.amt || 0)); }
+  const keep = []; let cut = 0;
+  const left = new Map();
+  for (const p of [...npoPays].sort((a, b) => b.amt - a.amt)) {
+    const k = vendorMatchKey(p.gname) + "|" + vendorMatchKey(p.name);
+    const room = left.has(k) ? left.get(k) : Math.max(0, fec.get(k) || 0);
+    const take = Math.min(p.amt, room);
+    left.set(k, room - take); cut += take;
+    if (p.amt - take > 0) keep.push(take ? { ...p, amt: p.amt - take, trimmed: take } : p);
+  }
+  return { keep, cut };
+}
+const npoNote = (info, extra = "") => `<p class="note">${srcBadge("npo")} <b>Nonprofits (Form 990):</b> each year, a nonprofit lists only its <b>five highest-paid contractors</b> that got more than $100,000, so these figures are a floor, not everything the group paid.
+  They are <b>yearly totals</b> per contractor, not single payments, and are grouped into the election cycle in which the group's fiscal year ended.
+  Only nonprofits that told the IRS they did political campaign activity are included, and only advocacy groups (501(c)(4)), unions (501(c)(5)) and trade groups (501(c)(6)).
+  Returns arrive 1–2 years late, so the newest cycle is incomplete. Amended returns replace the originals. ${extra}
+  ${info?.missing ? `<b>No 990 data is downloaded for this cycle.</b>` : info?.built ? `Source: ${esc(info.built)}.` : ""}</p>`;
+
 const irsNote = (info, extra = "") => `<p class="note">${srcBadge("irs")} <b>527 groups (IRS):</b> payments reported to the IRS on Form 8872, Schedule B, by political groups that don't report to the FEC, mostly groups working on governor, state legislature and other state and local races.
   ${extra} Only electronically filed reports are included, and when a group amended a report, only the newest version is used. Gifts to candidates and other groups, loans and refunds are left out, and ActBlue is left out as a pass-through.
   Lines like "Aggregate Below Threshold" that don't name a vendor are left out too. Credit card bills (such as American Express) can't be broken down into the real vendors, because IRS reports don't list the individual charges.
   ${info?.built ? `Source: ${esc(info.built)}.` : ""} Everything marked ${srcBadge("fec")} comes from FEC reports.</p>`;
 async function showTop() {
   const cycle = $("cycle").value, min = Number($("minAmt").value), who = getWho();
-  if (!who.camp && !who.outside && !who.party && !who.irs) {
-    $("results").innerHTML = `<div class="card"><p class="err">Tick at least one box: campaigns, outside groups, party committees or 527 groups.</p></div>`;
+  if (!who.camp && !who.outside && !who.party && !who.irs && !who.npo) {
+    $("results").innerHTML = `<div class="card"><p class="err">Tick at least one box: campaigns, outside groups, party committees, 527 groups or nonprofits.</p></div>`;
     return;
   }
   const cacheKey = `${cycle}|${min}|${useNotices(cycle)}`;
@@ -806,7 +880,7 @@ async function showTop() {
       $("topBar").style.width = Math.min(100, Math.max(2, (n / Math.max(t, 1)) * 100)) + "%";
     };
     // Outside-group data is also where party independent expenditures show up, so load it for either.
-    const totalSteps = (who.outside || who.party ? 3 : 0) + (who.camp ? 1 : 0) + (who.party ? 1 : 0) + (who.irs ? 1 : 0);
+    const totalSteps = (who.outside || who.party ? 3 : 0) + (who.camp ? 1 : 0) + (who.party ? 1 : 0) + (who.irs ? 1 : 0) + (who.npo ? 1 : 0);
     let stepN = 0;
     const step = () => `step ${++stepN} of ${totalSteps}`;
     let data = { ie: { rows: [], total: 0 }, other: { rows: [], total: 0 }, ec: [], cc: [] };
@@ -860,7 +934,12 @@ async function showTop() {
       $("topStatus").textContent = `Loading 527 groups' IRS reports (${step()})…`;
       irs = await getIrs(cycle);
     }
-    renderTop({ ...data, camp, party, irs }, cycle, min, $("side").value, who);
+    let npo = null;
+    if (who.npo) {
+      $("topStatus").textContent = `Loading nonprofits' Form 990s (${step()})…`;
+      npo = await get990(cycle);
+    }
+    renderTop({ ...data, camp, party, irs, npo }, cycle, min, $("side").value, who);
   } catch (err) { showError($("results"), err); }
 }
 
@@ -950,6 +1029,7 @@ const KIND = {
   outside: { plural: "outside groups", one: "outside group", col: "From outside groups", src: "fec" },
   party: { plural: "party committees", one: "party committee", col: "From parties", src: "fec" },
   irs: { plural: "527 groups (IRS)", one: "527 group", col: "From 527 groups", src: "irs" },
+  npo: { plural: "nonprofits (990)", one: "nonprofit", col: "From nonprofits", src: "npo" },
 };
 // Kind label with its source badge, e.g. "527 group IRS"
 const kindLabel = (k, showSrc) => `${KIND[k].one}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}`;
@@ -1024,13 +1104,23 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     .map(p => ({ name: p.name, amt: p.amt, gid: "irs:" + p.ein, gname: p.org, kind: "irs", src: "irs", date: p.date })), payments);
   payments.push(...irsKeep);
 
+  // ----- Nonprofits (Form 990 top contractors; yearly totals) -----
+  const npoBig = who.npo && data.npo ? data.npo.rows.filter(p => p.amt >= min) : [];
+  // Nonprofits count only when their side is known: most unknown ones are business groups whose contractors aren't campaign vendors
+  const npoUnknown = npoBig.filter(p => !p.side);
+  const npoUnknownSum = npoUnknown.reduce((a, p) => a + p.amt, 0);
+  const npoUnknownTop = sumBy(npoUnknown, p => p.org, p => p.amt).slice(0, 5);
+  const { keep: npoKeep, cut: npoCut } = npoOverlap(npoBig.filter(p => dem ? p.side === "dem" : !!p.side)
+    .map(p => ({ name: p.name, amt: p.amt, gid: "npo:" + p.ein, gname: p.org, kind: "npo", src: "npo", date: p.end })), payments.filter(p => p.src === "fec"));
+  payments.push(...npoKeep);
+
   // Credit outside-group payments to their group family, so a group's PAC and its ad-running arm count together
   for (const p of payments) memberSpend.set(p.gid, (memberSpend.get(p.gid) || 0) + p.amt);
   for (const p of payments) { if (p.kind !== "outside") continue; const r = fam.root(p.gid); if (fam.members(r).length > 1) { p.gid = r; p.gname = famLabel(r); } }
   const vendors = new Map(), groups = new Map();
   for (const p of payments) {
     const k = vendorMatchKey(p.name);
-    const v = vendors.get(k) || { names: {}, total: 0, by: { camp: 0, outside: 0, party: 0, irs: 0 }, count: 0, groups: new Map() };
+    const v = vendors.get(k) || { names: {}, total: 0, by: { camp: 0, outside: 0, party: 0, irs: 0, npo: 0 }, count: 0, groups: new Map() };
     v.names[p.name] = (v.names[p.name] || 0) + 1;
     v.total += p.amt; v.by[p.kind] += p.amt; v.count++;
     const g = v.groups.get(p.gid) || { name: p.gname || p.gid, total: 0 };
@@ -1046,19 +1136,21 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const top10 = vList.slice(0, 10).reduce((a, v) => a + v.total, 0);
   const max = vList[0]?.total || 1;
   const sets = [who.outside || who.party ? ie : null, who.outside ? other : null, who.camp ? camp : null, who.party ? party.b : null].filter(Boolean);
-  const showSrc = who.irs;
+  const showSrc = who.irs || who.npo;
+  const srcs = ["fec", who.irs && "irs", who.npo && "npo"].filter(Boolean);
   const srcSum = s => payments.filter(p => p.src === s).reduce((a, p) => a + p.amt, 0);
   const loadedN = sets.reduce((a, s) => a + s.rows.length, 0), totalN = sets.reduce((a, s) => a + s.total, 0);
   const complete = loadedN >= totalN;
   const pct = n => Math.round((n / grand) * 100) + "%";
-  const kinds = ["camp", "outside", "party", "irs"].filter(k => who[k]);
+  const kinds = ["camp", "outside", "party", "irs", "npo"].filter(k => who[k]);
   const multi = kinds.length > 1;
   const byKind = k => vList.reduce((a, v) => a + v.by[k], 0);
 
   const partName = { camp: dem ? "Democratic campaigns" : "candidate campaigns",
                      outside: dem ? "Democratic-aligned outside groups" : "outside groups",
                      party: dem ? "Democratic party committees" : "party committees",
-                     irs: dem ? "Democratic 527 groups (IRS)" : "527 groups (IRS)" };
+                     irs: dem ? "Democratic 527 groups (IRS)" : "527 groups (IRS)",
+                     npo: dem ? "Democratic-aligned nonprofits (990)" : "nonprofits (990)" };
   const whoLabel = listJoin(kinds.map(k => partName[k]));
   const WhoLabel = whoLabel.charAt(0).toUpperCase() + whoLabel.slice(1);
   let html = `<div class="card">${printBar()}<h2>Top vendors paid by ${esc(whoLabel)}</h2>${printStamp()}
@@ -1067,7 +1159,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   html += `<p class="headline">${esc(WhoLabel)} paid <b>${money(grand)}</b> to <b>${vList.length.toLocaleString()} vendors</b>.
     ${multi ? `That's ${listJoin(kinds.map(k => `<b>${money(byKind(k))}</b> from ${KIND[k].plural}`))}.` : ""}
     ${vList.length > 10 ? `Just <b>10 vendors</b> received <b>${money(top10)}</b>, which is <b>${pct(top10)}</b> of it.` : ""}</p>
-    ${showSrc ? `<p class="note">By where it was reported: ${srcBadge("fec")} <b>${money(srcSum("fec"))}</b> in FEC reports · ${srcBadge("irs")} <b>${money(srcSum("irs"))}</b> in IRS reports (527 groups).
+    ${showSrc ? `<p class="note">By where it was reported: ${srcs.map(x => `${srcBadge(x)} <b>${money(srcSum(x))}</b> ${{ fec: "in FEC reports", irs: "in IRS 527 reports", npo: "in nonprofits' 990s (yearly totals)" }[x]}`).join(" · ")}.
       Each vendor below is marked with where its money was reported.</p>` : ""}
     <div class="totals">
       <div class="total n"><div>Biggest vendor: ${esc(vList[0].name)}</div><div class="num">${money(vList[0].total)}</div></div>
@@ -1083,7 +1175,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
       return `<tr><td class="rank">${i + 1}</td>
         <td>${vendorLink(v.name)}<div class="bar" style="width:${(v.total / max) * 100}%"></div>
           <small class="msg">${v.count} payment${v.count === 1 ? "" : "s"} · ${pct(v.total)} of all</small>
-          ${showSrc ? `<br>${["fec", "irs"].filter(s => s === "irs" ? v.by.irs : v.total - v.by.irs).map(srcBadge).join(" ")}` : ""}</td>
+          ${showSrc ? `<br>${srcs.filter(s => s === "fec" ? v.total - v.by.irs - v.by.npo : v.by[s]).map(srcBadge).join(" ")}` : ""}</td>
         <td><small>${clients.slice(0, 3).map(([id, g]) => payerLink(id, g.name, showSrc)).join("<br>")}${clients.length > 3 ? `<br><span class="msg">+ ${clients.length - 3} more</span>` : ""}</small></td>
         ${multi ? kinds.map(k => `<td class="amt msg">${v.by[k] ? money(v.by[k]) : "–"}</td>`).join("") : ""}
         <td class="amt"><b>${money(v.total)}</b></td></tr>`;
@@ -1127,6 +1219,11 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
       ${irsUnknownSum > 0 ? `527 groups whose side can't be told were left out (${money(irsUnknownSum)}; biggest: ${irsUnknownTop.map(o => esc(o.key)).join(", ")}).` : ""}` : ""}
       ${irsTransferSum > 0 ? `${money(irsTransferSum)} in IRS gifts and transfers were left out.` : ""}
       ${irsDup.length ? `<b>${irsDup.length} IRS payment${irsDup.length === 1 ? "" : "s"} (${money(irsDup.reduce((a, p) => a + p.amt, 0))}) ${irsDup.length === 1 ? "was" : "were"} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days).` : "No IRS payment looked like a copy of an FEC payment (same vendor, same amount, within 3 days)."}`) : ""}
+    ${who.npo ? npoNote(data.npo, `A nonprofit's side is judged from its name, plus a short list of well-known groups (for example Majority Forward, Sixteen Thirty Fund, America Votes, AFL-CIO; or Americans for Prosperity, One Nation).
+      ${dem ? "Only Democratic-aligned nonprofits are counted." : "Only nonprofits known to lean one way are counted, since many others are business or professional groups."}
+      ${npoUnknownSum > 0 ? `Nonprofits whose side can't be told were left out (${money(npoUnknownSum)}; biggest: ${npoUnknownTop.map(o => esc(o.key)).join(", ")}).` : ""}
+      ${npoCut > 0 ? `${money(npoCut)} was subtracted from 990 figures because the same group already reported paying that vendor to the FEC.` : ""}
+      The payment-size filter applies to each yearly total.`) : ""}
     <p class="note">${fake.length ? `Left out ${fake.length} report${fake.length === 1 ? "" : "s"} totaling ${money(fakeSum)} from filers with no FEC registration record. These are usually bogus filings, such as billion-dollar payments to "Warren Buffet".` : ""}
     Payments through credit cards or consultants are credited to the final vendor when the filing lists it.
     Only payments of ${money(min)} or more are included, so true totals are higher.
