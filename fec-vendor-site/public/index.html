@@ -115,8 +115,8 @@
         <label><input type="checkbox" id="whoCamp" checked> Campaigns</label>
         <label><input type="checkbox" id="whoOutside" checked> Outside groups</label>
         <label><input type="checkbox" id="whoParty" checked> Party committees</label>
-        <label title="Political groups that report to the IRS on Form 8872 instead of the FEC, mostly for state and local races"><input type="checkbox" id="whoIrs"> 527 groups <span class="src irs">IRS</span></label>
-        <label title="Nonprofits that did political activity (such as 501(c)(4) groups and unions): their top paid contractors from IRS Form 990"><input type="checkbox" id="whoNpo"> Nonprofits <span class="src npo">990</span></label>
+        <label title="Political groups that report to the IRS on Form 8872 instead of the FEC, mostly for state and local races"><input type="checkbox" id="whoIrs" checked> 527 groups <span class="src irs">IRS</span></label>
+        <label title="Nonprofits that did political activity (such as 501(c)(4) groups and unions): their top paid contractors from IRS Form 990"><input type="checkbox" id="whoNpo" checked> Nonprofits <span class="src npo">990</span></label>
       </span>
       <select id="side" hidden>
         <option value="dem" selected>Democratic side only</option>
@@ -205,7 +205,7 @@ async function fec(path, params) {
   const res = await fetch(viaSite ? `/api/fec${path}?${qs}` : `${API}${path}?${qs}`);
   if (res.status === 429 && viaSite) throw new Error("This site has reached its hourly lookup limit with the FEC. Try again in a little while, or paste your own free API key in the API key box below the search.");
   if (res.status === 429) throw new Error(hasOwnKey()
-    ? "Hit the FEC's hourly limit for your API key (1,000 lookups an hour). Wait up to an hour and try again. Searches using only the 527 groups (IRS) box still work, since that data is on this computer."
+    ? "Hit the FEC's hourly limit for your API key (1,000 lookups an hour). Wait up to an hour and try again. Searches using only the 527 groups (IRS) or Nonprofits (990) boxes still work, since that data doesn't come from the FEC."
     : "Hit the hourly lookup limit for the practice key. Wait a while, or add your own free API key above.");
   if (!res.ok) throw new Error(`The FEC site returned an error (${res.status}). Try again in a moment.`);
   return res.json();
@@ -493,10 +493,13 @@ async function showVendor(q) {
     const spenderTypes = [...(who.outside ? OUTSIDE_TYPES : []), ...(who.camp ? ["H", "S", "P"] : []), ...(who.party ? ["X", "Y"] : [])];
     const spellings = spellingVariants(q);
     const none = { rows: [], total: 0 };
+    // If the FEC part fails (for example the hourly lookup limit), still show IRS and 990 results, with a warning
+    let fecErr = null;
+    const soft = (promise, empty = none) => promise.catch(e => { fecErr = fecErr || e; return empty; });
     const [ie, other, sf, irsInfo, npoInfo, staffInfo] = await Promise.all([
-      who.outside || who.party ? fecAllSpellings("/schedules/schedule_e/", { cycle, ...ieParams(cycle) }, "payee_name", spellings) : none,
-      spenderTypes.length ? fecAllSpellings("/schedules/schedule_b/", { two_year_transaction_period: cycle, spender_committee_type: spenderTypes, sort: "-disbursement_amount" }, "recipient_name", spellings) : none,
-      who.party ? fecAllSpellings("/schedules/schedule_f/", { cycle, sort: "-expenditure_amount" }, "payee_name", spellings) : none,
+      who.outside || who.party ? soft(fecAllSpellings("/schedules/schedule_e/", { cycle, ...ieParams(cycle) }, "payee_name", spellings)) : none,
+      spenderTypes.length ? soft(fecAllSpellings("/schedules/schedule_b/", { two_year_transaction_period: cycle, spender_committee_type: spenderTypes, sort: "-disbursement_amount" }, "recipient_name", spellings)) : none,
+      who.party ? soft(fecAllSpellings("/schedules/schedule_f/", { cycle, sort: "-expenditure_amount" }, "payee_name", spellings)) : none,
       who.irs ? getIrs(cycle) : null,
       who.npo ? get990(cycle) : null,
       who.npo ? get990Staff(cycle) : null,
@@ -508,7 +511,7 @@ async function showVendor(q) {
                              "disbursement_amount", "recipient_name");
     const fRows = applyMemos(sf.rows, "expenditure_amount", "payee_name");
     const keys = spellings.map(vendorMatchKey).filter(Boolean);
-    const ecRows = who.outside ? (await getElectioneering(cycle)).filter(r => keys.some(k => vendorMatchKey(r.payee_name).includes(k))) : [];
+    const ecRows = who.outside ? (await soft(getElectioneering(cycle), [])).filter(r => keys.some(k => vendorMatchKey(r.payee_name).includes(k))) : [];
 
     // One list of every payment, tagged with who paid, how, and where it was reported (FEC or IRS)
     const fecPay = [
@@ -536,6 +539,7 @@ async function showVendor(q) {
       name: p.name, date: p.end, sub: p.sub, rel: p.rel,
       desc: [p.title, p.hours && Number(p.hours) ? `${Number(p.hours)} hours/week` : "",
              p.rel ? `also ${money(p.rel)} from related groups` : "", p.oth ? `${money(p.oth)} other compensation (benefits, retirement, etc.)` : ""].filter(Boolean).join(" · ") }));
+    if (fecErr && !who.irs && !who.npo) throw fecErr;
     const pay = [...fecPay, ...irsPay, ...npoPay, ...staffPay].sort((a, b) => (b.amt || 0) - (a.amt || 0));
     const showSrc = who.irs || who.npo;
     const srcs = ["fec", who.irs && "irs", who.npo && "npo"].filter(Boolean);
@@ -548,6 +552,7 @@ async function showVendor(q) {
       const kinds = ["camp", "outside", "party", "irs", "npo"].filter(k => who[k]);
       let html = `<div class="card">${printBar()}<h2>Payments to "${esc(q)}"</h2>${printStamp()}
         <p class="msg" style="margin:0">${cycleLabel(cycle)} · from ${listJoin(kinds.map(k => KIND[k].plural))}</p>
+        ${fecErr ? `<p class="err"><b>FEC results are missing:</b> ${esc(fecErr.message)} The IRS and 990 results below are complete.</p>` : ""}
         <p class="note">Searched these spellings: ${spellings.map(x => `“${esc(x)}”`).join(", ")}. To add another, separate spellings with commas, e.g. <i>TargetSmart, Target Smart</i>.</p>`;
       if (!pay.length) {
         $("results").innerHTML = html + `<p>No payments found. Try a shorter name (for example, one distinctive word), a different cycle, or tick more boxes.</p></div>`;
