@@ -412,6 +412,27 @@ const vendorSummary = (vendors, groupName, label = "Example group") => `<div cla
   </table></div>`;
 
 // ---------- Group ----------
+// A quick summary: the five vendors this group paid the most, counting ad spending and all other payments together.
+// Money sent to other committees, loans, refunds and payments to itself are left out, since those aren't vendors.
+function topFive(ieRows, otherRows, partial) {
+  const pays = [
+    ...ieRows.map(r => ({ name: r.payee_name, amt: r.expenditure_amount || 0 })),
+    ...otherRows.filter(r => conduitOk(r) && !isTransfer(r) && !isSelfPayment(r))
+      .map(r => ({ name: r.recipient_name, amt: r.disbursement_amount || 0 })),
+  ];
+  const all = sumBy(pays, p => vendorKey(p.name), p => p.amt);
+  const vendorTotal = all.reduce((a, v) => a + v.total, 0);
+  if (!all.length || vendorTotal <= 0) return "";
+  const top = all.slice(0, 5);
+  const topSum = top.reduce((a, v) => a + v.total, 0);
+  const pct = x => `${Math.round(100 * x / vendorTotal)}%`;
+  return `<h3>Top 5 vendors</h3>
+    <p class="note">Ads and all other payments added together. Money sent to other committees, loans and refunds are left out.
+    These five got <b>${money(topSum)}</b>, or <b>${pct(topSum)}</b> of the <b>${money(vendorTotal)}</b> this group paid to ${all.length.toLocaleString()} vendors and people${partial ? ". This counts only the largest payments loaded below, so the shares may be a little high, and a vendor paid many small amounts could be missing" : ""}.</p>
+    <div class="scroll"><table><tr><th>#</th><th>Vendor or person</th><th class="amt">Payments</th><th class="amt">Total</th><th class="amt">Share</th></tr>
+    ${top.map((v, i) => `<tr><td>${i + 1}</td><td>${vendorLink(v.sample.name)}</td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td><td class="amt">${pct(v.total)}</td></tr>`).join("")}
+    </table></div>`;
+}
 async function showGroup(id, name) {
   const cycle = $("cycle").value;
   $("picks").innerHTML = "";
@@ -433,6 +454,7 @@ async function showGroup(id, name) {
         <div class="total n"><div>Spent on ads & outreach about candidates</div><div class="num">${money(ieSum)}</div></div>
         <div class="total n"><div>All other payments</div><div class="num">${money(otherSum)}</div></div>
       </div>`;
+    html += topFive(ie.rows, otherItems, ie.rows.length < ie.total || other.rows.length < other.total);
     html += `<h3>Paid for ads & outreach about candidates</h3>`;
     html += ie.rows.length
       ? loadedNote(ieRaw, ie.total) + vendorSummary(ieVendors, r => r.candidate_name ? `${r.support_oppose_indicator === "O" ? "Against" : "For"} ${r.candidate_name}` : "", "Example candidate")
