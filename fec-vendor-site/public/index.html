@@ -109,6 +109,7 @@
       <label><input type="radio" name="mode" value="group"><span>Group (PAC)</span></label>
       <label><input type="radio" name="mode" value="vendor"><span>Vendor or person paid</span></label>
       <label><input type="radio" name="mode" value="top"><span>★ Top vendors</span></label>
+      <label><input type="radio" name="mode" value="dems28"><span>2028 Democrats</span></label>
     </div>
     <form id="searchForm">
       <input type="text" id="q" required>
@@ -192,12 +193,12 @@ const placeholders = {
 const mode = () => document.querySelector('input[name=mode]:checked').value;
 function setMode(m) {
   document.querySelector(`input[name=mode][value=${m}]`).checked = true;
-  const top = m === "top";
-  $("q").hidden = top; $("q").required = !top; $("minAmt").hidden = !top; $("side").hidden = !top; $("who").hidden = !(top || m === "vendor");
+  const top = m === "top", noQ = top || m === "dems28";
+  $("q").hidden = noQ; $("q").required = !noQ; $("minAmt").hidden = !top; $("side").hidden = !top; $("who").hidden = !(top || m === "vendor");
   $("q").placeholder = placeholders[m] || "";
-  document.querySelector("#searchForm button").textContent = top ? "Show leaderboard" : "Search";
+  document.querySelector("#searchForm button").textContent = top ? "Show leaderboard" : m === "dems28" ? "Show list" : "Search";
 }
-$("tabs").addEventListener("change", () => { setMode(mode()); $("picks").innerHTML = ""; });
+$("tabs").addEventListener("change", () => { setMode(mode()); $("picks").innerHTML = ""; if (mode() === "dems28") showDems28(); });
 setMode("candidate");
 
 // ---------- Talking to the FEC ----------
@@ -329,6 +330,7 @@ $("searchForm").addEventListener("submit", async e => {
   $("results").innerHTML = "";
   if (mode() === "vendor") { $("picks").innerHTML = ""; return showVendor(q); }
   if (mode() === "top") { $("picks").innerHTML = ""; return showTop(); }
+  if (mode() === "dems28") { $("picks").innerHTML = ""; return showDems28(); }
   $("picks").innerHTML = `<p class="msg">Searching…</p>`;
   try {
     if (mode() === "candidate") {
@@ -477,6 +479,107 @@ async function showGroup(id, name) {
     appendOrgReports(cycle, r => r.committee_id === id, r => r.committee_id === id);
   } catch (err) { showError($("results"), err); }
 }
+
+// ---------- 2028 Democrats ----------
+// People Ballotpedia lists as possible 2028 Democratic presidential candidates, with the federal committees tied to them:
+// their own campaign committees and the PACs they sponsor (found through the FEC's candidate and sponsor records).
+// Governors and other state officials raise most of their money under state law, which the FEC doesn't cover.
+// Each committee: [FEC ID, what it is]
+const DEMS_2028 = {
+  asOf: "November 2026",
+  source: "https://ballotpedia.org/Presidential_candidates,_2028",
+  people: [
+    { name: "Andy Beshear", office: "Governor of Kentucky", cmtes: [["C00864785", "his PAC (In This Together PAC)"]] },
+    { name: "Cory Booker", office: "U.S. Senator from New Jersey", cmtes: [["C00540500", "Senate campaign"], ["C00497131", "leadership PAC"]] },
+    { name: "Pete Buttigieg", office: "Former U.S. Secretary of Transportation", cmtes: [["C00697441", "his PAC"]] },
+    { name: "Brad Carson", office: "Former U.S. Representative from Oklahoma", cmtes: [] },
+    { name: "Jason Crow", office: "U.S. Representative from Colorado", cmtes: [["C00637363", "House campaign"], ["C00727784", "his PAC"]] },
+    { name: "Rahm Emanuel", office: "Former Mayor of Chicago", cmtes: [] },
+    { name: "John Fetterman", office: "U.S. Senator from Pennsylvania", cmtes: [["C00765800", "Senate campaign"], ["C00831214", "leadership PAC"]] },
+    { name: "Ruben Gallego", office: "U.S. Senator from Arizona", cmtes: [["C00558627", "Senate campaign"], ["C00892752", "leadership PAC"], ["C00576975", "leadership PAC"]] },
+    { name: "Josh Green", office: "Governor of Hawaii", cmtes: [] },
+    { name: "Michelle Lujan Grisham", office: "Governor of New Mexico", cmtes: [] },
+    { name: "Kamala Harris", office: "Former Vice President", cmtes: [["C00703975", "former presidential campaign, now her PAC"]] },
+    { name: "Maura Healey", office: "Governor of Massachusetts", cmtes: [] },
+    { name: "Mark Kelly", office: "U.S. Senator from Arizona", cmtes: [["C00696526", "Senate campaign"], ["C00785816", "leadership PAC"]] },
+    { name: "Ro Khanna", office: "U.S. Representative from California", cmtes: [["C00503185", "House campaign"]] },
+    { name: "Mitch Landrieu", office: "Former Mayor of New Orleans", cmtes: [] },
+    { name: "Wes Moore", office: "Governor of Maryland", cmtes: [] },
+    { name: "Chris Murphy", office: "U.S. Senator from Connecticut", cmtes: [["C00492645", "Senate campaign"], ["C00459925", "leadership PAC"]] },
+    { name: "Phil Murphy", office: "Former Governor of New Jersey", cmtes: [] },
+    { name: "Gavin Newsom", office: "Governor of California", cmtes: [["C00836320", "his PAC (Campaign for Democracy)"], ["C00836338", "his super PAC (Campaign for Democracy)"]] },
+    { name: "Alexandria Ocasio-Cortez", office: "U.S. Representative from New York", cmtes: [["C00639591", "House campaign"], ["C00692202", "leadership PAC"]] },
+    { name: "Jon Ossoff", office: "U.S. Senator from Georgia", cmtes: [["C00718866", "Senate campaign"]] },
+    { name: "J.B. Pritzker", office: "Governor of Illinois", cmtes: [] },
+    { name: "Josh Shapiro", office: "Governor of Pennsylvania", cmtes: [] },
+    { name: "Elissa Slotkin", office: "U.S. Senator from Michigan", cmtes: [["C00834218", "Senate campaign"], ["C00832147", "leadership PAC"]] },
+    { name: "Raphael Warnock", office: "U.S. Senator from Georgia", cmtes: [["C00736876", "Senate campaign"]] },
+    { name: "Gretchen Whitmer", office: "Governor of Michigan", cmtes: [["C00842104", "her PAC (Fight Like Hell PAC)"]] },
+    { name: "Don Lemon", office: "News anchor", cmtes: [] },
+  ],
+};
+async function showDems28() {
+  const cycle = $("cycle").value;
+  const ids = DEMS_2028.people.flatMap(p => p.cmtes.map(c => c[0]));
+  loading("2028 Democrats");
+  try {
+    // Money raised and spent: one lookup per kind of committee covers everyone
+    const tot = {};
+    await Promise.all(["presidential", "house-senate", "pac"].map(async type => {
+      const data = await fec(`/totals/${type}/`, { committee_id: ids, cycle, per_page: 100 });
+      for (const r of data.results) tot[r.committee_id] = r;
+    }));
+    const people = DEMS_2028.people.map((p, i) => {
+      const cs = p.cmtes.map(([id, what]) => ({ id, what, t: tot[id] }));
+      const sum = f => cs.reduce((a, c) => a + (c.t?.[f] || 0), 0);
+      return { ...p, i, cs, raised: sum("receipts"), spent: sum("disbursements"), cash: sum("last_cash_on_hand_end_period") };
+    }).sort((a, b) => b.spent - a.spent || a.name.localeCompare(b.name));
+    const active = people.filter(p => p.cs.some(c => c.t));
+    const none = people.filter(p => !p.cs.some(c => c.t));
+    const row = p => `<tr><td><b>${esc(p.name)}</b><br><small class="msg">${esc(p.office)}</small></td>
+      <td><small>${p.cs.filter(c => c.t).map(c => `${groupLink(c.id, c.t.committee_name || c.id)} <span class="msg">${esc(c.what)} · spent ${money(c.t.disbursements)}</span>`).join("<br>")}</small></td>
+      <td class="amt">${money(p.raised)}</td><td class="amt">${money(p.spent)}</td><td class="amt">${money(p.cash)}</td>
+      <td><button class="secondary" data-d28="${p.i}">Top vendors</button></td></tr>
+      <tr class="d28row" id="d28-${p.i}" hidden><td colspan="6"></td></tr>`;
+    $("results").innerHTML = `<div class="card">${printBar()}<h2>Possible 2028 Democratic presidential candidates</h2>${printStamp()}
+      <p class="msg" style="margin:0">${cycle - 1}–${cycle} election cycle · federal (FEC) committees only</p>
+      <p class="note">People listed by <a href="${DEMS_2028.source}" target="_blank">Ballotpedia</a> as possible candidates for the 2028 Democratic nomination (as of ${DEMS_2028.asOf}),
+      with each person's campaign committee and the PACs they sponsor. Click <b>Top vendors</b> to see who their committees paid, or click a committee for all its payments.</p>
+      <div class="scroll"><table><tr><th>Person</th><th>Federal committees</th><th class="amt">Raised</th><th class="amt">Spent</th><th class="amt">Cash on hand</th><th></th></tr>
+      ${active.map(row).join("")}</table></div>
+      ${none.length ? `<h3>No federal committee money this cycle</h3>
+      <p class="note">${none.map(p => `<b>${esc(p.name)}</b> (${esc(p.office)})`).join(", ")}.
+      Governors, mayors and other state or local officials raise money under state law, which the FEC doesn't cover. Some of these people have federal committees in other cycles; pick another cycle above to check.</p>` : ""}
+      <h3>About these numbers</h3>
+      <p class="note">Raised, spent and cash on hand add up each person's committees, from the FEC's summary of each committee's reports.
+      When one of a person's committees gives money to another (for example, a leadership PAC donating to the same person's campaign), that money can count in both.
+      The Top vendors list leaves out money sent to other committees, so it only counts payments to outside vendors and people.
+      Super PACs that support a person but aren't run by them are not included.</p></div>`;
+  } catch (err) { showError($("results"), err); }
+}
+// "Top vendors" for one person: every payment by all of their committees, combined
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-d28]");
+  if (!b) return;
+  const p = DEMS_2028.people[Number(b.dataset.d28)], tr = $(`d28-${b.dataset.d28}`), cell = tr.firstElementChild;
+  if (!tr.hidden && cell.dataset.loaded) { tr.hidden = true; return; }
+  tr.hidden = false;
+  if (cell.dataset.loaded) return;
+  cell.innerHTML = `<p class="msg">Loading payments…</p>`;
+  try {
+    const cycle = $("cycle").value;
+    const { rows: raw, total } = await fecAll("/schedules/schedule_b/", { committee_id: p.cmtes.map(c => c[0]), two_year_transaction_period: cycle, sort: "-disbursement_amount" });
+    const items = applyMemos(raw.filter(r => !isTransfer(r) && !isSelfPayment(r)), "disbursement_amount", "recipient_name");
+    const vendors = sumBy(items, r => vendorMatchKey(r.recipient_name), r => r.disbursement_amount);
+    const all = vendors.reduce((a, v) => a + v.total, 0);
+    cell.innerHTML = !vendors.length ? `<p class="msg">No itemized payments to vendors this cycle.</p>`
+      : loadedNote(raw.length, total) + `<p class="note">${esc(p.name)}'s committees paid <b>${money(all)}</b> to ${vendors.length.toLocaleString()} vendors and people. Money sent to other committees, loans and refunds are left out.</p>
+        <table><tr><th>#</th><th>Vendor or person</th><th>Paid by</th><th class="amt">Payments</th><th class="amt">Total</th><th class="amt">Share</th></tr>
+        ${vendors.slice(0, 15).map((v, i) => `<tr><td>${i + 1}</td><td>${vendorLink(v.sample.recipient_name)}</td><td><small class="msg">${esc([...new Set(items.filter(r => vendorMatchKey(r.recipient_name) === v.key).map(r => r.committee?.name))].join(", "))}</small></td>
+          <td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td><td class="amt">${Math.round(100 * v.total / all)}%</td></tr>`).join("")}</table>`;
+    cell.dataset.loaded = "1";
+  } catch (err) { showError(cell, err); }
+});
 
 // ---------- Printing ----------
 // A Print button for the top of any results page, plus a line that only appears on paper.
@@ -940,20 +1043,24 @@ async function showTop() {
   }
   const cacheKey = `${cycle}|${min}|${useNotices(cycle)}`;
   const maxPages = hasOwnKey() ? 200 : 3;
+  // Ready-made FEC data for recent cycles, built from the FEC's bulk files: no FEC lookups needed
+  const pre = await getTopFile(cycle);
   $("results").innerHTML = `<div class="card"><h2>Top vendors</h2>
     <p class="msg" id="topStatus">Loading payments…</p><div class="progress"><div id="topBar" style="width:2%"></div></div>
-    ${hasOwnKey() ? "" : `<p class="err">You're using the practice key, so only a small sample will load. Add your own free API key above for the full leaderboard.</p>`}</div>`;
+    ${pre || hasOwnKey() ? "" : `<p class="err">You're using the practice key, so only a small sample will load. Add your own free API key above for the full leaderboard.</p>`}</div>`;
   try {
     const status = (label, n, t) => {
       $("topStatus").textContent = `Loading ${label}: ${n.toLocaleString()} of ${t.toLocaleString()} payments…`;
       $("topBar").style.width = Math.min(100, Math.max(2, (n / Math.max(t, 1)) * 100)) + "%";
     };
     // Outside-group data is also where party independent expenditures show up, so load it for either.
-    const totalSteps = (who.outside || who.party ? 3 : 0) + (who.camp ? 1 : 0) + (who.party ? 1 : 0) + (who.irs ? 1 : 0) + (who.npo ? 1 : 0);
+    const d = pre && fromTopFile(pre, min);
+    const totalSteps = (d ? 0 : (who.outside || who.party ? 3 : 0) + (who.camp ? 1 : 0) + (who.party ? 1 : 0)) + (who.irs ? 1 : 0) + (who.npo ? 1 : 0);
     let stepN = 0;
     const step = () => `step ${++stepN} of ${totalSteps}`;
     let data = { ie: { rows: [], total: 0 }, other: { rows: [], total: 0 }, ec: [], cc: [] };
-    if (who.outside || who.party) {
+    if (d) data = d.data;
+    else if (who.outside || who.party) {
       data = topCache[cacheKey];
       if (data) stepN += 3;
       else {
@@ -971,7 +1078,8 @@ async function showTop() {
     }
     const ck = `${cycle}|${min}`;
     let camp = { rows: [], total: 0 };
-    if (who.camp) {
+    if (d) camp = d.camp;
+    else if (who.camp) {
       const s = step();
       camp = campCache[ck];
       if (!camp) {
@@ -983,7 +1091,8 @@ async function showTop() {
       }
     }
     let party = { b: { rows: [], total: 0 }, f: [] };
-    if (who.party) {
+    if (d) party = d.party;
+    else if (who.party) {
       const s = step();
       party = partyCache[ck];
       if (!party) {
@@ -1010,6 +1119,50 @@ async function showTop() {
     }
     renderTop({ ...data, camp, party, irs, npo }, cycle, min, $("side").value, who);
   } catch (err) { showError($("results"), err); }
+}
+
+// ---------- Ready-made Top vendors data ----------
+// tools/build_fec_top.py turns the FEC's bulk files into irs-data/fec_top_<cycle>.json.gz (every payment of $25,000 or more).
+// Here each compact row is turned back into the same shape the FEC API returns, so the rest of Top vendors works unchanged.
+const topFiles = {};
+function getTopFile(cycle) {
+  if (!(cycle in topFiles)) topFiles[cycle] = Number(cycle) >= 2020 ? loadGz(`irs-data/fec_top_${cycle}.json.gz`).catch(() => null) : Promise.resolve(null);
+  return topFiles[cycle];
+}
+function fromTopFile(t, min) {
+  if (min < t.min) return null;   // the file only has payments of $25,000 or more
+  const cms = new Map();
+  const cmte = id => {
+    if (!id || !t.cm[id]) return null;
+    if (!cms.has(id)) { const c = t.cm[id]; cms.set(id, { committee_id: id, name: c[0], committee_type: c[1], party: c[2] || null, affiliated_committee_name: c[3] || null }); }
+    return cms.get(id);
+  };
+  const cand = id => t.cn[id] || ["", ""];
+  const b = t.b.filter(r => r[2] >= min).map(r => ({
+    committee_id: r[0], committee: cmte(r[0]), recipient_name: r[1], disbursement_amount: r[2], disbursement_date: r[3],
+    line_number: r[4], disbursement_description: r[5], disbursement_purpose_category: r[6], memo_code: r[7] || null,
+    transaction_id: r[8], back_reference_transaction_id: r[9] || null, file_number: r[10],
+    recipient_committee_id: r[11] || null, recipient_committee: cmte(r[11]) }));
+  const typed = types => b.filter(r => types.includes(r.committee?.committee_type));
+  // Memo lines in these files don't say which payment they break down, so count the payment itself and skip its memo lines
+  const ie = useNotices(t.cycle)
+    ? t.ien.filter(r => r[2] >= min).map(r => ({ committee_id: r[0], committee: cmte(r[0]), payee_name: r[1], expenditure_amount: r[2],
+        expenditure_date: r[3], dissemination_date: r[4], candidate_id: r[5], support_oppose_indicator: r[6], election_type: r[7],
+        transaction_id: r[8], file_number: r[9], candidate_name: r[10], candidate_party: r[11] || null }))
+    : t.ier.filter(r => r[2] >= min && r[7] !== "X").map(r => ({ committee_id: r[0], committee: cmte(r[0]), payee_name: r[1], expenditure_amount: r[2],
+        expenditure_date: r[3], candidate_id: r[4], support_oppose_indicator: r[5], election_type: r[6],
+        transaction_id: r[8], file_number: r[9], candidate_name: cand(r[4])[0], candidate_party: cand(r[4])[1] || null }));
+  const f = t.f.filter(r => r[2] >= min && r[4] !== "X").map(r => ({ committee_id: r[0], committee: cmte(r[0]), committee_name: cmte(r[0])?.name,
+    payee_name: r[1], expenditure_amount: r[2], expenditure_date: r[3], transaction_id: r[5], file_number: r[6] }));
+  const ec = t.ec.map(r => ({ committee_id: r[0], committee_name: r[1], payee_name: r[2], amount: r[3], disbursement_amount: r[4], disbursement_date: r[5] }));
+  const cc = t.cc.map(r => ({ committee_id: r[0], committee_name: r[1], candidate_id: r[2], candidate_name: r[3], candidate_party: r[4] || null,
+    transaction_amount: r[5], support_oppose_indicator: r[6], primary_general_indicator: r[7] }));
+  const set = rows => ({ rows, total: rows.length });
+  return {
+    data: { ie: set(ie), other: set(typed(OUTSIDE_TYPES)), ec, cc, fecAsOf: t.as_of },
+    camp: set(typed(["H", "S", "P"])),
+    party: { b: set(typed(["X", "Y"])), f },
+  };
 }
 
 // Which side each group is on, judged by its ad & outreach spending:
@@ -1228,7 +1381,8 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const whoLabel = listJoin(kinds.map(k => partName[k]));
   const WhoLabel = whoLabel.charAt(0).toUpperCase() + whoLabel.slice(1);
   let html = `<div class="card">${printBar()}<h2>Top vendors paid by ${esc(whoLabel)}</h2>${printStamp()}
-    <p class="msg" style="margin:0">${cycleLabel(cycle)} · payments of ${money(min)} or more</p>`;
+    <p class="msg" style="margin:0">${cycleLabel(cycle)} · payments of ${money(min)} or more</p>
+    ${data.fecAsOf ? `<p class="note" style="margin-top:4px">FEC payments come from a ready-made copy of the FEC's data files as of ${esc(data.fecAsOf)}, so this page doesn't wait on the FEC. Payments filed after that date aren't included yet.</p>` : ""}`;
   if (!vList.length) { $("results").innerHTML = html + `<p>No payments found.</p></div>`; return; }
   html += `<p class="headline">${esc(WhoLabel)} paid <b>${money(grand)}</b> to <b>${vList.length.toLocaleString()} vendors</b>.
     ${multi ? `That's ${listJoin(kinds.map(k => `<b>${money(byKind(k))}</b> from ${KIND[k].plural}`))}.` : ""}
