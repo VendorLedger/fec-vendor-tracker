@@ -504,7 +504,7 @@ async function showVendor(q) {
     // Same cleanup as the leaderboard: no fake filers, transfers, loan repayments, own-account moves or ActBlue/WinRed
     const fake = [...ie.rows, ...other.rows].filter(r => !isRegistered(r)).length;
     const ieRows = applyMemos(ie.rows.filter(r => isRegistered(r) && who[kindOf(r)]), "expenditure_amount", "payee_name");
-    const bRows = applyMemos(other.rows.filter(r => isRegistered(r) && !CONDUITS[r.committee_id] && !isTransfer(r) && !isSelfPayment(r)),
+    const bRows = applyMemos(other.rows.filter(r => isRegistered(r) && conduitOk(r) && !isTransfer(r) && !isSelfPayment(r)),
                              "disbursement_amount", "recipient_name");
     const fRows = applyMemos(sf.rows, "expenditure_amount", "payee_name");
     const keys = spellings.map(vendorMatchKey).filter(Boolean);
@@ -596,7 +596,7 @@ async function showVendor(q) {
       const loaded = ie.rows.length + other.rows.length + sf.rows.length, all = ie.total + other.total + sf.total;
       html += `<p class="note">${loaded < all ? `Based on the ${loaded.toLocaleString()} largest of ${all.toLocaleString()} payment records.${hasOwnKey() ? "" : " Add your own API key to load more."} ` : ""}
         ${active.length > 75 ? `The screen shows the 75 largest payments until you click "Show all"; printing always includes all ${active.length.toLocaleString()}. ` : ""}
-        Left out: transfers between committees, loan repayments, refunds to donors, payments between a committee's own accounts, and ActBlue/WinRed processing payments${fake ? `, plus ${fake} report${fake === 1 ? "" : "s"} from filers with no FEC registration record` : ""}.
+        Left out: transfers between committees, loan repayments, refunds to donors, investment losses, payments between a committee's own accounts, and the donations ActBlue and WinRed pass along (their own staff and vendor costs are included)${fake ? `, plus ${fake} report${fake === 1 ? "" : "s"} from filers with no FEC registration record` : ""}.
         Negative amounts are refunds or corrections.</p>
         ${who.irs ? irsNote(irsInfo, `For this search: ${active.filter(p => p.src === "irs").length.toLocaleString()} IRS payment${active.filter(p => p.src === "irs").length === 1 ? "" : "s"} counted${irsLeftOut.length ? `, ${irsLeftOut.length} left out as gifts, transfers or refunds` : ""}${irsDup.length ? `, and <b>${irsDup.length} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days), so they aren't counted twice` : ", and none looked like copies of FEC payments"}. The IRS side matches any name containing your search, so check the spellings list.`) : ""}
         ${who.npo ? `<p class="note">${srcBadge("npo")} <b>Staff pay (Form 990):</b> nonprofits list their officers, directors and key employees, plus their five highest-paid employees over $100,000, with title, hours and yearly pay.
@@ -1001,12 +1001,17 @@ function groupLeans(ieRows) {
 // amounts (e.g. $9 billion to "Warren Buffet"). Real committees and organizations always have a record.
 const isRegistered = r => !!r.committee;
 // Donations and transfers to other committees (federal or state) are not vendor payments,
-// and neither are campaigns repaying loans (usually to the candidate) or refunding donors.
+// and neither are campaigns repaying loans (usually to the candidate), refunding donors, or losing money on investments.
 const isTransfer = r => !!r.recipient_committee_id
-  || /CONTRIBUTION|DONATION|TRANSFER|LOAN|REFUND|LINE OF CREDIT|CREDIT LINE/i.test(`${r.disbursement_description || ""} ${r.disbursement_purpose_category || ""}`);
+  || /CONTRIBUTION|DONATION|TRANSFER|LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|REALIZED LOSS|LOSS ON INVESTMENT|INVESTMENT LOSS/i.test(`${r.disbursement_description || ""} ${r.disbursement_purpose_category || ""}`);
 
 // Donation-processing platforms: they pass donors' money to candidates and aren't groups spending to win races.
 const CONDUITS = { C00401224: "ActBlue", C00694323: "WinRed" };
+// Most of what ActBlue and WinRed report is donations passed along to candidates, which isn't vendor spending.
+// Their own running costs (staff, payroll, lawyers, vendors) are on line 21B, "operating expenditures", so only that line counts.
+const conduitOk = r => !CONDUITS[r.committee_id] || String(r.line_number || "").toUpperCase().endsWith("21B");
+// Sides that are known for certain: ActBlue serves Democrats, WinRed serves Republicans.
+const KNOWN_SIDE = { C00401224: "dem", C00694323: "rep" };
 
 // Groups often work through several committees: e.g. SMP (a PAC) funds WinSenate, which runs the ads.
 // The FEC record for each committee names its affiliate, so link those into one "group family".
@@ -1095,12 +1100,12 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
 
   // ----- Outside groups -----
   const ieReal = ie.rows.filter(r => isRegistered(r) && !isPartyCmte(r));
-  const bReal = other.rows.filter(r => isRegistered(r) && !CONDUITS[r.committee_id]);
-  const conduitSum = sumAmt(other.rows.filter(r => CONDUITS[r.committee_id] && !isTransfer(r)));
+  const bReal = other.rows.filter(r => isRegistered(r) && conduitOk(r));
+  const conduitSum = sumAmt(other.rows.filter(r => CONDUITS[r.committee_id] && !conduitOk(r) && !isTransfer(r)));
   const fam = buildFamilies([...ieReal.map(r => r.committee), ...bReal.map(r => r.committee), ...bReal.map(r => r.recipient_committee)]);
   const leansFam = familyLeans(ieReal, bReal.filter(isTransfer), fam);
   const leans = new Map([...ieReal, ...bReal].map(r => [r.committee_id, leansFam.get(fam.root(r.committee_id))]).filter(([, l]) => l));
-  const keepGroup = id => !dem || ((l => l && l.dem > l.rep)(leansFam.get(fam.root(id))));
+  const keepGroup = id => !dem || (KNOWN_SIDE[id] ? KNOWN_SIDE[id] === "dem" : (l => l && l.dem > l.rep)(leansFam.get(fam.root(id))));
   // A family's label: its biggest members' names, e.g. "SMP / WINSENATE"
   const memberSpend = new Map();
   const famLabel = root => { const ns = [...fam.members(root)].sort((a, b) => (memberSpend.get(b) || 0) - (memberSpend.get(a) || 0)).map(fam.name).filter(Boolean); return ns.slice(0, 3).join(" / ") + (ns.length > 3 ? ` + ${ns.length - 3} more` : ""); };
@@ -1244,7 +1249,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     ${unknownSum > 0 ? `Groups whose side still can't be told were left out (${money(unknownSum)} in vendor payments).` : ""}</p>` : ""}
     ${!who.outside ? "" : `<p class="note"><b>Groups with several committees are combined.</b> Many groups use one committee to raise money and another to run ads, such as SMP and WinSenate.
     When the FEC record links them as affiliates, their spending is added together under one name, like "SMP / WINSENATE".
-    ${conduitSum > 0 ? `ActBlue and WinRed are left out (${money(conduitSum)} in their own vendor payments), since they are donation-processing platforms rather than groups spending to win races.` : ""}</p>
+    ActBlue and WinRed pass donations along to candidates; those are left out${conduitSum > 0 ? ` (${money(conduitSum)} on other report lines)` : ""}. Only their own operating costs (line 21B: staff, payroll, lawyers and other vendors) are counted, with ActBlue on the Democratic side and WinRed on the Republican side.</p>
     <p class="note"><b>Outside groups:</b> payments from super PACs, PACs, and organizations that report their own independent expenditures (such as nonprofits and unions).
     Vendor rankings also include issue ads that mention a candidate (electioneering communications).
     ${ecUnknown.length ? `${ecUnknown.length} issue-ad payment${ecUnknown.length === 1 ? "" : "s"} totaling ${money(ecUnknownSum)} were left out because the organization behind them files no for/against spending, so its side can't be told.` : ""}
