@@ -15,6 +15,8 @@
   main { max-width: 920px; margin: 0 auto; padding: 32px 20px 60px; }
   h1 { font-size: 28px; margin: 0 0 4px; }
   .sub { color: var(--muted); margin: 0 0 24px; }
+  .sources { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; font-size: 14px; }
+  .sources > span { white-space: nowrap; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
   .tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
   .tabs label { cursor: pointer; }
@@ -95,7 +97,11 @@
 <body>
 <main>
   <h1>Outside Spending Lookup</h1>
-  <p class="sub">See what super PACs and other outside groups spent in federal elections, and who they paid. Data from the FEC <span class="src fec">FEC</span>, plus IRS reports from 527 groups <span class="src irs">IRS</span> and nonprofits <span class="src npo">990</span> when you tick those boxes.</p>
+  <p class="sub">Find out who gets paid in politics. Look up any candidate, political group or vendor to see which consultants, firms and staff were paid by campaigns, party committees, super PACs and political nonprofits, and how much.
+    <span class="sources">Results are marked by source:
+      <span><span class="src fec">FEC</span> federal campaign finance reports</span>
+      <span><span class="src irs">IRS</span> reports from 527 political groups</span>
+      <span><span class="src npo">990</span> nonprofit tax returns</span></span></p>
 
   <div class="card">
     <div class="tabs" id="tabs">
