@@ -533,7 +533,7 @@ async function showVendor(q) {
     const staffMatch = staffInfo ? staffInfo.rows.filter(p => spellings.some(sp => nameHasWords(sp, p.name))) : [];
     const staffPay = staffMatch.map(p => ({
       r: {}, kind: "npo", src: "npo", staff: true, how: "Staff pay, yearly total", amt: p.own, gid: "npo:" + p.ein, gname: p.org, party: irsLean2[p.side],
-      name: p.name, date: p.end, sub: p.sub,
+      name: p.name, date: p.end, sub: p.sub, rel: p.rel,
       desc: [p.title, p.hours && Number(p.hours) ? `${Number(p.hours)} hours/week` : "",
              p.rel ? `also ${money(p.rel)} from related groups` : "", p.oth ? `${money(p.oth)} other compensation (benefits, retirement, etc.)` : ""].filter(Boolean).join(" · ") }));
     const pay = [...fecPay, ...irsPay, ...npoPay, ...staffPay].sort((a, b) => (b.amt || 0) - (a.amt || 0));
@@ -591,7 +591,7 @@ async function showVendor(q) {
           <td>${p.src !== "fec" ? esc(p.gname) : groupLink(p.gid, p.gname || p.gid)}${partyTag(p.party)}<br><small class="msg">${KIND[p.kind].one}${p.sub ? ` · ${esc(p.sub)}` : ""}</small></td>
           <td>${vendorLink(p.name)}<br><small class="msg">${esc(p.desc || "")}</small>${memoNote(p.r)}</td>
           <td><small class="msg">${esc(p.how)}${p.src === "irs" ? "<br>IRS Form 8872" : p.src === "npo" ? "<br>IRS Form 990" : ""}${p.cand ? `<br>${p.so ? (p.so === "O" ? "Against " : "For ") : "About "}${esc(p.cand)}` : ""}</small></td>
-          <td class="amt">${money(p.amt)}${p.amt < 0 ? `<br><small class="msg">refund or correction</small>` : ""}${p.trimmed ? `<br><small class="msg">${money(p.trimmed)} less, already counted from FEC reports</small>` : ""}<br><small>${sourceLink(p.r.pdf_url)}</small></td></tr>`), 75)}
+          <td class="amt">${money(p.amt)}${p.amt < 0 ? `<br><small class="msg">refund or correction</small>` : ""}${p.trimmed ? `<br><small class="msg">${money(p.trimmed)} less, already counted from FEC reports</small>` : ""}${p.staff && !p.amt && p.rel ? `<br><small class="msg">paid ${money(p.rel)} by related organizations instead (not added, since it may already appear above)</small>` : ""}<br><small>${sourceLink(p.r.pdf_url)}</small></td></tr>`), 75)}
         </table></div>${showAllBtn(active.length, 75, "payments")}</div>`;
       const loaded = ie.rows.length + other.rows.length + sf.rows.length, all = ie.total + other.total + sf.total;
       html += `<p class="note">${loaded < all ? `Based on the ${loaded.toLocaleString()} largest of ${all.toLocaleString()} payment records.${hasOwnKey() ? "" : " Add your own API key to load more."} ` : ""}
@@ -601,7 +601,8 @@ async function showVendor(q) {
         ${who.irs ? irsNote(irsInfo, `For this search: ${active.filter(p => p.src === "irs").length.toLocaleString()} IRS payment${active.filter(p => p.src === "irs").length === 1 ? "" : "s"} counted${irsLeftOut.length ? `, ${irsLeftOut.length} left out as gifts, transfers or refunds` : ""}${irsDup.length ? `, and <b>${irsDup.length} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days), so they aren't counted twice` : ", and none looked like copies of FEC payments"}. The IRS side matches any name containing your search, so check the spellings list.`) : ""}
         ${who.npo ? `<p class="note">${srcBadge("npo")} <b>Staff pay (Form 990):</b> nonprofits list their officers, directors and key employees, plus their five highest-paid employees over $100,000, with title, hours and yearly pay.
           The amount shown is what <i>this</i> group paid the person that year. Pay from related groups (for example a sister charity or PAC) and other compensation such as benefits are listed in the description but not added to the totals.
-          Names are matched in any word order. ${staffMatch.length ? `${staffMatch.length} staff pay record${staffMatch.length === 1 ? "" : "s"} found.` : "No staff pay records matched."}
+          Some people are listed with $0 from the group itself and their pay coming from related organizations (for example ActBlue Civics' CEO, who is paid through other ActBlue entities). That related pay is shown but not added, because it often already appears in FEC reports.
+          Staff pay covers all advocacy groups, unions and trade groups, even those that reported no political activity. Names are matched in any word order. ${staffMatch.length ? `${staffMatch.length} staff pay record${staffMatch.length === 1 ? "" : "s"} found.` : "No staff pay records matched."}
           Staff pay is never included in the Top vendors leaderboard.</p>` : ""}
         ${who.npo ? npoNote(npoInfo, `${npoCut > 0 ? `${money(npoCut)} was subtracted from 990 figures because the same group already reported paying this vendor to the FEC.` : ""}`) : ""}`;
       $("results").innerHTML = html + `</div>`;
