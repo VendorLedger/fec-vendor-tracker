@@ -459,6 +459,16 @@ document.addEventListener("click", e => {
 });
 
 // ---------- Vendor or person ----------
+// The current vendor results, so ticking a spelling can recount them without searching again
+let vendorView = null;
+document.addEventListener("change", e => {
+  const box = e.target.closest("[data-spelling]");
+  if (box && vendorView) { vendorView.toggle(box.dataset.spelling, box.checked); vendorView.redraw(); }
+});
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-spellall]");
+  if (b && vendorView) { vendorView.all(b.dataset.spellall === "1"); vendorView.redraw(); }
+});
 // Searches every kind of spender the boxes are ticked for: outside groups, candidate campaigns, party committees.
 const kindOf = r => {
   const t = r.committee?.committee_type;
@@ -507,51 +517,72 @@ async function showVendor(q) {
     const pay = [...fecPay, ...irsPay].sort((a, b) => (b.amt || 0) - (a.amt || 0));
     const showSrc = who.irs;
 
-    const kinds = ["camp", "outside", "party", "irs"].filter(k => who[k]);
-    let html = `<div class="card">${printBar()}<h2>Payments to "${esc(q)}"</h2>${printStamp()}
-      <p class="msg" style="margin:0">${cycleLabel(cycle)} · from ${listJoin(kinds.map(k => KIND[k].plural))}</p>
-      <p class="note">Searched these spellings: ${spellings.map(x => `“${esc(x)}”`).join(", ")}. To add another, separate spellings with commas, e.g. <i>TargetSmart, Target Smart</i>.</p>`;
-    if (!pay.length) {
-      $("results").innerHTML = html + `<p>No payments found. Try a shorter name (for example, one distinctive word), a different cycle, or tick more boxes.</p></div>`;
-      return;
-    }
-    const total = pay.reduce((a, p) => a + (p.amt || 0), 0);
-    const byKind = k => pay.filter(p => p.kind === k).reduce((a, p) => a + (p.amt || 0), 0);
-    const bySrc = s => pay.filter(p => p.src === s).reduce((a, p) => a + (p.amt || 0), 0);
-    const partyTag = p => p ? ` <small class="msg">(${esc(p)})</small>` : "";
-    html += `<p class="note">The FEC matches names loosely, so results can include similarly named vendors. Click a name to search for it exactly.</p>
-      <div class="totals">
-        <div class="total n"><div>Total received</div><div class="num">${money(total)}</div></div>
-        ${kinds.map(k => `<div class="total ${k === "irs" ? "irs" : "n"}"><div>${KIND[k].col}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}</div><div class="num">${money(byKind(k))}</div></div>`).join("")}
-      </div>
-      ${showSrc ? `<p class="note">By where it was reported: ${srcBadge("fec")} <b>${money(bySrc("fec"))}</b> in FEC reports · ${srcBadge("irs")} <b>${money(bySrc("irs"))}</b> in IRS reports.</p>` : ""}`;
-    // Every spelling of the name that turned up, so look-alike vendors that don't belong are easy to spot
-    const spelled = sumBy(pay, p => p.name, p => p.amt);
-    html += `<h3>Spellings found</h3><p class="note">All of these are counted together above. If one is a different company, search with a more exact name.</p>
-      <div class="limited"><div class="scroll"><table><tr><th>Name as filed</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
-      ${limitRows(spelled.map(n => `<tr><td>${esc(n.key)}${showSrc ? " " + [...new Set(pay.filter(p => p.name === n.key).map(p => p.src))].map(srcBadge).join(" ") : ""}</td><td class="amt">${n.count}</td><td class="amt">${money(n.total)}</td></tr>`), 20)}
-      </table></div>${showAllBtn(spelled.length, 20, "spellings")}</div>`;
-    const payers = sumBy(pay, p => p.gid, p => p.amt);
-    html += `<h3>Who paid them</h3><div class="limited"><div class="scroll"><table><tr><th>Campaign, group or party</th><th>Kind</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
-      ${limitRows(payers.map(g => `<tr><td>${payerLink(g.key, g.sample.gname || g.key, showSrc)}${partyTag(g.sample.party)}</td>
-        <td><small class="msg">${kindLabel(g.sample.kind, showSrc)}</small></td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 30)}
-      </table></div>${showAllBtn(payers.length, 30, "payers")}</div>`;
-    html += `<h3>Individual payments</h3>
-      <div class="limited"><div class="scroll"><table><tr><th>Date</th>${showSrc ? "<th>Source</th>" : ""}<th>Paid by</th><th>Paid to / for</th><th>Type</th><th class="amt">Amount</th></tr>
-      ${limitRows(pay.map(p => `<tr>
-        <td>${esc((p.date || "").slice(0, 10))}</td>${showSrc ? `<td>${srcBadge(p.src)}</td>` : ""}
-        <td>${p.src === "irs" ? esc(p.gname) : groupLink(p.gid, p.gname || p.gid)}${partyTag(p.party)}<br><small class="msg">${KIND[p.kind].one}</small></td>
-        <td>${vendorLink(p.name)}<br><small class="msg">${esc(p.desc || "")}</small>${memoNote(p.r)}</td>
-        <td><small class="msg">${esc(p.how)}${p.src === "irs" ? "<br>IRS Form 8872" : ""}${p.cand ? `<br>${p.so ? (p.so === "O" ? "Against " : "For ") : "About "}${esc(p.cand)}` : ""}</small></td>
-        <td class="amt">${money(p.amt)}${p.amt < 0 ? `<br><small class="msg">refund or correction</small>` : ""}<br><small>${sourceLink(p.r.pdf_url)}</small></td></tr>`), 75)}
-      </table></div>${showAllBtn(pay.length, 75, "payments")}</div>`;
-    const loaded = ie.rows.length + other.rows.length + sf.rows.length, all = ie.total + other.total + sf.total;
-    html += `<p class="note">${loaded < all ? `Based on the ${loaded.toLocaleString()} largest of ${all.toLocaleString()} payment records.${hasOwnKey() ? "" : " Add your own API key to load more."} ` : ""}
-      ${pay.length > 75 ? `The screen shows the 75 largest payments until you click "Show all"; printing always includes all ${pay.length.toLocaleString()}. ` : ""}
-      Left out: transfers between committees, loan repayments, refunds to donors, payments between a committee's own accounts, and ActBlue/WinRed processing payments${fake ? `, plus ${fake} report${fake === 1 ? "" : "s"} from filers with no FEC registration record` : ""}.
-      Negative amounts are refunds or corrections.</p>
-      ${who.irs ? irsNote(irsInfo, `For this search: ${irsPay.length.toLocaleString()} IRS payment${irsPay.length === 1 ? "" : "s"} counted${irsLeftOut.length ? `, ${irsLeftOut.length} left out as gifts, transfers or refunds` : ""}${irsDup.length ? `, and <b>${irsDup.length} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days), so they aren't counted twice` : ", and none looked like copies of FEC payments"}. The IRS side matches any name containing your search, so check the spellings list.`) : ""}`;
-    $("results").innerHTML = html + `</div>`;
+    // Draws the results. It runs again whenever a spelling is ticked or unticked, without searching again.
+    const excluded = new Set();
+    let spellingsOpen = false;
+    const render = () => {
+      const kinds = ["camp", "outside", "party", "irs"].filter(k => who[k]);
+      let html = `<div class="card">${printBar()}<h2>Payments to "${esc(q)}"</h2>${printStamp()}
+        <p class="msg" style="margin:0">${cycleLabel(cycle)} · from ${listJoin(kinds.map(k => KIND[k].plural))}</p>
+        <p class="note">Searched these spellings: ${spellings.map(x => `“${esc(x)}”`).join(", ")}. To add another, separate spellings with commas, e.g. <i>TargetSmart, Target Smart</i>.</p>`;
+      if (!pay.length) {
+        $("results").innerHTML = html + `<p>No payments found. Try a shorter name (for example, one distinctive word), a different cycle, or tick more boxes.</p></div>`;
+        return;
+      }
+      // Only payments to the spellings that are ticked in the "Spellings found" list are counted
+      const active = pay.filter(p => !excluded.has(p.name));
+      const total = active.reduce((a, p) => a + (p.amt || 0), 0);
+      const byKind = k => active.filter(p => p.kind === k).reduce((a, p) => a + (p.amt || 0), 0);
+      const bySrc = s => active.filter(p => p.src === s).reduce((a, p) => a + (p.amt || 0), 0);
+      const partyTag = p => p ? ` <small class="msg">(${esc(p)})</small>` : "";
+      html += `<p class="note">The FEC matches names loosely, so results can include similarly named vendors. Click a name to search for it exactly.</p>
+        <div class="totals">
+          <div class="total n"><div>Total received</div><div class="num">${money(total)}</div></div>
+          ${kinds.map(k => `<div class="total ${k === "irs" ? "irs" : "n"}"><div>${KIND[k].col}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}</div><div class="num">${money(byKind(k))}</div></div>`).join("")}
+        </div>
+        ${showSrc ? `<p class="note">By where it was reported: ${srcBadge("fec")} <b>${money(bySrc("fec"))}</b> in FEC reports · ${srcBadge("irs")} <b>${money(bySrc("irs"))}</b> in IRS reports.</p>` : ""}`;
+      // Every spelling of the name that turned up, so look-alike vendors that don't belong are easy to spot
+      const spelled = sumBy(pay, p => p.name, p => p.amt);
+      const offSum = pay.filter(p => excluded.has(p.name)).reduce((a, p) => a + (p.amt || 0), 0);
+      html += `<h3>Spellings found</h3><p class="note">Untick any spelling that's a different company or person. Everything on this page, including the totals above, counts only the ticked spellings.</p>
+        ${spelled.length > 1 ? `<p class="no-print" style="margin:6px 0"><button type="button" class="secondary showall" data-spellall="1">Tick all</button> <button type="button" class="secondary showall" data-spellall="0">Untick all</button></p>` : ""}
+        ${excluded.size ? `<p class="note"><b>${excluded.size} spelling${excluded.size === 1 ? "" : "s"} not counted</b> (${money(offSum)}).</p>` : ""}
+        <div class="limited${spellingsOpen ? " expanded" : ""}"><div class="scroll"><table><tr><th>Count it?</th><th>Name as filed</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+        ${limitRows(spelled.map(n => `<tr${excluded.has(n.key) ? ' style="opacity:.5"' : ""}><td><input type="checkbox" data-spelling="${esc(n.key)}"${excluded.has(n.key) ? "" : " checked"} aria-label="Count payments to ${esc(n.key)}">${excluded.has(n.key) ? `<span class="print-only">Not counted</span>` : ""}</td>
+          <td>${esc(n.key)}${showSrc ? " " + [...new Set(pay.filter(p => p.name === n.key).map(p => p.src))].map(srcBadge).join(" ") : ""}</td><td class="amt">${n.count}</td><td class="amt">${money(n.total)}</td></tr>`), 20)}
+        </table></div>${spellingsOpen ? "" : showAllBtn(spelled.length, 20, "spellings")}</div>`;
+      if (!active.length) {
+        $("results").innerHTML = html + `<p>No spellings are ticked, so nothing is counted. Tick at least one above.</p></div>`;
+        return;
+      }
+      const payers = sumBy(active, p => p.gid, p => p.amt);
+      html += `<h3>Who paid them</h3><div class="limited"><div class="scroll"><table><tr><th>Campaign, group or party</th><th>Kind</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+        ${limitRows(payers.map(g => `<tr><td>${payerLink(g.key, g.sample.gname || g.key, showSrc)}${partyTag(g.sample.party)}</td>
+          <td><small class="msg">${kindLabel(g.sample.kind, showSrc)}</small></td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 30)}
+        </table></div>${showAllBtn(payers.length, 30, "payers")}</div>`;
+      html += `<h3>Individual payments</h3>
+        <div class="limited"><div class="scroll"><table><tr><th>Date</th>${showSrc ? "<th>Source</th>" : ""}<th>Paid by</th><th>Paid to / for</th><th>Type</th><th class="amt">Amount</th></tr>
+        ${limitRows(active.map(p => `<tr>
+          <td>${esc((p.date || "").slice(0, 10))}</td>${showSrc ? `<td>${srcBadge(p.src)}</td>` : ""}
+          <td>${p.src === "irs" ? esc(p.gname) : groupLink(p.gid, p.gname || p.gid)}${partyTag(p.party)}<br><small class="msg">${KIND[p.kind].one}</small></td>
+          <td>${vendorLink(p.name)}<br><small class="msg">${esc(p.desc || "")}</small>${memoNote(p.r)}</td>
+          <td><small class="msg">${esc(p.how)}${p.src === "irs" ? "<br>IRS Form 8872" : ""}${p.cand ? `<br>${p.so ? (p.so === "O" ? "Against " : "For ") : "About "}${esc(p.cand)}` : ""}</small></td>
+          <td class="amt">${money(p.amt)}${p.amt < 0 ? `<br><small class="msg">refund or correction</small>` : ""}<br><small>${sourceLink(p.r.pdf_url)}</small></td></tr>`), 75)}
+        </table></div>${showAllBtn(active.length, 75, "payments")}</div>`;
+      const loaded = ie.rows.length + other.rows.length + sf.rows.length, all = ie.total + other.total + sf.total;
+      html += `<p class="note">${loaded < all ? `Based on the ${loaded.toLocaleString()} largest of ${all.toLocaleString()} payment records.${hasOwnKey() ? "" : " Add your own API key to load more."} ` : ""}
+        ${active.length > 75 ? `The screen shows the 75 largest payments until you click "Show all"; printing always includes all ${active.length.toLocaleString()}. ` : ""}
+        Left out: transfers between committees, loan repayments, refunds to donors, payments between a committee's own accounts, and ActBlue/WinRed processing payments${fake ? `, plus ${fake} report${fake === 1 ? "" : "s"} from filers with no FEC registration record` : ""}.
+        Negative amounts are refunds or corrections.</p>
+        ${who.irs ? irsNote(irsInfo, `For this search: ${active.filter(p => p.src === "irs").length.toLocaleString()} IRS payment${active.filter(p => p.src === "irs").length === 1 ? "" : "s"} counted${irsLeftOut.length ? `, ${irsLeftOut.length} left out as gifts, transfers or refunds` : ""}${irsDup.length ? `, and <b>${irsDup.length} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days), so they aren't counted twice` : ", and none looked like copies of FEC payments"}. The IRS side matches any name containing your search, so check the spellings list.`) : ""}`;
+      $("results").innerHTML = html + `</div>`;
+    };
+    vendorView = {
+      toggle(name, on) { on ? excluded.delete(name) : excluded.add(name); },
+      all(on) { excluded.clear(); if (!on) for (const p of pay) excluded.add(p.name); },
+      redraw() { spellingsOpen = !!document.querySelector("[data-spelling]")?.closest(".limited")?.classList.contains("expanded"); const y = window.scrollY; render(); window.scrollTo(0, y); },
+    };
+    render();
   } catch (err) { showError($("results"), err); }
 }
 // ---------- Top vendors leaderboard ----------
