@@ -1,0 +1,6 @@
+# The site lives in the fec-vendor-site/ folder. It is plain static HTML with no build step,
+# so there is no build command. Paths below are relative to the base directory.
+[build]
+  base = "fec-vendor-site"
+  publish = "public"
+  functions = "netlify/functions"
