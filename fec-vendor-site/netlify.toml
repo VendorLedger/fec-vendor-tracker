@@ -1,0 +1,3 @@
+# Netlify settings: the website files are in "public"; the key middleman is in netlify/functions.
+[build]
+  publish = "public"
