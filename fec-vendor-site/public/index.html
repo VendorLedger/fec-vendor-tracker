@@ -135,6 +135,8 @@ if (SIGN_IN) {
   .src.state { background: #e3f4ec; color: #1f6b47; border: 1px solid #a9d9c0; }
   .total.state { background: #e3f4ec; color: #1f6b47; }
   .note { color: var(--muted); font-size: 14px; margin: 4px 0 10px; }
+  .hint { background: var(--accent-bg); border-radius: 8px; padding: 10px 12px; margin: 10px 0; font-size: 14px; }
+  .hint div { margin: 2px 0; }
   .note.beta { margin-top: 40px; padding-top: 12px; border-top: 1px solid #ddd; font-size: 13px; }
   .err { color: var(--oppose); }
   details.key { margin-top: 10px; color: var(--muted); font-size: 14px; }
@@ -520,7 +522,7 @@ document.addEventListener("click", e => {
   if (b.dataset.stcand) { const [st, ...rest] = b.dataset.stcand.split("|"); return showStateCandidate(st, rest.join("|"), b.dataset.name); }
   if (b.dataset.cand) return showCandidate(b.dataset.cand, b.dataset.name);
   if (b.dataset.group) { setMode("group"); $("q").value = b.dataset.name; return showGroup(b.dataset.group, b.dataset.name); }
-  if (b.dataset.vendor) { setMode("vendor"); $("q").value = b.dataset.vendor; $("picks").innerHTML = ""; return showVendor(b.dataset.vendor); }
+  if (b.dataset.vendor) { if (b.dataset.vcycle) setIf("cycle", b.dataset.vcycle); setMode("vendor"); $("q").value = b.dataset.vendor; $("picks").innerHTML = ""; return showVendor(b.dataset.vendor); }
 });
 
 const cycleLabel = c => `${c - 1}–${c} election cycle · FEC outside groups' ad spending from ${useNotices(c) ? "24- and 48-hour reports" : "regular reports"}`;
@@ -1460,7 +1462,7 @@ async function showVendor(q) {
 
     // Draws the results. It runs again whenever a spelling is ticked or unticked, without searching again.
     const excluded = new Set();
-    let spellingsOpen = false;
+    let spellingsOpen = false, hint = "";
     const render = () => {
       const { ie, other, sf, fake, pay, irsLeftOut, irsDup, npoCut, staffMatch, stPay, stDup } = cur;
       const kinds = ["camp", "outside", "party", "irs", "npo", "state"].filter(k => who[k]);
@@ -1477,7 +1479,7 @@ async function showVendor(q) {
         ${who.state ? `<p class="msg" style="margin:4px 0 0">State races included: ${listJoin(STATES.map(s => STATE_NAME[s]))}${STATE_CYCLES.includes(Number(cycle)) ? "" : ` (state data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only, so none for this cycle)`}.</p>` : ""}
         ${fecPending() ? `<p class="msg" style="margin:8px 0"><b>⏳ Still loading FEC results</b> (${listJoin(["camp", "outside", "party"].filter(k => who[k]).map(k => KIND[k].plural))} in federal races). The ${listJoin([who.irs && "527 group", who.npo && "nonprofit", who.state && "state"].filter(Boolean))} results are below now; the totals will update by themselves when the FEC answers, usually within a few seconds.</p>` : ""}
         ${fecErr ? `<p class="err"><b>FEC results are missing:</b> ${esc(fecErr.message)} The IRS, 990 and state results below are complete.</p>` : ""}
-        <p class="note">Searched these spellings: ${spellings.map(x => `“${esc(x)}”`).join(", ")}. To add another, separate spellings with commas, e.g. <i>TargetSmart, Target Smart</i>.</p>`;
+        <p class="note">Searched these spellings: ${spellings.map(x => `“${esc(x)}”`).join(", ")}. To add another, separate spellings with commas, e.g. <i>TargetSmart, Target Smart</i>.</p>${hint}`;
       if (!pay.length) {
         $("results").innerHTML = html + (fecPending() ? `<p>Nothing found yet outside the FEC. Waiting for the FEC results…</p></div>` : `<p>No payments found. Try a shorter name (for example, one distinctive word), a different cycle, or tick more boxes.</p></div>`);
         return;
@@ -1567,7 +1569,47 @@ async function showVendor(q) {
       const y = window.scrollY; spellingsOpen = !!document.querySelector("[data-spelling]")?.closest(".limited")?.classList.contains("expanded");
       render(); window.scrollTo(0, y);
     }
+    // "Did you mean": if the FEC found little, suggest similar names that were paid more (see vendorHints)
+    if (fecData && !fecErr && spenderTypes.length) {
+      const fecTotal = cur.pay.filter(p => p.src === "fec").reduce((a, p) => a + (p.amt || 0), 0);
+      if (fecTotal < 25000) {
+        hint = await vendorHints(spellings[0], Number(cycle), spenderTypes, keys, fecTotal).catch(() => "");
+        if (hint && document.querySelector(`[data-vsearch="${searchNo}"]`)) {
+          const y = window.scrollY; spellingsOpen = !!document.querySelector("[data-spelling]")?.closest(".limited")?.classList.contains("expanded");
+          render(); window.scrollTo(0, y);
+        }
+      }
+    }
   } catch (err) { showError($("results"), err); }
+}
+
+// "Did you mean": when a vendor search finds little in FEC reports, look for names that were paid more.
+// 1. A shorter version of the name in the same cycle: for names of three or more words the last word is dropped,
+//    so "Bully Pulpit International" (a mistake) finds "Bully Pulpit Interactive".
+// 2. The same name in the two cycles before, in case the vendor was busier then.
+// Costs up to 3 extra FEC lookups, and only for searches that found little. Totals count the 100 largest payments,
+// so they're shown as "at least".
+async function vendorHints(q, cycle, spenderTypes, keys, found) {
+  const words = vendorKey(q).split(" ").filter(Boolean);
+  const shorter = words.length >= 3 ? words.slice(0, -1).join(" ") : null;
+  const name = shorter || q, nameKey = vendorMatchKey(name);
+  const bar = Math.max(1000, 2 * found);   // only suggest what was paid clearly more than this search found
+  const look = cy => fec("/schedules/schedule_b/", { recipient_name: name, two_year_transaction_period: cy, spender_committee_type: spenderTypes, sort: "-disbursement_amount", per_page: 100 })
+    .then(d => (d.results || []).filter(r => isRegistered(r) && conduitOk(r) && !isTransfer(r) && !isSelfPayment(r) && r.recipient_name));
+  const earlier = [cycle - 2, cycle - 4].filter(c => [...$("cycle").options].some(o => o.value === String(c)));
+  const [now, ...before] = await Promise.all([shorter ? look(cycle) : [], ...earlier.map(look)]);
+  // Similar names this cycle, leaving out the ones this search already counted
+  const similar = sumBy(now.filter(r => !keys.some(k => mk(r.recipient_name).includes(k))), r => vendorKey(r.recipient_name), r => r.disbursement_amount)
+    .filter(v => v.total >= bar).slice(0, 3);
+  // The same name in earlier cycles
+  const busier = earlier.map((c, i) => ({ c, total: before[i].filter(r => mk(r.recipient_name).includes(nameKey)).reduce((a, r) => a + (r.disbursement_amount || 0), 0) }))
+    .filter(x => x.total >= bar);
+  if (!similar.length && !busier.length) return "";
+  const btn = (n, label, cy) => `<button class="link" data-vendor="${esc(n)}"${cy ? ` data-vcycle="${cy}"` : ""}>${esc(label)}</button>`;
+  return `<div class="hint no-print"><b>Did you mean…</b>
+    ${similar.length ? `<div>Similar names paid in ${cycle - 1}–${cycle}: ${similar.map(v => `${btn(v.key, v.key)} (${money(v.total)})`).join(" · ")}</div>` : ""}
+    ${busier.length ? `<div>“${esc(name)}” in earlier cycles: ${busier.map(x => `${btn(name, `${x.c - 1}–${x.c}`, x.c)} (at least ${money(x.total)})`).join(" · ")}</div>` : ""}
+    <small class="msg">Suggested because this search found little in FEC reports. Click one to search it.</small></div>`;
 }
 // ---------- Top vendors leaderboard ----------
 // Loads every large payment by outside groups in a cycle, then adds them up by vendor.
