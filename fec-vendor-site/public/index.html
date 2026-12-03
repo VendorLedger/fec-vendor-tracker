@@ -182,7 +182,7 @@
     <details class="key">
       <summary>Report type: <span id="sourceSummary"></span></summary>
       Outside groups report each big expense twice: first in a <b>24- or 48-hour report</b> filed right away, then weeks later in their <b>regular report</b>.
-      The app uses one or the other so nothing is counted twice.
+      The app uses one or the other so nothing is counted twice. This only applies to FEC reports: 527 groups (IRS), nonprofits (990) and state reports don't have these quick reports, so their numbers don't change.
       <select id="source" style="display:block;margin-top:6px">
         <option value="auto" selected>Automatic: 24/48-hour reports for the current cycle, regular reports for past cycles</option>
         <option value="regular">Regular reports only (complete, final record)</option>
@@ -410,7 +410,7 @@ document.addEventListener("click", e => {
   if (b.dataset.vendor) { setMode("vendor"); $("q").value = b.dataset.vendor; $("picks").innerHTML = ""; return showVendor(b.dataset.vendor); }
 });
 
-const cycleLabel = c => `${c - 1}–${c} election cycle · ad spending from ${useNotices(c) ? "24- and 48-hour reports" : "regular reports"}`;
+const cycleLabel = c => `${c - 1}–${c} election cycle · FEC outside groups' ad spending from ${useNotices(c) ? "24- and 48-hour reports" : "regular reports"}`;
 const loading = what => $("results").innerHTML = `<div class="card"><p class="msg">Loading ${esc(what)}…</p></div>`;
 
 // ---------- State candidates ----------
@@ -1195,7 +1195,7 @@ async function showVendor(q) {
       ].filter(Boolean);
       let html = `<div class="card">${printBar()}<h2>Payments to "${esc(q)}"</h2>${printStamp(srcs)}
         <p class="msg" style="margin:0"><b>${cycle - 1}–${cycle} election cycle.</b> Payments made by ${listJoin(paidBy)}.
-          ${who.outside ? `Outside groups' ad spending is counted from their ${useNotices(cycle) ? "24- and 48-hour reports" : "regular reports"}.` : ""}</p>
+          ${who.outside ? `FEC outside groups' ad spending is counted from their ${useNotices(cycle) ? "24- and 48-hour reports" : "regular reports"}.` : ""}</p>
         ${who.state ? `<p class="msg" style="margin:4px 0 0">State races included: ${listJoin(STATES.map(s => STATE_NAME[s]))}${STATE_CYCLES.includes(Number(cycle)) ? "" : ` (state data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only, so none for this cycle)`}.</p>` : ""}
         ${fecErr ? `<p class="err"><b>FEC results are missing:</b> ${esc(fecErr.message)} The IRS, 990 and state results below are complete.</p>` : ""}
         <p class="note">Searched these spellings: ${spellings.map(x => `“${esc(x)}”`).join(", ")}. To add another, separate spellings with commas, e.g. <i>TargetSmart, Target Smart</i>.</p>`;
