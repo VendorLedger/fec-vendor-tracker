@@ -369,6 +369,26 @@ $("source").addEventListener("change", updateSourceSummary);
 $("cycle").addEventListener("change", updateSourceSummary);
 updateSourceSummary();
 
+// ---------- Loading data files early ----------
+// The 527, 990 and state files take a second or more to download and unpack, so they start loading as soon as
+// someone clicks into the search box, types, or changes the tab, boxes or cycle, instead of waiting for Search.
+// Each file is only fetched once (the get… functions keep what they loaded).
+const warmed = new Set();
+function warmUp() {
+  const m = mode(), cycle = $("cycle").value, who = getWho();
+  const want = m === "candidate" ? ["state"] : m === "group" ? ["irs"]
+    : m === "vendor" || m === "top" ? ["irs", "npo", "state"].filter(k => who[k]) : [];
+  for (const k of want) {
+    if (warmed.has(k + cycle)) continue;
+    warmed.add(k + cycle);
+    const load = { irs: () => getIrs(cycle), npo: () => Promise.all([get990(cycle), m === "vendor" ? get990Staff(cycle) : null]), state: () => getStates(cycle) }[k];
+    load().catch(() => {});   // a missing file just shows its usual message when searching
+  }
+}
+$("q").addEventListener("focus", warmUp);
+$("q").addEventListener("input", warmUp);
+for (const id of ["cycle", "tabs", "who"]) $(id).addEventListener("change", () => setTimeout(warmUp));
+
 // ---------- Search box ----------
 $("searchForm").addEventListener("submit", async e => {
   e.preventDefault();
@@ -1194,7 +1214,7 @@ document.addEventListener("click", e => {
 
 // ---------- Vendor or person ----------
 // The current vendor results, so ticking a spelling can recount them without searching again
-let vendorView = null;
+let vendorView = null, vendorSearchNo = 0;
 document.addEventListener("change", e => {
   const box = e.target.closest("[data-spelling]");
   if (box && vendorView) { vendorView.toggle(box.dataset.spelling, box.checked); vendorView.redraw(); }
@@ -1223,58 +1243,76 @@ async function showVendor(q) {
     // If the FEC part fails (for example the hourly lookup limit), still show IRS and 990 results, with a warning
     let fecErr = null;
     const soft = (promise, empty = none) => promise.catch(e => { fecErr = fecErr || e; return empty; });
-    const [ie, other, sf, irsInfo, npoInfo, staffInfo, stInfo] = await Promise.all([
+    const keys = spellings.map(vendorMatchKey).filter(Boolean);
+    // The FEC lookups are the slowest part (several seconds), so they run in the background: the 527, 990 and
+    // state results are drawn as soon as their files are loaded, and the FEC results are added when they arrive.
+    const fecWanted = who.camp || who.outside || who.party, otherWanted = who.irs || who.npo || who.state;
+    let fecData = null;
+    const fecP = Promise.all([
       who.outside || who.party ? soft(fecAllSpellings("/schedules/schedule_e/", { cycle, ...ieParams(cycle) }, "payee_name", spellings)) : none,
       spenderTypes.length ? soft(fecAllSpellings("/schedules/schedule_b/", { two_year_transaction_period: cycle, spender_committee_type: spenderTypes, sort: "-disbursement_amount" }, "recipient_name", spellings)) : none,
       who.party ? soft(fecAllSpellings("/schedules/schedule_f/", { cycle, sort: "-expenditure_amount" }, "payee_name", spellings)) : none,
+    ]).then(async ([ie, other, sf]) => {
+      const ecRows = who.outside ? (await soft(getElectioneering(cycle), [])).filter(r => keys.some(k => vendorMatchKey(r.payee_name).includes(k))) : [];
+      return (fecData = { ie, other, sf, ecRows });
+    });
+    const [irsInfo, npoInfo, staffInfo, stInfo] = await Promise.all([
       who.irs ? getIrs(cycle) : null,
       who.npo ? get990(cycle) : null,
       who.npo ? get990Staff(cycle) : null,
       who.state ? getStates(cycle) : null,
     ]);
-    // Same cleanup as the leaderboard: no fake filers, transfers, loan repayments, own-account moves or ActBlue/WinRed
-    const fake = [...ie.rows, ...other.rows].filter(r => !isRegistered(r)).length;
-    const ieRows = applyMemos(ie.rows.filter(r => isRegistered(r) && who[kindOf(r)]), "expenditure_amount", "payee_name");
-    const bRows = applyMemos(other.rows.filter(r => isRegistered(r) && conduitOk(r) && !isTransfer(r) && !isSelfPayment(r)),
-                             "disbursement_amount", "recipient_name");
-    const fRows = applyMemos(sf.rows, "expenditure_amount", "payee_name");
-    const keys = spellings.map(vendorMatchKey).filter(Boolean);
-    const ecRows = who.outside ? (await soft(getElectioneering(cycle), [])).filter(r => keys.some(k => vendorMatchKey(r.payee_name).includes(k))) : [];
+    if (!otherWanted) await fecP;   // nothing to show before the FEC answers
+    if (fecErr && !otherWanted) throw fecErr;
+    const fecPending = () => fecWanted && !fecData;
 
-    // One list of every payment, tagged with who paid, how, and where it was reported (FEC or IRS)
-    const fecPay = [
-      ...ieRows.map(r => ({ r, kind: kindOf(r), how: "Independent expenditure (ads & outreach)", amt: r.expenditure_amount, gid: r.committee_id, gname: r.committee?.name, party: r.committee?.party, name: r.payee_name, date: r.expenditure_date || r.dissemination_date, desc: r.expenditure_description, cand: r.candidate_name, so: r.support_oppose_indicator })),
-      ...bRows.map(r => ({ r, kind: kindOf(r), how: "Regular spending", amt: r.disbursement_amount, gid: r.committee_id, gname: r.committee?.name, party: r.committee?.party, name: r.recipient_name, date: r.disbursement_date, desc: r.disbursement_description })),
-      ...fRows.map(r => ({ r, kind: "party", how: "Party coordinated spending", amt: r.expenditure_amount, gid: r.committee_id, gname: r.committee?.name || r.committee_name, party: r.committee?.party, name: r.payee_name, date: r.expenditure_date, desc: r.expenditure_purpose_full, cand: r.candidate_name })),
-      ...ecRows.map(r => ({ r, kind: "outside", how: "Issue ad (electioneering)", amt: r.amount, gid: r.committee_id, gname: r.committee_name, name: r.payee_name, date: r.disbursement_date, desc: r.purpose_description, cand: r.candidate_name })),
-    ].filter(p => p.name).map(p => ({ ...p, src: "fec" }));
-    // 527 groups' IRS payments to a name matching any of the spellings
-    const irsMatch = irsInfo ? irsInfo.rows.filter(p => keys.some(k => vendorMatchKey(p.name).includes(k))) : [];
-    const irsLeftOut = irsMatch.filter(irsSkip);
-    const irsLean2 = { dem: "DEM", rep: "REP" };
-    const { keep: irsPay, dup: irsDup } = irsOverlap(irsMatch.filter(p => !irsSkip(p)).map(p => ({
-      r: {}, kind: "irs", src: "irs", how: "527 group spending", amt: p.amt, gid: "irs:" + p.ein, gname: p.org, party: irsLean2[p.side],
-      name: p.name, date: p.date, why: p.purpose, desc: [p.purpose, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), fecPay);
-    // Nonprofits' top contractors (Form 990): yearly totals
-    const npoMatch = npoInfo ? npoInfo.rows.filter(p => keys.some(k => vendorMatchKey(p.name).includes(k))) : [];
-    const { keep: npoPay, cut: npoCut } = npoOverlap(npoMatch.map(p => ({
-      r: {}, kind: "npo", src: "npo", how: "Top contractor, yearly total", amt: p.amt, gid: "npo:" + p.ein, gname: p.org, party: irsLean2[p.side],
-      name: p.name, date: p.end, why: p.what, desc: [p.what, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · "), sub: p.sub })), fecPay);
-    // Nonprofit staff pay: the amount is what this group paid the person; pay from related groups is shown, not added
-    const staffMatch = staffInfo ? staffInfo.rows.filter(p => spellings.some(sp => nameHasWords(sp, p.name))) : [];
-    const staffPay = staffMatch.map(p => ({
-      r: {}, kind: "npo", src: "npo", staff: true, how: "Staff pay, yearly total", amt: p.own, gid: "npo:" + p.ein, gname: p.org, party: irsLean2[p.side],
-      name: p.name, date: p.end, sub: p.sub, rel: p.rel,
-      desc: [p.title, p.hours && Number(p.hours) ? `${Number(p.hours)} hours/week` : "",
-             p.rel ? `also ${money(p.rel)} from related groups` : "", p.oth ? `${money(p.oth)} other compensation (benefits, retirement, etc.)` : ""].filter(Boolean).join(" · ") }));
-    // State committees' payments (see STATES)
-    const stMatch = stInfo ? stInfo.rows.filter(p => keys.some(k => vendorMatchKey(p.name).includes(k)) && !stSkip(p)) : [];
-    const { keep: stPay, dup: stDup } = irsOverlap(stMatch.map(p => ({
-      r: {}, kind: "state", src: "state", how: "State campaign spending", amt: p.amt, gid: `st:${p.st}:${p.id}`, gname: p.org, party: irsLean2[p.side],
-      sub: `${STATE_NAME[p.st]} ${STATE_KIND[p.kind]}`, name: p.name, date: p.date,
-      why: p.purpose, desc: [p.purpose, [p.city, p.pst].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), [...fecPay, ...irsPay]);   // some groups report the same payment to a state and to the FEC or IRS
-    if (fecErr && !who.irs && !who.npo && !who.state) throw fecErr;
-    const pay = [...fecPay, ...irsPay, ...npoPay, ...staffPay, ...stPay].sort((a, b) => (b.amt || 0) - (a.amt || 0));
+    // Works out every number on the page from whatever has loaded so far. Runs again when the FEC results arrive.
+    const compute = () => {
+      const { ie, other, sf, ecRows } = fecData || { ie: none, other: none, sf: none, ecRows: [] };
+      // Same cleanup as the leaderboard: no fake filers, transfers, loan repayments, own-account moves or ActBlue/WinRed
+      const fake = [...ie.rows, ...other.rows].filter(r => !isRegistered(r)).length;
+      const ieRows = applyMemos(ie.rows.filter(r => isRegistered(r) && who[kindOf(r)]), "expenditure_amount", "payee_name");
+      const bRows = applyMemos(other.rows.filter(r => isRegistered(r) && conduitOk(r) && !isTransfer(r) && !isSelfPayment(r)),
+                               "disbursement_amount", "recipient_name");
+      const fRows = applyMemos(sf.rows, "expenditure_amount", "payee_name");
+
+      // One list of every payment, tagged with who paid, how, and where it was reported (FEC or IRS)
+      const fecPay = [
+        ...ieRows.map(r => ({ r, kind: kindOf(r), how: "Independent expenditure (ads & outreach)", amt: r.expenditure_amount, gid: r.committee_id, gname: r.committee?.name, party: r.committee?.party, name: r.payee_name, date: r.expenditure_date || r.dissemination_date, desc: r.expenditure_description, cand: r.candidate_name, so: r.support_oppose_indicator })),
+        ...bRows.map(r => ({ r, kind: kindOf(r), how: "Regular spending", amt: r.disbursement_amount, gid: r.committee_id, gname: r.committee?.name, party: r.committee?.party, name: r.recipient_name, date: r.disbursement_date, desc: r.disbursement_description })),
+        ...fRows.map(r => ({ r, kind: "party", how: "Party coordinated spending", amt: r.expenditure_amount, gid: r.committee_id, gname: r.committee?.name || r.committee_name, party: r.committee?.party, name: r.payee_name, date: r.expenditure_date, desc: r.expenditure_purpose_full, cand: r.candidate_name })),
+        ...ecRows.map(r => ({ r, kind: "outside", how: "Issue ad (electioneering)", amt: r.amount, gid: r.committee_id, gname: r.committee_name, name: r.payee_name, date: r.disbursement_date, desc: r.purpose_description, cand: r.candidate_name })),
+      ].filter(p => p.name).map(p => ({ ...p, src: "fec" }));
+      // 527 groups' IRS payments to a name matching any of the spellings
+      const irsMatch = irsInfo ? irsInfo.rows.filter(p => keys.some(k => mk(p.name).includes(k))) : [];
+      const irsLeftOut = irsMatch.filter(irsSkip);
+      const irsLean2 = { dem: "DEM", rep: "REP" };
+      const { keep: irsPay, dup: irsDup } = irsOverlap(irsMatch.filter(p => !irsSkip(p)).map(p => ({
+        r: {}, kind: "irs", src: "irs", how: "527 group spending", amt: p.amt, gid: "irs:" + p.ein, gname: p.org, party: irsLean2[p.side],
+        name: p.name, date: p.date, why: p.purpose, desc: [p.purpose, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), fecPay);
+      // Nonprofits' top contractors (Form 990): yearly totals
+      const npoMatch = npoInfo ? npoInfo.rows.filter(p => keys.some(k => mk(p.name).includes(k))) : [];
+      const { keep: npoPay, cut: npoCut } = npoOverlap(npoMatch.map(p => ({
+        r: {}, kind: "npo", src: "npo", how: "Top contractor, yearly total", amt: p.amt, gid: "npo:" + p.ein, gname: p.org, party: irsLean2[p.side],
+        name: p.name, date: p.end, why: p.what, desc: [p.what, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · "), sub: p.sub })), fecPay);
+      // Nonprofit staff pay: the amount is what this group paid the person; pay from related groups is shown, not added
+      const staffMatch = staffInfo ? staffInfo.rows.filter(p => spellings.some(sp => nameHasWords(sp, p.name))) : [];
+      const staffPay = staffMatch.map(p => ({
+        r: {}, kind: "npo", src: "npo", staff: true, how: "Staff pay, yearly total", amt: p.own, gid: "npo:" + p.ein, gname: p.org, party: irsLean2[p.side],
+        name: p.name, date: p.end, sub: p.sub, rel: p.rel,
+        desc: [p.title, p.hours && Number(p.hours) ? `${Number(p.hours)} hours/week` : "",
+               p.rel ? `also ${money(p.rel)} from related groups` : "", p.oth ? `${money(p.oth)} other compensation (benefits, retirement, etc.)` : ""].filter(Boolean).join(" · ") }));
+      // State committees' payments (see STATES)
+      const stMatch = stInfo ? stInfo.rows.filter(p => keys.some(k => mk(p.name).includes(k)) && !stSkip(p)) : [];
+      const { keep: stPay, dup: stDup } = irsOverlap(stMatch.map(p => ({
+        r: {}, kind: "state", src: "state", how: "State campaign spending", amt: p.amt, gid: `st:${p.st}:${p.id}`, gname: p.org, party: irsLean2[p.side],
+        sub: `${STATE_NAME[p.st]} ${STATE_KIND[p.kind]}`, name: p.name, date: p.date,
+        why: p.purpose, desc: [p.purpose, [p.city, p.pst].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), [...fecPay, ...irsPay]);   // some groups report the same payment to a state and to the FEC or IRS
+      const pay = [...fecPay, ...irsPay, ...npoPay, ...staffPay, ...stPay].sort((a, b) => (b.amt || 0) - (a.amt || 0));
+      return { ie, other, sf, fake, pay, irsLeftOut, irsDup, npoCut, staffMatch, stPay, stDup };
+    };
+    let cur = compute();
+    const searchNo = ++vendorSearchNo;
     const showSrc = who.irs || who.npo || who.state;
     const srcs = [(who.camp || who.outside || who.party) && "fec", who.irs && "irs", who.npo && "npo", who.state && "state"].filter(Boolean);
     const srcWord = { fec: "in FEC reports", irs: "in IRS 527 reports", npo: "in nonprofits' 990s", state: "in state reports" };
@@ -1283,6 +1321,7 @@ async function showVendor(q) {
     const excluded = new Set();
     let spellingsOpen = false;
     const render = () => {
+      const { ie, other, sf, fake, pay, irsLeftOut, irsDup, npoCut, staffMatch, stPay, stDup } = cur;
       const kinds = ["camp", "outside", "party", "irs", "npo", "state"].filter(k => who[k]);
       const fecKinds = ["camp", "outside", "party"].filter(k => who[k]);
       const paidBy = [
@@ -1291,14 +1330,15 @@ async function showVendor(q) {
         who.npo && "nonprofits (IRS Form 990)",
         who.state && `candidates, parties and PACs in state and local races in ${STATES.length} states (state reports)`,
       ].filter(Boolean);
-      let html = `<div class="card">${printBar()}<h2>Payments to "${esc(q)}"</h2>${printStamp(srcs)}
+      let html = `<div class="card" data-vsearch="${searchNo}">${printBar()}<h2>Payments to "${esc(q)}"</h2>${printStamp(srcs)}
         <p class="msg" style="margin:0"><b>${cycle - 1}–${cycle} election cycle.</b> Payments made by ${listJoin(paidBy)}.
           ${who.outside ? `FEC outside groups' ad spending is counted from their ${useNotices(cycle) ? "24- and 48-hour reports" : "regular reports"}.` : ""}</p>
         ${who.state ? `<p class="msg" style="margin:4px 0 0">State races included: ${listJoin(STATES.map(s => STATE_NAME[s]))}${STATE_CYCLES.includes(Number(cycle)) ? "" : ` (state data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only, so none for this cycle)`}.</p>` : ""}
+        ${fecPending() ? `<p class="msg" style="margin:8px 0"><b>⏳ Still loading FEC results</b> (${listJoin(["camp", "outside", "party"].filter(k => who[k]).map(k => KIND[k].plural))} in federal races). The ${listJoin([who.irs && "527 group", who.npo && "nonprofit", who.state && "state"].filter(Boolean))} results are below now; the totals will update by themselves when the FEC answers, usually within a few seconds.</p>` : ""}
         ${fecErr ? `<p class="err"><b>FEC results are missing:</b> ${esc(fecErr.message)} The IRS, 990 and state results below are complete.</p>` : ""}
         <p class="note">Searched these spellings: ${spellings.map(x => `“${esc(x)}”`).join(", ")}. To add another, separate spellings with commas, e.g. <i>TargetSmart, Target Smart</i>.</p>`;
       if (!pay.length) {
-        $("results").innerHTML = html + `<p>No payments found. Try a shorter name (for example, one distinctive word), a different cycle, or tick more boxes.</p></div>`;
+        $("results").innerHTML = html + (fecPending() ? `<p>Nothing found yet outside the FEC. Waiting for the FEC results…</p></div>` : `<p>No payments found. Try a shorter name (for example, one distinctive word), a different cycle, or tick more boxes.</p></div>`);
         return;
       }
       // Only payments to the spellings that are ticked in the "Spellings found" list are counted
@@ -1375,10 +1415,17 @@ async function showVendor(q) {
     };
     vendorView = {
       toggle(name, on) { on ? excluded.delete(name) : excluded.add(name); },
-      all(on) { excluded.clear(); if (!on) for (const p of pay) excluded.add(p.name); },
+      all(on) { excluded.clear(); if (!on) for (const p of cur.pay) excluded.add(p.name); },
       redraw() { spellingsOpen = !!document.querySelector("[data-spelling]")?.closest(".limited")?.classList.contains("expanded"); const y = window.scrollY; render(); window.scrollTo(0, y); },
     };
     render();
+    if (fecPending()) {
+      await fecP;
+      if (!document.querySelector(`[data-vsearch="${searchNo}"]`)) return;   // a newer search or another page replaced this one
+      cur = compute();
+      const y = window.scrollY; spellingsOpen = !!document.querySelector("[data-spelling]")?.closest(".limited")?.classList.contains("expanded");
+      render(); window.scrollTo(0, y);
+    }
   } catch (err) { showError($("results"), err); }
 }
 // ---------- Top vendors leaderboard ----------
@@ -1404,6 +1451,10 @@ const vendorKey = n => String(n || "").toUpperCase().replace(/[.,'"&()]/g, " ")
 // Looser key for deciding whether two names are the same vendor: also ignores spaces and generic words,
 // so "TARGET SMART COMMUNICATIONS LLC", "TargetSmart Communication" and "TARGETSMART" all match.
 const vendorMatchKey = n => vendorKey(n).replace(/\b(COMMUNICATIONS?|GROUP|SERVICES?)\b/g, " ").replace(/[^A-Z0-9]/g, "") || vendorKey(n).replace(/[^A-Z0-9]/g, "");
+// The same, remembered for each name. The state files have 1.7 million payments but only about 300,000 different
+// vendor names, so working each name out once makes searching them about ten times faster.
+const matchKeys = new Map();
+const mk = n => { let k = matchKeys.get(n); if (k === undefined) { k = vendorMatchKey(n); matchKeys.set(n, k); } return k; };
 
 // The FEC treats "Target Smart" and "TargetSmart" as different names, so search several spellings:
 // whatever the person typed (commas separate extra spellings), plus a no-spaces version and,
@@ -1574,13 +1625,13 @@ const irsSkip = p => irsIsTransfer(p) || irsSelf(p) || irsNoName(p);
 function irsOverlap(irsPays, fecPays) {
   const idx = new Map();
   for (const p of fecPays) {
-    const k = vendorMatchKey(p.name) + "|" + Math.round((p.amt || 0) * 100);
+    const k = mk(p.name) + "|" + Math.round((p.amt || 0) * 100);
     if (!idx.has(k)) idx.set(k, []);
     idx.get(k).push(Date.parse(p.date) || 0);
   }
   const keep = [], dup = [];
   for (const p of irsPays) {
-    const ds = idx.get(vendorMatchKey(p.name) + "|" + Math.round((p.amt || 0) * 100)), t = Date.parse(p.date) || 0;
+    const ds = idx.get(mk(p.name) + "|" + Math.round((p.amt || 0) * 100)), t = Date.parse(p.date) || 0;
     (ds && ds.some(d => Math.abs(d - t) <= 3 * 864e5) ? dup : keep).push(p);
   }
   return { keep, dup };
@@ -1605,6 +1656,7 @@ function getStates(cycle) {
           rows.push({ st: STATES[i], id, org: o[0] || id, kind: o[1] || "outside", side: o[2] || null, name, city, pst, amt, date, purpose });
         }
       });
+      for (const r of rows) mk(r.name);   // work out each vendor name's match key now, while loading, so searches are quick
       return { rows, about, missing: !about.length };
     });
   }
