@@ -172,6 +172,8 @@
     <p class="note" id="candNote" style="margin:8px 0 0">Searches all federal candidates <span class="src fec">FEC</span> and state and local candidates in the 17 states with state data <span class="src state">State</span>
       (2023–2024 and 2025–2026 cycles only). State candidates are found by their <b>campaign committee's name</b>, which doesn't always include the candidate's name
       (for example “Friends of Jane Doe” or “Georgians First”). Try the last name only, or the committee's name if you know it.</p>
+    <p class="note" id="groupNote" style="margin:8px 0 0" hidden>Searches every group that reports to the FEC <span class="src fec">FEC</span> (PACs, super PACs and party committees)
+      and 527 political groups that report to the IRS instead <span class="src irs">IRS</span> (2019–2020 cycle onward), such as the Democratic and Republican Governors Associations.</p>
     <details class="key">
       <summary id="keySummary">API key (optional)</summary>
       <span id="keyShared" hidden>This site has a key built in, so you don't need one. If the site gets busy and reaches its hourly lookup limit, you can paste your own free key here to keep going.<br></span>
@@ -238,6 +240,7 @@ function setMode(m) {
   $("q").hidden = noQ; $("q").required = !noQ; $("minAmt").hidden = !top; $("side").hidden = !top; $("who").hidden = !(top || m === "vendor");
   $("q").placeholder = placeholders[m] || "";
   $("candNote").hidden = m !== "candidate";
+  $("groupNote").hidden = m !== "group";
   document.querySelector("#searchForm button[type=submit]").textContent = top ? "Show leaderboard" : m === "dems28" ? "Show list" : "Search";
 }
 $("tabs").addEventListener("change", () => { setMode(mode()); $("picks").innerHTML = ""; if (mode() === "dems28") showDems28(); });
@@ -391,19 +394,29 @@ $("searchForm").addEventListener("submit", async e => {
       if (token !== candSearchNo || !$("stpicks")) return;
       $("stpicks").innerHTML = statePicks(st, q, cycle);
     } else {
-      const list = (await fec("/names/committees/", { q })).results.slice(0, 8);
-      if (!list.length) return $("picks").innerHTML = `<p class="msg">No groups found. Try fewer words.</p>`;
-      $("picks").innerHTML = `<p class="msg" style="margin:12px 0 0">Pick a group:</p>` + list.map(c =>
-        `<button class="pick" data-group="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)} <small>· ${esc(c.id)}</small></button>`).join("");
+      // FEC committees, plus 527 groups that report to the IRS (from the app's own 527 file, loaded at the same time)
+      const token = ++candSearchNo, cycle = $("cycle").value;
+      const irsP = findIrsGroups(q, cycle).catch(() => undefined);
+      let list = [], fecErr = null;
+      try { list = (await fec("/names/committees/", { q })).results.slice(0, 8); } catch (err) { fecErr = err; }
+      if (token !== candSearchNo) return;
+      $("picks").innerHTML = (list.length ? `<p class="msg" style="margin:12px 0 0">Groups that report to the FEC ${srcBadge("fec")}:</p>` + list.map(c =>
+        `<button class="pick" data-group="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)} <small>· ${esc(c.id)}</small></button>`).join("")
+        : `<p class="msg" style="margin:12px 0 0">${fecErr ? "The FEC didn't answer, so FEC groups can't be shown right now." : "No FEC groups found."}</p>`)
+        + `<div id="irspicks"><p class="msg">Looking in 527 groups…</p></div>`;
+      const irs = await irsP;
+      if (token !== candSearchNo || !$("irspicks")) return;
+      $("irspicks").innerHTML = irsPicks(irs, q, cycle);
     }
   } catch (err) { showError($("picks"), err); }
 });
 
 // Any clickable name anywhere on the page
 document.addEventListener("click", e => {
-  const b = e.target.closest("[data-cand],[data-group],[data-vendor],[data-stcand]");
+  const b = e.target.closest("[data-cand],[data-group],[data-vendor],[data-stcand],[data-irsgroup]");
   if (!b) return;
   window.scrollTo({ top: 0, behavior: "smooth" });
+  if (b.dataset.irsgroup) { setMode("group"); $("q").value = b.dataset.name; return showIrsGroup(b.dataset.irsgroup, b.dataset.name); }
   if (b.dataset.stcand) { const [st, ...rest] = b.dataset.stcand.split("|"); return showStateCandidate(st, rest.join("|"), b.dataset.name); }
   if (b.dataset.cand) return showCandidate(b.dataset.cand, b.dataset.name);
   if (b.dataset.group) { setMode("group"); $("q").value = b.dataset.name; return showGroup(b.dataset.group, b.dataset.name); }
@@ -489,6 +502,91 @@ async function showStateCandidate(st, id, name) {
       </table></div>${showAllBtn(pays.length, 50, "payments")}</div>
       ${stateNote(data, cycle, `This page shows the campaign committee's own spending, as reported to ${esc(STATE_NAME[st] || st)}. Click a vendor to see everyone who paid them. Ads that outside groups ran for or against state candidates aren't included here.`)}
       </div>`;
+    $("results").innerHTML = html;
+  } catch (err) { showError($("results"), err); }
+}
+
+// ---------- 527 groups (IRS) ----------
+// Political groups that report to the IRS on Form 8872 instead of the FEC, found by the words of their name.
+async function findIrsGroups(q, cycle) {
+  const words = stWords(q).map(w => new RegExp(`\\b${w}\\b`));
+  if (!words.length) return [];
+  let data;
+  try { data = await getIrs(cycle); } catch { return null; }   // no 527 file for this cycle
+  const found = new Map();
+  for (const r of data.rows) {
+    let e = found.get(r.ein);
+    if (e === undefined) {
+      const n = String(r.org || "").toUpperCase();
+      e = words.every(w => w.test(n)) ? { ein: r.ein, org: r.org, side: r.side, paid: 0, gave: 0 } : null;
+      found.set(r.ein, e);
+    }
+    if (!e || r.amt <= 0) continue;
+    if (irsSelf(r)) continue;   // moving money between its own accounts
+    if (irsIsTransfer(r)) e.gave += r.amt;
+    else if (!irsNoName(r)) e.paid += r.amt;
+  }
+  return [...found.values()].filter(Boolean).sort((a, b) => (b.paid + b.gave) - (a.paid + a.gave));
+}
+function irsPicks(list, q, cycle) {
+  if (list === undefined) return `<p class="msg">The 527 file couldn't be loaded, so 527 groups can't be shown right now.</p>`;
+  if (list === null) return `<p class="msg">There's no 527 group data for ${cycle - 1}–${cycle}.</p>`;
+  if (!list.length) return `<p class="msg">No 527 groups found with “${esc(q)}” in their name.</p>`;
+  const max = 12;
+  return `<p class="msg" style="margin:12px 0 0">527 groups that report to the IRS ${srcBadge("irs")}, biggest spenders first:</p>`
+    + list.slice(0, max).map(g => `<button class="pick" data-irsgroup="${esc(g.ein)}" data-name="${esc(g.org)}">${esc(g.org)}${stParty(g.side)} <small>· paid vendors ${money(g.paid)}${g.gave ? ` · gave ${money(g.gave)} to others` : ""}</small></button>`).join("")
+    + (list.length > max ? `<p class="msg">…and ${(list.length - max).toLocaleString()} more. Add another word to narrow it down.</p>` : "");
+}
+
+async function showIrsGroup(ein, name) {
+  remember("group", { ein, name });
+  const cycle = $("cycle").value;
+  loading(`spending by ${name}`);
+  try {
+    let data;
+    try { data = await getIrs(cycle); }
+    catch { return $("results").innerHTML = `<div class="card"><h2>${esc(name)} ${srcBadge("irs")}</h2><p>There's no 527 group data for ${cycle - 1}–${cycle}. Pick another cycle above and search again.</p></div>`; }
+    const all = data.rows.filter(r => r.ein === ein && r.amt > 0);
+    const org = all[0]?.org || name, side = all[0]?.side;
+    const lean = side === "dem" ? "Democratic side" : side === "rep" ? "Republican side" : "";
+    const gifts = all.filter(r => irsIsTransfer(r) && !irsSelf(r)).sort((a, b) => b.amt - a.amt);
+    const pays = all.filter(r => !irsSkip(r)).sort((a, b) => b.amt - a.amt);
+    let html = `<div class="card">${printBar()}<h2>${esc(org)} ${srcBadge("irs")}</h2>${printStamp(["irs"])}
+      <p class="msg" style="margin:0">527 political group (reports to the IRS on Form 8872) · EIN ${esc(ein)}${lean ? ` · ${lean}` : ""} · ${cycle - 1}–${cycle} election cycle</p>`;
+    if (!all.length) {
+      $("results").innerHTML = html + `<p>No payments reported in ${cycle - 1}–${cycle}. Try another cycle.</p></div>`;
+      return;
+    }
+    const paid = pays.reduce((a, p) => a + p.amt, 0), gave = gifts.reduce((a, p) => a + p.amt, 0);
+    const vendors = sumBy(pays, p => vendorKey(p.name), p => p.amt);
+    const purposes = sumBy(pays.filter(p => (p.purpose || "").trim()), p => p.purpose.trim().toUpperCase().replace(/\s+/g, " "), p => p.amt);
+    const to = sumBy(gifts, p => vendorKey(p.name), p => p.amt);
+    const where = p => [p.city, p.st].filter(Boolean).join(", ");
+    html += `<div class="totals">
+        <div class="total irs"><div>Paid to vendors and people</div><div class="num">${money(paid)}</div></div>
+        <div class="total n"><div>Given to candidates and other groups</div><div class="num">${money(gave)}</div></div>
+        <div class="total n"><div>Vendors and people paid</div><div class="num">${vendors.length.toLocaleString()}</div></div>
+      </div>
+      ${vendors.length ? `<h3>Vendors the group paid</h3><div class="limited"><div class="scroll"><table><tr><th>Vendor or person</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      ${limitRows(vendors.map(v => `<tr><td>${vendorLink(v.sample.name)}${where(v.sample) ? `<br><small class="msg">${esc(where(v.sample))}</small>` : ""}</td>
+        <td><small class="msg">${esc(v.sample.purpose || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`), 25)}
+      </table></div>${showAllBtn(vendors.length, 25, "vendors")}</div>` : `<p class="msg">No payments to vendors reported.</p>`}
+      ${purposes.length ? `<h3>What the money was for</h3><div class="limited"><div class="scroll"><table><tr><th>Purpose as filed</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      ${limitRows(purposes.map(g => `<tr><td>${esc(g.sample.purpose)}</td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 15)}
+      </table></div>${showAllBtn(purposes.length, 15, "purposes")}</div>` : ""}
+      ${to.length ? `<h3>Money given to candidates and other groups</h3><div class="limited"><div class="scroll"><table><tr><th>Given to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      ${limitRows(to.map(g => `<tr><td>${esc(g.sample.name)}${where(g.sample) ? `<br><small class="msg">${esc(where(g.sample))}</small>` : ""}</td><td><small class="msg">${esc(g.sample.purpose || "")}</small></td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 15)}
+      </table></div>${showAllBtn(to.length, 15, "recipients")}</div>` : ""}
+      ${pays.length ? `<h3>Individual payments</h3><div class="limited"><div class="scroll"><table><tr><th>Date</th><th>Paid to</th><th>Purpose</th><th class="amt">Amount</th></tr>
+      ${limitRows(pays.map(p => `<tr><td>${esc((p.date || "").slice(0, 10))}</td><td>${vendorLink(p.name)}${where(p) ? `<br><small class="msg">${esc(where(p))}</small>` : ""}</td>
+        <td><small class="msg">${esc(p.purpose || "")}</small></td><td class="amt">${money(p.amt)}</td></tr>`), 50)}
+      </table></div>${showAllBtn(pays.length, 50, "payments")}</div>` : ""}
+      <p class="note">${srcBadge("irs")} From the group's Form 8872 reports to the IRS (Schedule B, payments of $500 or more a year to one payee), ${esc(data.built || "")}.
+        527 groups file monthly or quarterly, plus before and after a general election, so recent spending can be a few months behind.
+        Gifts to candidates and other groups, loans, refunds and transfers are shown separately and aren't counted as vendor payments.
+        ${lean ? `The side is judged from the group's name or, when that doesn't tell, from which side's groups fund it; the IRS reports don't say.` : `The IRS reports don't say which side a group is on, and this group's name and funders don't make it clear.`}
+        Click a vendor to see everyone who paid them.</p>
+    </div>`;
     $("results").innerHTML = html;
   } catch (err) { showError($("results"), err); }
 }
@@ -1046,7 +1144,7 @@ const printStamp = (srcs = ["fec"]) => `<p class="print-only note">Printed ${new
 const limitRows = (rowsHtml, limit) => rowsHtml.map((r, i) => i < limit ? r : r.replace(/^<tr/, '<tr class="more"')).join("");
 const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary showall" data-showall>Show all ${n.toLocaleString()} ${what}</button>` : "";
 // The sections a one-page summary keeps (by heading), and how many rows of each list
-const SUMMARY_KEEP = /^(Vendors the campaign paid|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top 25 vendors|Who paid vendors the most)/;
+const SUMMARY_KEEP = /^(Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top 25 vendors|Who paid vendors the most)/;
 const SUMMARY_ROWS = [10, 5];   // the page's first list keeps 10 rows, later lists 5
 const SUMMARY_ROWS_FOR = [[/^Who paid them/, 50]];   // lists that keep more rows than that
 function printSummary() {
@@ -2088,6 +2186,7 @@ function restore() {
     const id = p.get("id"), name = p.get("name") || p.get("id");
     if (view === "candidate" && p.get("st") && p.get("sid")) { $("q").value = name || ""; showStateCandidate(p.get("st"), p.get("sid"), name || p.get("sid")); }
     else if (view === "candidate" && id) { $("q").value = name; showCandidate(id, name); }
+    else if (view === "group" && p.get("ein")) { $("q").value = name || ""; showIrsGroup(p.get("ein"), name || p.get("ein")); }
     else if (view === "group" && id) { $("q").value = name; showGroup(id, name); }
     else if (view === "vendor" && p.get("q")) { $("q").value = p.get("q"); showVendor(p.get("q")); }
     else if (view === "top") showTop();
