@@ -133,6 +133,7 @@ if (SIGN_IN) {
   .src.state { background: #e3f4ec; color: #1f6b47; border: 1px solid #a9d9c0; }
   .total.state { background: #e3f4ec; color: #1f6b47; }
   .note { color: var(--muted); font-size: 14px; margin: 4px 0 10px; }
+  .note.beta { margin-top: 40px; padding-top: 12px; border-top: 1px solid #ddd; font-size: 13px; }
   .err { color: var(--oppose); }
   details.key { margin-top: 10px; color: var(--muted); font-size: 14px; }
   details.key input { width: 100%; margin-top: 6px; }
@@ -267,6 +268,8 @@ if (SIGN_IN) {
 
   <div id="results"></div>
   <button type="button" id="toTop" class="no-print" data-newsearch hidden title="Clear this search and go back to the search box">↑ New search</button>
+  <p class="note beta"><b>Beta.</b> This site pulls public records from the FEC, the IRS and state election offices, and some totals are based only on the largest payments.
+    Records can be late, amended or mislabeled, and our matching of vendor names isn't perfect. Check the original filings before you publish or rely on anything here.</p>
 </main>
 
 <script>
