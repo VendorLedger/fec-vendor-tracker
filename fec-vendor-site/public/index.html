@@ -530,6 +530,7 @@ async function showDems28() {
   try {
     // Money raised and spent: one lookup per kind of committee covers everyone
     const tot = {};
+    const npo = loadGz("irs-data/dems28_990.json.gz").catch(() => null);
     await Promise.all(["presidential", "house-senate", "pac"].map(async type => {
       const data = await fec(`/totals/${type}/`, { committee_id: ids, cycle, per_page: 100 });
       for (const r of data.results) tot[r.committee_id] = r;
@@ -555,6 +556,7 @@ async function showDems28() {
       ${none.length ? `<h3>No federal committee money this cycle</h3>
       <p class="note">${none.map(p => `<b>${esc(p.name)}</b> (${esc(p.office)})`).join(", ")}.
       Governors, mayors and other state or local officials raise money under state law, which the FEC doesn't cover. Some of these people have federal committees in other cycles; pick another cycle above to check.</p>` : ""}
+      ${d28NonprofitSection(await npo)}
       <h3>About these numbers</h3>
       <p class="note">Raised, spent and cash on hand add up each person's committees, from the FEC's summary of each committee's reports.
       When one of a person's committees gives money to another (for example, a leadership PAC donating to the same person's campaign), that money can count in both.
@@ -562,6 +564,55 @@ async function showDems28() {
       Super PACs that support a person but aren't run by them are not included.</p></div>`;
   } catch (err) { showError($("results"), err); }
 }
+// Nonprofits tied to these people (501(c)(4) groups and the like), from their IRS Form 990s.
+// tools/build_dems28_990.py pulls each group's returns; the list of groups and how each is tied is in tools/dems28_nonprofits.json.
+let d28npo = null;
+function d28NonprofitSection(d) {
+  d28npo = d;
+  if (!d) return `<h3>Nonprofits tied to these people</h3><p class="note">The nonprofit (Form 990) file hasn't been built yet.</p>`;
+  const groups = d.groups.map((g, i) => ({ ...g, i, last: g.returns[0] }));
+  const filed = groups.filter(g => g.last).sort((a, b) => (b.last.exp || 0) - (a.last.exp || 0));
+  const notYet = groups.filter(g => !g.last);
+  const yearOf = r => yearEnding(r.end);
+  const row = g => `<tr><td><b>${esc(g.person)}</b></td>
+      <td>${esc(g.name)} ${srcBadge("npo")}<br><small class="msg">${esc(g.last.sub || g.status || "")} · EIN ${esc(g.ein.replace(/^(\d\d)/, "$1-"))} · ${esc(g.tie)}</small></td>
+      <td><small class="msg">${esc(yearOf(g.last))}</small></td>
+      <td class="amt">${money(g.last.rev)}</td><td class="amt">${money(g.last.exp)}</td>
+      <td class="amt">${g.last.pol ? money(g.last.pol) : "–"}</td><td class="amt">${g.last.grants_paid ? money(g.last.grants_paid) : "–"}</td>
+      <td><button class="secondary" data-d28npo="${g.i}">Details</button></td></tr>
+      <tr id="d28npo-${g.i}" hidden><td colspan="8"></td></tr>`;
+  return `<h3>Nonprofits tied to these people</h3>
+    <p class="note">Some possible candidates also have a 501(c)(4) "social welfare" group or similar nonprofit. These groups don't report to the FEC and don't have to name their donors, but they file a yearly Form 990 with the IRS.
+    Figures are from each group's most recent e-filed return, which covers a fiscal year and arrives months to a year late, so they don't line up with the election cycle picked above.</p>
+    ${filed.length ? `<div class="scroll"><table><tr><th>Person</th><th>Nonprofit</th><th>Latest return</th><th class="amt">Revenue</th><th class="amt">Expenses</th><th class="amt">Political spending</th><th class="amt">Grants to others</th><th></th></tr>
+      ${filed.map(row).join("")}</table></div>` : ""}
+    ${notYet.length ? `<p class="note"><b>No e-filed Form 990 found yet:</b> ${notYet.map(g => `${esc(g.name)} (${esc(g.person)}${g.status ? `, ${esc(g.status)}` : ""})`).join("; ")}. New groups file their first return up to a year and a half after they start.</p>` : ""}
+    <p class="note">${srcBadge("npo")} <b>How these groups are tied to each person</b> is listed under each name, from news reports and the groups' own websites${groups.some(g => g.url) ? ` (${groups.filter(g => g.url).map(g => `<a href="${esc(g.url)}" target="_blank">${esc(g.name)}</a>`).join(", ")})` : ""}.
+    "Political spending" is what the group told the IRS it spent directly on campaigns (Schedule C); "grants to others" includes money given to other groups, such as ballot measure committees or parties.
+    Source: ${esc(d.source)}, built ${esc(d.built)}.</p>`;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-d28npo]");
+  if (!b || !d28npo) return;
+  const g = d28npo.groups[Number(b.dataset.d28npo)], tr = $(`d28npo-${b.dataset.d28npo}`);
+  tr.hidden = !tr.hidden;
+  if (tr.hidden || tr.firstElementChild.dataset.loaded) return;
+  const yr = r => yearEnding(r.end);
+  const list = (title, rows, head, cell) => rows.length ? `<h4>${title}</h4><table><tr>${head}</tr>${rows.map(cell).join("")}</table>` : "";
+  const r = g.returns[0];
+  tr.firstElementChild.innerHTML = `
+    ${r.mission ? `<p class="note"><b>Mission, in its own words:</b> ${esc(r.mission)}</p>` : ""}
+    ${list("Every return found", g.returns, `<th>Year</th><th class="amt">Revenue</th><th class="amt">Expenses</th><th class="amt">Political spending</th><th class="amt">Grants to others</th><th class="amt">Staff pay</th>`,
+      x => `<tr><td>${esc(yr(x))}${x.amended ? ` <small class="msg">(amended)</small>` : ""}</td><td class="amt">${money(x.rev)}</td><td class="amt">${money(x.exp)}</td><td class="amt">${money(x.pol)}</td><td class="amt">${money(x.grants_paid)}</td><td class="amt">${money(x.pay)}</td></tr>`)}
+    ${list(`Biggest grants to other groups (${esc(yr(r))})`, r.grants.slice(0, 15), `<th>Recipient</th><th>Purpose</th><th class="amt">Amount</th>`,
+      x => `<tr><td>${vendorLink(x[0])}</td><td><small class="msg">${esc(x[2])}</small></td><td class="amt">${money(x[3])}</td></tr>`)}
+    ${list(`Top paid contractors over $100,000 (${esc(yr(r))})`, r.contractors, `<th>Contractor</th><th>Services</th><th class="amt">Paid</th>`,
+      x => `<tr><td>${vendorLink(x[0])}</td><td><small class="msg">${esc(x[1])}</small></td><td class="amt">${money(x[2])}</td></tr>`)}
+    ${list(`Officers, directors and top staff (${esc(yr(r))})`, r.staff.slice(0, 12), `<th>Name</th><th>Title</th><th class="amt">Paid by the group</th><th class="amt">Paid by related groups</th>`,
+      x => `<tr><td>${esc(x[0])}</td><td><small class="msg">${esc(x[1])}</small></td><td class="amt">${money(x[2])}</td><td class="amt">${x[3] ? money(x[3]) : "–"}</td></tr>`)}
+    ${!r.grants.length && !r.contractors.length ? `<p class="note">This return lists no grants and no contractors paid over $100,000.</p>` : ""}`;
+  tr.firstElementChild.dataset.loaded = "1";
+});
 // "Top vendors" for one person: every payment by all of their committees, combined
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-d28]");
