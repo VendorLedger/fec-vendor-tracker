@@ -890,6 +890,31 @@ document.addEventListener("click", async e => {
   } catch (err) { showError(cell, err); }
 });
 
+// "Who paid them" on Top vendors: every committee that paid one vendor, from the payments already loaded
+let topWho = null;
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-tvw]");
+  if (!b || !topWho) return;
+  const v = topWho.list[Number(b.dataset.tvw)], tr = $(`tvw-${b.dataset.tvw}`), cell = tr.firstElementChild;
+  if (!v) return;
+  if (!tr.hidden) { tr.hidden = true; b.textContent = "Who paid them"; return; }
+  tr.hidden = false; b.textContent = "Hide";
+  if (cell.dataset.loaded) return;
+  const payers = [...v.groups.entries()].sort((a, b) => b[1].total - a[1].total);
+  const kinds = {};
+  for (const [, g] of payers) { const k = kinds[g.kind] ||= { n: 0, total: 0 }; k.n++; k.total += g.total; }
+  const kindLine = Object.entries(kinds).sort((a, b) => b[1].total - a[1].total)
+    .map(([k, x]) => `${x.n.toLocaleString()} ${x.n === 1 ? KIND[k].one : KIND[k].plural} (${money(x.total)})`);
+  cell.innerHTML = `<h4 style="margin:6px 0">Who paid ${esc(v.name)}</h4>
+    <p class="note" style="margin-top:0"><b>${payers.length.toLocaleString()} ${payers.length === 1 ? "committee" : "committees"}</b> paid ${esc(v.name)} <b>${money(v.total)}</b>
+      in ${v.count.toLocaleString()} payment${v.count === 1 ? "" : "s"}${topWho.multi ? `: ${listJoin(kindLine)}` : ""}.
+      Counts the same payments as the list above (${money(topWho.min)} or more each); click the vendor's name for every payment.</p>
+    <div class="scroll" ${payers.length > 15 ? `style="max-height:480px;overflow-y:auto"` : ""}><table><tr><th></th><th>Paid by</th>${topWho.multi ? "<th>Kind</th>" : ""}<th class="amt">Payments</th><th class="amt">Total</th><th class="amt">Share</th></tr>
+    ${payers.map(([id, g], i) => `<tr><td class="rank">${i + 1}</td><td>${payerLink(id, g.name, topWho.showSrc)}</td>${topWho.multi ? `<td><small class="msg">${KIND[g.kind].one}</small></td>` : ""}
+      <td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td><td class="amt">${(100 * g.total / v.total).toFixed(g.total / v.total < 0.01 ? 1 : 0)}%</td></tr>`).join("")}</table></div>`;
+  cell.dataset.loaded = "1";
+});
+
 // ---------- Printing ----------
 // A Print button for the top of any results page, plus a line that only appears on paper.
 const printBar = () => `<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-csv title="Download the tables on this page as a spreadsheet file (CSV)">⬇ Download CSV</button><button class="secondary" data-print>🖨 Print / Save as PDF</button></div>`;
@@ -1721,8 +1746,8 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     const v = vendors.get(k) || { names: {}, total: 0, by: { camp: 0, outside: 0, party: 0, irs: 0, npo: 0, state: 0 }, count: 0, groups: new Map() };
     v.names[p.name] = (v.names[p.name] || 0) + 1;
     v.total += p.amt; v.by[p.kind] += p.amt; v.count++;
-    const g = v.groups.get(p.gid) || { name: p.gname || p.gid, total: 0 };
-    g.total += p.amt; v.groups.set(p.gid, g);
+    const g = v.groups.get(p.gid) || { name: p.gname || p.gid, total: 0, count: 0, kind: p.kind };
+    g.total += p.amt; g.count++; v.groups.set(p.gid, g);
     vendors.set(k, v);
     const G = groups.get(p.gid) || { name: p.gname || p.gid, total: 0, vendors: new Set(), kind: p.kind };
     G.total += p.amt; G.vendors.add(k); groups.set(p.gid, G);
@@ -1766,8 +1791,9 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     </div>
     ${complete ? "" : `<p class="err">Partial results: loaded ${loadedN.toLocaleString()} of ${totalN.toLocaleString()} payments. ${hasOwnKey() ? "Try a higher payment size." : "Add your own API key for the full list."}</p>`}
     <h3>Top 25 vendors</h3>
-    <p class="note">Click a vendor to see every payment to them.</p>
-    <div class="scroll"><table><tr><th></th><th>Vendor</th><th>Biggest clients</th>${multi ? kinds.map(k => `<th class="amt">${KIND[k].col}${showSrc ? `<br>${srcBadge(KIND[k].src)}` : ""}</th>`).join("") : ""}<th class="amt">Received</th></tr>
+    <p class="note">Click a vendor to see every payment to them, or click <b>Who paid them</b> for a summary of every committee that paid that vendor.</p>
+    <div class="scroll"><table><tr><th></th><th>Vendor</th><th>Biggest clients</th>${multi ? kinds.map(k => `<th class="amt">${KIND[k].col}${showSrc ? `<br>${srcBadge(KIND[k].src)}` : ""}</th>`).join("") : ""}<th class="amt">Received</th><th class="no-print"></th></tr>
+    ${(topWho = { list: vList.slice(0, 25), showSrc, multi, min }, "")}
     ${vList.slice(0, 25).map((v, i) => {
       const clients = [...v.groups.entries()].sort((a, b) => b[1].total - a[1].total);
       return `<tr><td class="rank">${i + 1}</td>
@@ -1776,7 +1802,9 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
           ${showSrc ? `<br>${srcs.filter(s => s === "fec" ? v.total - v.by.irs - v.by.npo - v.by.state : v.by[s]).map(srcBadge).join(" ")}` : ""}</td>
         <td><small>${clients.slice(0, 3).map(([id, g]) => payerLink(id, g.name, showSrc)).join("<br>")}${clients.length > 3 ? `<br><span class="msg">+ ${clients.length - 3} more</span>` : ""}</small></td>
         ${multi ? kinds.map(k => `<td class="amt msg">${v.by[k] ? money(v.by[k]) : "–"}</td>`).join("") : ""}
-        <td class="amt"><b>${money(v.total)}</b></td></tr>`;
+        <td class="amt"><b>${money(v.total)}</b></td>
+        <td class="no-print"><button class="secondary" data-tvw="${i}">Who paid them</button></td></tr>
+        <tr class="d28row" id="tvw-${i}" hidden><td colspan="${5 + (multi ? kinds.length : 0)}"></td></tr>`;
     }).join("")}
     </table></div>
     <h3 class="csv-only">All ${vList.length.toLocaleString()} vendors</h3>
