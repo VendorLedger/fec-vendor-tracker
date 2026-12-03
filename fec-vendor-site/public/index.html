@@ -47,7 +47,8 @@
   .total.s { background: var(--support-bg); color: var(--support); }
   .total.o { background: var(--oppose-bg); color: var(--oppose); }
   .total.n { background: var(--accent-bg); color: var(--accent); }
-  .total .num { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .total { container-type: inline-size; }
+  .total .num { font-size: 26px; font-size: clamp(15px, 11cqi, 26px); white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
   .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 15px; }
   th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -465,10 +466,9 @@ async function showGroup(id, name) {
   $("picks").innerHTML = "";
   loading(`payments by ${name}`);
   try {
-    const [ie, other, allTotals, cmteInfo] = await Promise.all([
+    const [ie, other, cmteInfo] = await Promise.all([
       fecAll("/schedules/schedule_e/", { committee_id: id, cycle, ...ieParams(cycle) }),
       fecAll("/schedules/schedule_b/", { committee_id: id, two_year_transaction_period: cycle, sort: "-disbursement_amount" }),
-      fec(`/committee/${id}/totals/`, { per_page: 20, sort: "-cycle" }).then(d => d.results).catch(() => null),
       fec(`/committee/${id}/`, {}).then(d => d.results?.[0]).catch(() => null),
     ]);
     const ieRaw = ie.rows.length;
@@ -488,7 +488,6 @@ async function showGroup(id, name) {
         <div class="total n"><div>Spent on ads & outreach about candidates</div><div class="num">${money(ieSum)}</div></div>
         <div class="total n"><div>All other payments</div><div class="num">${money(otherSum)}</div></div>
       </div>`;
-    html += moneyFlow(allTotals, cmteInfo, cycle, otherItems, other.rows.length < other.total);
     html += topFive(ie.rows, otherItems, ie.rows.length < ie.total || other.rows.length < other.total);
     html += `<h3>Paid for ads & outreach about candidates</h3>`;
     html += ie.rows.length
@@ -508,6 +507,9 @@ async function showGroup(id, name) {
 }
 
 // ---------- Where the money went (PACs and super PACs) ----------
+// TURNED OFF for now while the sorting is improved (e.g. digital firms that mostly do fundraising).
+// To turn back on: in showGroup, fetch fec(`/committee/${id}/totals/`, { per_page: 20, sort: "-cycle" }) as allTotals
+// and add  html += moneyFlow(allTotals, cmteInfo, cycle, otherItems, other.rows.length < other.total);  before topFive.
 // Splits a PAC's spending into three parts: political work, fundraising, and everything else.
 // Gifts to candidates and committees and ads about candidates come from the FEC's totals. Operating payments
 // (report lines 21 and 29) are sorted one by one from their descriptions and payees. Money moved to a PAC's own
@@ -1620,12 +1622,10 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     <p class="msg" style="margin:0">${cycleLabel(cycle)} · payments of ${money(min)} or more</p>
     ${data.fecAsOf && (who.camp || who.outside || who.party) ? `<p class="note" style="margin-top:4px">FEC payments come from a ready-made copy of the FEC's data files as of ${esc(data.fecAsOf)}, so this page doesn't wait on the FEC. Payments filed after that date aren't included yet.</p>` : ""}`;
   if (!vList.length) { $("results").innerHTML = html + `<p>No payments found.</p></div>`; return; }
-  html += `<p class="headline">${esc(WhoLabel)} paid <b>${money(grand)}</b> to <b>${vList.length.toLocaleString()} vendors</b>.
-    ${multi ? `That's ${listJoin(kinds.map(k => `<b>${money(byKind(k))}</b> from ${KIND[k].plural}`))}.` : ""}
-    ${vList.length > 10 ? `Just <b>10 vendors</b> received <b>${money(top10)}</b>, which is <b>${pct(top10)}</b> of it.` : ""}</p>
-    ${showSrc ? `<p class="note">By where it was reported: ${srcs.map(x => `${srcBadge(x)} <b>${money(srcSum(x))}</b> ${{ fec: "in FEC reports", irs: "in IRS 527 reports", npo: "in nonprofits' 990s (yearly totals)", state: "in state reports" }[x]}`).join(" · ")}.
+  html += `${showSrc ? `<p class="note">By where it was reported: ${srcs.map(x => `${srcBadge(x)} <b>${money(srcSum(x))}</b> ${{ fec: "in FEC reports", irs: "in IRS 527 reports", npo: "in nonprofits' 990s (yearly totals)", state: "in state reports" }[x]}`).join(" · ")}.
       Each vendor below is marked with where its money was reported.</p>` : ""}
     <div class="totals">
+      <div class="total n"><div>Paid to ${vList.length.toLocaleString()} vendors</div><div class="num">${money(grand)}</div></div>
       <div class="total n"><div>Biggest vendor: ${esc(vList[0].name)}</div><div class="num">${money(vList[0].total)}</div></div>
       <div class="total n"><div>Committees paying vendors</div><div class="num">${gList.length.toLocaleString()}</div></div>
       <div class="total n"><div>Payments counted</div><div class="num">${payments.length.toLocaleString()}</div></div>
