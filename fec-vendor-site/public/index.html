@@ -75,6 +75,9 @@
   a { color: var(--accent); }
   .toolbar { float: right; display: flex; gap: 8px; margin-left: 12px; }
   .toolbar button { padding: 6px 12px; font-size: 14px; }
+  .csv-only { display: none !important; }
+  .toolbar { flex-wrap: wrap; justify-content: flex-end; }
+  .toolbar .linkbox { flex-basis: 100%; font-size: 13px; padding: 6px 8px; }
   .print-only { display: none; }
   .limited:not(.expanded) .more { display: none; }
   .showall { margin-top: 8px; padding: 6px 12px; font-size: 14px; }
@@ -367,6 +370,7 @@ const loading = what => $("results").innerHTML = `<div class="card"><p class="ms
 
 // ---------- Candidate ----------
 async function showCandidate(id, name) {
+  remember("candidate", { id, name });
   const cycle = $("cycle").value;
   loading(`outside spending for ${name}`);
   try {
@@ -447,6 +451,7 @@ function topFive(ieRows, otherRows, partial) {
     </table></div>`;
 }
 async function showGroup(id, name) {
+  remember("group", { id, name });
   const cycle = $("cycle").value;
   $("picks").innerHTML = "";
   loading(`payments by ${name}`);
@@ -524,6 +529,7 @@ const DEMS_2028 = {
   ],
 };
 async function showDems28() {
+  remember("dems28");
   const cycle = $("cycle").value;
   const ids = DEMS_2028.people.flatMap(p => p.cmtes.map(c => c[0]));
   loading("2028 Democrats");
@@ -639,7 +645,7 @@ document.addEventListener("click", async e => {
 
 // ---------- Printing ----------
 // A Print button for the top of any results page, plus a line that only appears on paper.
-const printBar = () => `<div class="toolbar"><button class="secondary" data-print>🖨 Print / Save as PDF</button></div>`;
+const printBar = () => `<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-csv title="Download the tables on this page as a spreadsheet file (CSV)">⬇ Download CSV</button><button class="secondary" data-print>🖨 Print / Save as PDF</button></div>`;
 const printStamp = () => `<p class="print-only note">Printed ${new Date().toLocaleString()} · Source: Federal Election Commission (api.open.fec.gov)</p>`;
 // Long tables show their first rows on screen with a "Show all" button; printing always includes every row.
 const limitRows = (rowsHtml, limit) => rowsHtml.map((r, i) => i < limit ? r : r.replace(/^<tr/, '<tr class="more"')).join("");
@@ -670,6 +676,7 @@ const kindOf = r => {
   return ["H", "S", "P"].includes(t) ? "camp" : ["X", "Y", "Z"].includes(t) ? "party" : "outside";
 };
 async function showVendor(q) {
+  remember("vendor", { q });
   const cycle = $("cycle").value, who = getWho();
   if (!who.camp && !who.outside && !who.party && !who.irs && !who.npo && !who.state) {
     $("results").innerHTML = `<div class="card"><p class="err">Tick at least one box: campaigns, outside groups, party committees, 527 groups, nonprofits or state races.</p></div>`;
@@ -1136,6 +1143,7 @@ const irsNote = (info, extra = "") => `<p class="note">${srcBadge("irs")} <b>527
   Lines like "Aggregate Below Threshold" that don't name a vendor are left out too. Credit card bills (such as American Express) can't be broken down into the real vendors, because IRS reports don't list the individual charges.
   ${info?.built ? `Source: ${esc(info.built)}.` : ""} Everything marked ${srcBadge("fec")} comes from FEC reports.</p>`;
 async function showTop() {
+  remember("top");
   const cycle = $("cycle").value, min = Number($("minAmt").value), who = getWho();
   if (!who.camp && !who.outside && !who.party && !who.irs && !who.npo && !who.state) {
     $("results").innerHTML = `<div class="card"><p class="err">Tick at least one box: campaigns, outside groups, party committees, 527 groups, nonprofits or state races.</p></div>`;
@@ -1525,6 +1533,9 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
         <td class="amt"><b>${money(v.total)}</b></td></tr>`;
     }).join("")}
     </table></div>
+    <h3 class="csv-only">All ${vList.length.toLocaleString()} vendors</h3>
+    <table class="csv-only"><tr><th>Rank</th><th>Vendor</th><th>Payments</th><th>Biggest client</th>${multi ? kinds.map(k => `<th>${KIND[k].col}</th>`).join("") : ""}<th>Received</th></tr>
+    ${vList.map((v, i) => `<tr><td>${i + 1}</td><td>${esc(v.name)}</td><td>${v.count}</td><td>${esc([...v.groups.values()].sort((a, b) => b.total - a.total)[0]?.name || "")}</td>${multi ? kinds.map(k => `<td>${money(v.by[k])}</td>`).join("") : ""}<td>${money(v.total)}</td></tr>`).join("")}</table>
     <h3>Who paid vendors the most</h3>
     <div class="scroll"><table><tr><th></th><th>Committee</th><th class="amt">Vendors</th><th class="amt">Paid to vendors</th></tr>
     ${gList.slice(0, 15).map((g, i) => `<tr><td class="rank">${i + 1}</td><td>${payerLink(g.id, g.name, showSrc)}${multi ? `<br><small class="msg">${KIND[g.kind].one}</small>` : ""}</td><td class="amt">${g.vendors.size}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
@@ -1578,6 +1589,118 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     </div>`;
   $("results").innerHTML = html;
 }
+
+// ---------- Shareable links ----------
+// Every search is saved in the page's web address (e.g. ?view=vendor&q=Middle+Seat&cycle=2026),
+// so it can be bookmarked or sent to someone, and the Back button works.
+const WHO_BOX = { camp: "whoCamp", outside: "whoOutside", party: "whoParty", irs: "whoIrs", npo: "whoNpo", state: "whoState" };
+let restoring = false;
+function remember(view, extra = {}) {
+  const p = new URLSearchParams({ view });
+  for (const [k, v] of Object.entries(extra)) if (v) p.set(k, v);
+  p.set("cycle", $("cycle").value);
+  if ($("source").value !== "auto") p.set("reports", $("source").value);
+  if (view === "vendor" || view === "top") {
+    const w = getWho();
+    p.set("who", Object.keys(WHO_BOX).filter(k => w[k]).join(","));
+  }
+  if (view === "top") { p.set("min", $("minAmt").value); p.set("side", $("side").value); }
+  const url = `${location.pathname}?${p}`;
+  if (url === location.pathname + location.search) return;
+  try { history[restoring ? "replaceState" : "pushState"](null, "", url); } catch (e) { /* opened as a file: links can't change */ }
+}
+const setIf = (id, v) => { if (v != null && [...$(id).options].some(o => o.value === v)) $(id).value = v; };
+// Opens the search saved in the web address, if there is one
+function restore() {
+  const p = new URLSearchParams(location.search), view = p.get("view");
+  if (!["candidate", "group", "vendor", "top", "dems28"].includes(view)) return false;
+  restoring = true;
+  try {
+    setIf("cycle", p.get("cycle"));
+    setIf("source", p.get("reports") || "auto");
+    if (p.has("who")) { const w = p.get("who").split(","); for (const [k, id] of Object.entries(WHO_BOX)) $(id).checked = w.includes(k); }
+    setIf("minAmt", p.get("min"));
+    setIf("side", p.get("side"));
+    updateSourceSummary();
+    setMode(view);
+    $("picks").innerHTML = "";
+    const id = p.get("id"), name = p.get("name") || p.get("id");
+    if (view === "candidate" && id) { $("q").value = name; showCandidate(id, name); }
+    else if (view === "group" && id) { $("q").value = name; showGroup(id, name); }
+    else if (view === "vendor" && p.get("q")) { $("q").value = p.get("q"); showVendor(p.get("q")); }
+    else if (view === "top") showTop();
+    else if (view === "dems28") showDems28();
+    else return false;
+  } finally { restoring = false; }
+  return true;
+}
+window.addEventListener("popstate", () => {
+  if (!restore()) { setMode("candidate"); $("q").value = ""; $("picks").innerHTML = ""; $("results").innerHTML = ""; }
+});
+restore();
+
+// ---------- Copy link and Download CSV ----------
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-copylink]");
+  if (!b) return;
+  const done = t => { const old = b.textContent; b.textContent = t; setTimeout(() => b.textContent = old, 2000); };
+  try { await navigator.clipboard.writeText(location.href); return done("✓ Link copied"); } catch { /* clipboard blocked: fall back below */ }
+  // Some browsers block the clipboard: show the link in a box, selected, and try the older copy command
+  let box = b.parentElement.querySelector(".linkbox");
+  if (!box) {
+    box = document.createElement("input");
+    box.className = "linkbox"; box.readOnly = true; box.setAttribute("aria-label", "Link to this search");
+    b.parentElement.appendChild(box);
+  }
+  box.value = location.href; box.focus(); box.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  done(ok ? "✓ Link copied" : "Copy the link below");
+});
+// Every table on the page goes into one spreadsheet file, each under its heading, with every row (including ones
+// hidden behind "Show all"). Dollar amounts become plain numbers so spreadsheets can add them up.
+function resultsCsv() {
+  const root = $("results");
+  const text = (el, badges = false) => {
+    const c = el.cloneNode(true);
+    // Source badges (FEC, IRS, State) are left out unless they're all the cell has; line breaks inside a cell become " · "
+    if (!badges) c.querySelectorAll(".src").forEach(x => x.remove());
+    c.querySelectorAll("button.secondary, input, .print-only, script, .bar").forEach(x => x.remove());
+    c.querySelectorAll("br").forEach(x => x.replaceWith(" · "));
+    return c.textContent.replace(/\s+/g, " ").replace(/( · )+/g, " · ").replace(/^ · | · $/g, "").trim();
+  };
+  const cell = t => {
+    const m = t.match(/^(-?)\$([\d,]+(?:\.\d+)?)$/);
+    // Text starting with = + - @ could run as a formula in a spreadsheet, so it gets a leading apostrophe
+    const v = m ? m[1] + m[2].replace(/,/g, "") : /^[=+\-@\t\r]/.test(t) ? "'" + t : t;
+    return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  };
+  const lines = [cell(root.querySelector("h2") ? text(root.querySelector("h2")) : "Where the Money Goes")];
+  const head = root.querySelector(".headline");
+  if (head) lines.push(cell(text(head)));
+  lines.push(cell("Link to this search: " + location.href), cell("Downloaded " + new Date().toLocaleString()));
+  let heading = root.querySelector("h2") ? text(root.querySelector("h2")) : "";
+  for (const el of root.querySelectorAll("h3, h4, table")) {
+    if (el.tagName !== "TABLE") { heading = text(el); continue; }
+    if (el.closest("tr[hidden]")) continue;   // details that were never opened
+    lines.push("", cell(heading || "Table"));
+    for (const tr of el.rows) {
+      if (tr.querySelector("table") || (tr.hidden && !tr.textContent.trim())) continue;
+      lines.push([...tr.cells].map(td => cell(text(td) || text(td, true))).join(","));
+    }
+  }
+  return lines.join("\r\n");
+}
+document.addEventListener("click", e => {
+  if (!e.target.closest("[data-csv]")) return;
+  const h2 = $("results").querySelector("h2");
+  const slug = (h2 ? h2.textContent : "results").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + resultsCsv()], { type: "text/csv;charset=utf-8" }));
+  a.download = `${slug}-${$("cycle").value}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
 </script>
 </body>
 </html>
