@@ -4,3 +4,9 @@
   base = "fec-vendor-site"
   publish = "public"
   functions = "netlify/functions"
+
+# Bundle the FEC middleman together with the helper it uses (listed in fec-vendor-site/package.json),
+# so Netlify can't leave it out. If the helper were missing, the deploy would fail and the last
+# working version would stay live.
+[functions]
+  node_bundler = "esbuild"
