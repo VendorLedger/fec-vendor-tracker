@@ -136,7 +136,7 @@
       <span><span class="src fec">FEC</span> federal campaign finance reports</span>
       <span><span class="src irs">IRS</span> reports from 527 political groups</span>
       <span><span class="src npo">990</span> nonprofit tax returns</span>
-      <span class="wrap"><span class="src state">State</span> state campaign finance reports (Arizona, California, Colorado, Illinois, Indiana, Iowa, Massachusetts, Michigan, Minnesota, Nevada, North Carolina, Ohio, Pennsylvania, Texas, Virginia and Washington)</span></span></p>
+      <span class="wrap"><span class="src state">State</span> state campaign finance reports (Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Massachusetts, Michigan, Minnesota, Nevada, North Carolina, Ohio, Pennsylvania, Texas, Virginia and Washington)</span></span></p>
 
   <div class="card">
     <div class="tabs" id="tabs">
@@ -159,7 +159,7 @@
         <label><input type="checkbox" id="whoParty" checked> Party committees</label>
         <label title="Political groups that report to the IRS on Form 8872 instead of the FEC, mostly for state and local races"><input type="checkbox" id="whoIrs" checked> 527 groups <span class="src irs">IRS</span></label>
         <label title="Nonprofits that did political activity (such as 501(c)(4) groups and unions): their top paid contractors from IRS Form 990"><input type="checkbox" id="whoNpo" checked> Nonprofits <span class="src npo">990</span></label>
-        <label title="Candidates, parties and PACs in state and local races in Arizona, California, Colorado, Illinois, Indiana, Iowa, Massachusetts, Michigan, Minnesota, Nevada, North Carolina, Ohio, Pennsylvania, Texas, Virginia and Washington, from each state's own campaign finance reports (2023–2026)"><input type="checkbox" id="whoState" checked> State races <span class="src state">State</span></label>
+        <label title="Candidates, parties and PACs in state and local races in Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Massachusetts, Michigan, Minnesota, Nevada, North Carolina, Ohio, Pennsylvania, Texas, Virginia and Washington, from each state's own campaign finance reports (2023–2026)"><input type="checkbox" id="whoState" checked> State races <span class="src state">State</span></label>
       </span>
       <select id="side" hidden>
         <option value="dem" selected>Democratic side only</option>
@@ -280,7 +280,7 @@ const SRC = {
   fec: { label: "FEC", title: "Reported to the FEC" },
   irs: { label: "IRS", title: "Reported to the IRS on Form 8872 (527 political organization)" },
   npo: { label: "990", title: "From a nonprofit's yearly IRS Form 990: one of its top paid contractors, as a yearly total" },
-  state: { label: "State", title: "Reported to a state campaign finance office (Arizona, California, Colorado, Illinois, Indiana, Iowa, Massachusetts, Michigan, Minnesota, Nevada, North Carolina, Ohio, Pennsylvania, Texas, Virginia or Washington)" },
+  state: { label: "State", title: "Reported to a state campaign finance office (Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Massachusetts, Michigan, Minnesota, Nevada, North Carolina, Ohio, Pennsylvania, Texas, Virginia or Washington)" },
 };
 const srcBadge = s => `<span class="src ${s}" title="${SRC[s].title}">${SRC[s].label}</span>`;
 // IRS-only groups have no FEC page, so show their name as plain text instead of a clickable FEC link
@@ -1054,12 +1054,12 @@ async function showVendor(q) {
     const irsLean2 = { dem: "DEM", rep: "REP" };
     const { keep: irsPay, dup: irsDup } = irsOverlap(irsMatch.filter(p => !irsSkip(p)).map(p => ({
       r: {}, kind: "irs", src: "irs", how: "527 group spending", amt: p.amt, gid: "irs:" + p.ein, gname: p.org, party: irsLean2[p.side],
-      name: p.name, date: p.date, desc: [p.purpose, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), fecPay);
+      name: p.name, date: p.date, why: p.purpose, desc: [p.purpose, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), fecPay);
     // Nonprofits' top contractors (Form 990): yearly totals
     const npoMatch = npoInfo ? npoInfo.rows.filter(p => keys.some(k => vendorMatchKey(p.name).includes(k))) : [];
     const { keep: npoPay, cut: npoCut } = npoOverlap(npoMatch.map(p => ({
       r: {}, kind: "npo", src: "npo", how: "Top contractor, yearly total", amt: p.amt, gid: "npo:" + p.ein, gname: p.org, party: irsLean2[p.side],
-      name: p.name, date: p.end, desc: [p.what, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · "), sub: p.sub })), fecPay);
+      name: p.name, date: p.end, why: p.what, desc: [p.what, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · "), sub: p.sub })), fecPay);
     // Nonprofit staff pay: the amount is what this group paid the person; pay from related groups is shown, not added
     const staffMatch = staffInfo ? staffInfo.rows.filter(p => spellings.some(sp => nameHasWords(sp, p.name))) : [];
     const staffPay = staffMatch.map(p => ({
@@ -1072,7 +1072,7 @@ async function showVendor(q) {
     const { keep: stPay, dup: stDup } = irsOverlap(stMatch.map(p => ({
       r: {}, kind: "state", src: "state", how: "State campaign spending", amt: p.amt, gid: `st:${p.st}:${p.id}`, gname: p.org, party: irsLean2[p.side],
       sub: `${STATE_NAME[p.st]} ${STATE_KIND[p.kind]}`, name: p.name, date: p.date,
-      desc: [p.purpose, [p.city, p.pst].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), fecPay);
+      why: p.purpose, desc: [p.purpose, [p.city, p.pst].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), fecPay);
     if (fecErr && !who.irs && !who.npo && !who.state) throw fecErr;
     const pay = [...fecPay, ...irsPay, ...npoPay, ...staffPay, ...stPay].sort((a, b) => (b.amt || 0) - (a.amt || 0));
     const showSrc = who.irs || who.npo || who.state;
@@ -1119,9 +1119,24 @@ async function showVendor(q) {
         return;
       }
       const payers = sumBy(active, p => p.gid, p => p.amt);
-      html += `<h3>Who paid them</h3><div class="limited"><div class="scroll"><table><tr><th>Campaign, group or party</th><th>Kind</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      // What each payer's payments were for: the purposes they wrote, biggest first (the two largest are shown)
+      const purposes = new Map();
+      for (const p of active) {
+        const d = String(p.why ?? p.desc ?? "").trim();   // "why" is the purpose without the city, where the city is added to desc
+        if (!d) continue;
+        const m = purposes.get(p.gid) || new Map();
+        m.set(d, (m.get(d) || 0) + Math.abs(p.amt || 0));
+        purposes.set(p.gid, m);
+      }
+      const short = s => s.length > 70 ? s.slice(0, 68) + "…" : s;
+      const purposeCell = gid => {
+        const list = [...(purposes.get(gid) || new Map()).entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+        if (!list.length) return `<small class="msg">not given</small>`;
+        return `<small title="${esc(list.slice(0, 10).join(" · "))}">${list.slice(0, 2).map(d => esc(short(d))).join("<br>")}</small>${list.length > 2 ? `<br><small class="msg">and ${list.length - 2} other purpose${list.length === 3 ? "" : "s"}</small>` : ""}`;
+      };
+      html += `<h3>Who paid them</h3><div class="limited"><div class="scroll"><table><tr><th>Campaign, group or party</th><th>Kind</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
         ${limitRows(payers.map(g => `<tr><td>${payerLink(g.key, g.sample.gname || g.key, showSrc)}${partyTag(g.sample.party)}</td>
-          <td><small class="msg">${kindLabel(g.sample.kind, showSrc)}</small></td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 30)}
+          <td><small class="msg">${kindLabel(g.sample.kind, showSrc)}</small></td><td>${purposeCell(g.key)}</td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 30)}
         </table></div>${showAllBtn(payers.length, 30, "payers")}</div>`;
       html += `<h3>Individual payments</h3>
         <div class="limited"><div class="scroll"><table><tr><th>Date</th>${showSrc ? "<th>Source</th>" : ""}<th>Paid by</th><th>Paid to / for</th><th>Type</th><th class="amt">Amount</th></tr>
@@ -1363,8 +1378,8 @@ function irsOverlap(irsPays, fecPays) {
 // tools/build_states.py turns each state's bulk download into irs-data/state_<ST>_<cycle>.json.gz.
 // It already leaves out older versions of amended reports, gifts to other committees, loans and lump-sum lines,
 // and works out each committee's side (Democratic, Republican or unknown).
-const STATES = ["AZ", "CA", "CO", "IL", "IN", "IA", "MA", "MI", "MN", "NV", "NC", "OH", "PA", "TX", "VA", "WA"];
-const STATE_NAME = { AZ: "Arizona", CA: "California", CO: "Colorado", IL: "Illinois", IN: "Indiana", IA: "Iowa", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", NV: "Nevada", NC: "North Carolina", OH: "Ohio", PA: "Pennsylvania", TX: "Texas", VA: "Virginia", WA: "Washington" };
+const STATES = ["AZ", "CA", "CO", "GA", "IL", "IN", "IA", "MA", "MI", "MN", "NV", "NC", "OH", "PA", "TX", "VA", "WA"];
+const STATE_NAME = { AZ: "Arizona", CA: "California", CO: "Colorado", GA: "Georgia", IL: "Illinois", IN: "Indiana", IA: "Iowa", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", NV: "Nevada", NC: "North Carolina", OH: "Ohio", PA: "Pennsylvania", TX: "Texas", VA: "Virginia", WA: "Washington" };
 const STATE_KIND = { camp: "candidate campaign", party: "party committee", outside: "PAC or group" };
 const stateCache = {};
 function getStates(cycle) {
@@ -1387,13 +1402,13 @@ function getStates(cycle) {
 // Same last checks as the 527 data: no vendor named, or paying itself
 const stSkip = p => irsNoName(p) || isSelfPayment({ recipient_name: p.name, committee: { name: p.org }, disbursement_description: p.purpose });
 const stateNote = (info, cycle, extra = "") => `<p class="note">${srcBadge("state")} <b>State campaign reports:</b> payments by candidates, parties and PACs in state and local races, from the campaign finance reports filed with
-  Arizona, California, Colorado, Illinois, Indiana, Iowa, Massachusetts, Michigan, Minnesota, Nevada, North Carolina, Ohio, Pennsylvania, Texas, Virginia and Washington. ${extra}
+  Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Massachusetts, Michigan, Minnesota, Nevada, North Carolina, Ohio, Pennsylvania, Texas, Virginia and Washington. ${extra}
   When a committee amended a report, only the newest version is used. Gifts to candidates and other committees, loans, lump-sum lines (such as "unitemized" or "non-Pennsylvania expenditures") and payments between a committee's own accounts are left out.
   Payments that look like copies of FEC payments (same vendor, same amount, within 3 days) are left out, since some federal committees report to a state too.
   Payments to the same vendor on the same day for the same purpose are shown as one line.
   ${info?.missing ? `<b>State data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only${STATE_CYCLES.includes(Number(cycle)) ? ", and it hasn't been downloaded yet" : ""}.</b>` : ""}
-  Credit card bills (Texas, Massachusetts) are replaced by the individual purchases listed on them, and federal committees that also report to Ohio, Colorado or Iowa are left out, since they're already in the FEC data.
-  In California, payments an agent or credit card made for a committee are counted once, as the payment to that agent or card, and ballot measure committees and big donors aren't given a side (Democratic or Republican), since who they give money to doesn't say which side they're on. North Carolina referendum committees, Iowa ballot issue committees and Nevada ballot advocacy groups and Arizona ballot measure committees aren't given a side either. Iowa's and Nevada's data don't say what each payment was for, so their payments have no purpose listed.
+  Credit card bills (Texas, Massachusetts, and Georgia reports filed since January 2026, where staff reimbursements are broken out too) are replaced by the individual purchases listed on them, and federal committees that also report to Ohio, Colorado or Iowa are left out, since they're already in the FEC data.
+  In California, payments an agent or credit card made for a committee are counted once, as the payment to that agent or card, and ballot measure committees and big donors aren't given a side (Democratic or Republican), since who they give money to doesn't say which side they're on. North Carolina referendum committees, Iowa ballot issue committees and Nevada ballot advocacy groups and Arizona ballot measure committees aren't given a side either. Iowa's and Nevada's data don't say what each payment was for, so their payments have no purpose listed. <b>Georgia's data starts January 1, 2024</b>, so its 2023–2024 numbers leave out 2023 (Georgia's 2022–2025 filing system has no working download; 2024 and 2025 come from its search pages, 2026 on from its current system).
   ${info?.about?.length ? `Sources: ${info.about.map(a => `${esc(a.built)}, as of ${esc(a.asOf)}`).join("; ")}.` : ""}</p>`;
 const STATE_CYCLES = [2024, 2026];
 // ---------- Nonprofits (IRS Form 990) ----------
@@ -1704,7 +1719,7 @@ const KIND = {
   party: { plural: "party committees", one: "party committee", col: "From parties", src: "fec" },
   irs: { plural: "527 groups (IRS)", one: "527 group", col: "From 527 groups", src: "irs" },
   npo: { plural: "nonprofits (990)", one: "nonprofit", col: "From nonprofits", src: "npo" },
-  state: { plural: "state races (16 states)", one: "state committee", col: "From state races", src: "state" },
+  state: { plural: "state races (17 states)", one: "state committee", col: "From state races", src: "state" },
 };
 // Kind label with its source badge, e.g. "527 group IRS"
 const kindLabel = (k, showSrc) => `${KIND[k].one}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}`;
@@ -1835,7 +1850,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
                      party: dem ? "Democratic party committees" : "party committees",
                      irs: dem ? "Democratic 527 groups (IRS)" : "527 groups (IRS)",
                      npo: dem ? "Democratic-aligned nonprofits (990)" : "nonprofits (990)",
-                     state: dem ? "Democratic state races (16 states)" : "state races (16 states)" };
+                     state: dem ? "Democratic state races (17 states)" : "state races (17 states)" };
   const whoLabel = listJoin(kinds.map(k => partName[k]));
   const WhoLabel = whoLabel.charAt(0).toUpperCase() + whoLabel.slice(1);
   let html = `<div class="card">${printBar()}<h2>Top vendors paid by ${esc(whoLabel)}</h2>${printStamp()}
