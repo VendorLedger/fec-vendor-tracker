@@ -8,7 +8,10 @@
 //   2. A saved copy in Netlify Blobs (the site's own storage), which survives uploads.
 //      Same time limits. If the FEC refuses because the hourly limit is used up (or is down),
 //      an older saved copy is sent instead of an error.
-import { getStore } from "@netlify/blobs";
+// Loaded carefully: if Netlify hasn't installed the storage helper (it comes from package.json),
+// the middleman still works, just without the saved copies.
+let getStore = null;
+try { ({ getStore } = await import("@netlify/blobs")); } catch { getStore = null; }
 
 const FEC = "https://api.open.fec.gov/v1";
 const HOUR = 3600, DAY = 24 * HOUR;
@@ -54,8 +57,8 @@ export default async (req) => {
   // 1. A saved copy that's still fresh: no FEC lookup at all
   let store = null, saved = null;
   try {
-    store = getStore("fec-answers");
-    saved = await store.getWithMetadata(name, { type: "text" });
+    store = getStore ? getStore("fec-answers") : null;
+    saved = store ? await store.getWithMetadata(name, { type: "text" }) : null;
     if (saved && Date.now() - (saved.metadata?.at || 0) < seconds * 1000) return answer(saved.data, 200, seconds, "fresh");
   } catch { store = null; saved = null; }   // storage trouble never stops a search
 
