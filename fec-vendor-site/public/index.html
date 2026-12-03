@@ -719,7 +719,13 @@ async function campaignSpending(id, cycle) {
   if (!el) return;
   el.innerHTML = `<h3>The campaign's own spending</h3><p class="msg">Loading the campaign's payments…</p>`;
   try {
-    const cms = (await fec(`/candidate/${id}/committees/`, { cycle, designation: ["P", "A"], per_page: 20 })).results || [];
+    // The FEC's committee history for this candidate and cycle. Presidential races run four years, so for them the whole
+    // election is checked too: otherwise a main campaign can be missed (for example Trump's 2024 campaign, or Harris for
+    // President, which was Biden's committee until July 2024).
+    const hist = full => fec(`/candidate/${id}/committees/history/${cycle}/`, { election_full: full, designation: ["P", "A"], per_page: 20 }).then(d => d.results || []);
+    const found = [...await hist(false), ...(id.startsWith("P") ? await hist(true) : [])];
+    const cms = [...new Map(found.map(c => [c.committee_id, c])).values()]
+      .sort((a, b) => (a.designation === "P" ? 0 : 1) - (b.designation === "P" ? 0 : 1));   // main campaign first
     if (!cms.length) return el.innerHTML = `<h3>The campaign's own spending</h3><p class="msg">No campaign committee found for this cycle.</p>`;
     const loads = await Promise.all(cms.slice(0, 3).map(c => fecAll("/schedules/schedule_b/", { committee_id: c.committee_id, two_year_transaction_period: cycle, sort: "-disbursement_amount" })));
     let shown = 0, total = 0, all = [];
@@ -977,44 +983,47 @@ function moneyFlow(allTotals, info, cycle, items, partial) {
 // their own campaign committees and the PACs they sponsor (found through the FEC's candidate and sponsor records).
 // Governors and other state officials raise most of their money under state law, which the FEC doesn't cover; their state
 // committees are listed under st when they're in one of the app's state files (found by searching those files' committee names).
-// Each committee: [FEC ID, what it is]. Each state committee: [state, committee ID in the state file, what it is]
+// Each committee: [FEC ID, what it is, optional first cycle it counts for this person]. Each state committee: [state, committee ID in the state file, what it is]
 const DEMS_2028 = {
   asOf: "November 2026",
   source: "https://ballotpedia.org/Presidential_candidates,_2028",
   people: [
     { name: "Andy Beshear", office: "Governor of Kentucky", cmtes: [["C00864785", "his PAC (In This Together PAC)"]], st: [["GA", "GA-GEORGIAIEINTHISTOGETHER", "Georgia arm of his In This Together PAC (independent spending)"], ["GA", "GA-GEORGIAINTHISTOGETHER", "Georgia arm of his In This Together PAC"]] },
-    { name: "Cory Booker", office: "U.S. Senator from New Jersey", cmtes: [["C00540500", "Senate campaign"], ["C00497131", "leadership PAC"]] },
-    { name: "Pete Buttigieg", office: "Former U.S. Secretary of Transportation", cmtes: [["C00697441", "his PAC"]] },
-    { name: "Brad Carson", office: "Former U.S. Representative from Oklahoma", cmtes: [] },
+    { name: "Cory Booker", office: "U.S. Senator from New Jersey", cmtes: [["C00540500", "Senate campaign"], ["C00497131", "leadership PAC"], ["C00695510", "his 2020 presidential campaign"]] },
+    { name: "Pete Buttigieg", office: "Former U.S. Secretary of Transportation", cmtes: [["C00697441", "his 2020 presidential campaign (Pete for America), now his PAC"]] },
+    { name: "Brad Carson", office: "Former U.S. Representative from Oklahoma", cmtes: [["C00343616", "his House campaign"], ["C00391854", "his 2004 Senate campaign"]] },
     { name: "Jason Crow", office: "U.S. Representative from Colorado", cmtes: [["C00637363", "House campaign"], ["C00727784", "his PAC"]] },
-    { name: "Rahm Emanuel", office: "Former Mayor of Chicago", cmtes: [] },
-    { name: "John Fetterman", office: "U.S. Senator from Pennsylvania", cmtes: [["C00765800", "Senate campaign"], ["C00831214", "leadership PAC"]] },
-    { name: "Ruben Gallego", office: "U.S. Senator from Arizona", cmtes: [["C00558627", "Senate campaign"], ["C00892752", "leadership PAC"], ["C00576975", "leadership PAC"]] },
+    { name: "Rahm Emanuel", office: "Former Mayor of Chicago", cmtes: [["C00368829", "his House campaign"]] },
+    { name: "John Fetterman", office: "U.S. Senator from Pennsylvania", cmtes: [["C00765800", "Senate campaign"], ["C00831214", "leadership PAC"], ["C00586578", "his 2016 Senate campaign"]] },
+    { name: "Ruben Gallego", office: "U.S. Senator from Arizona", cmtes: [["C00558627", "campaign committee (House until 2024, then Senate)"], ["C00892752", "leadership PAC"], ["C00576975", "leadership PAC"]] },
     { name: "Josh Green", office: "Governor of Hawaii", cmtes: [] },
-    { name: "Michelle Lujan Grisham", office: "Governor of New Mexico", cmtes: [] },
-    { name: "Kamala Harris", office: "Former Vice President", cmtes: [["C00703975", "former presidential campaign, now her PAC"]] },
+    { name: "Michelle Lujan Grisham", office: "Governor of New Mexico", cmtes: [["C00501254", "her House campaign"], ["C00439703", "her 2008 House campaign"]] },
+    { name: "Kamala Harris", office: "Former Vice President", cmtes: [["C00703975", "her 2024 presidential campaign (Joe Biden's campaign until July 2024), now her PAC", 2024], ["C00694455", "her 2020 presidential campaign"], ["C00571919", "Senate campaign"]] },
     { name: "Maura Healey", office: "Governor of Massachusetts", cmtes: [], st: [["MA", "15710", "her campaign committee"]] },
     { name: "Mark Kelly", office: "U.S. Senator from Arizona", cmtes: [["C00696526", "Senate campaign"], ["C00785816", "leadership PAC"]] },
-    { name: "Ro Khanna", office: "U.S. Representative from California", cmtes: [["C00503185", "House campaign"]] },
+    { name: "Ro Khanna", office: "U.S. Representative from California", cmtes: [["C00503185", "House campaign"], ["C00392100", "his 2004 House campaign"]] },
     { name: "Mitch Landrieu", office: "Former Mayor of New Orleans", cmtes: [] },
     { name: "Wes Moore", office: "Governor of Maryland", cmtes: [] },
     { name: "Chris Murphy", office: "U.S. Senator from Connecticut", cmtes: [["C00492645", "Senate campaign"], ["C00459925", "leadership PAC"]] },
     { name: "Phil Murphy", office: "Former Governor of New Jersey", cmtes: [] },
     { name: "Gavin Newsom", office: "Governor of California", cmtes: [["C00836320", "his PAC (Campaign for Democracy)"], ["C00836338", "his super PAC (Campaign for Democracy)"]], st: [["CA", "1380675", "his ballot measure committee"], ["CA", "1486137", "ballot measure committee named for him"], ["CA", "1414018", "his 2022 campaign for governor"], ["CA", "1460135", "officeholder account from his 2022 campaign"]] },
     { name: "Alexandria Ocasio-Cortez", office: "U.S. Representative from New York", cmtes: [["C00639591", "House campaign"], ["C00692202", "leadership PAC"]] },
-    { name: "Jon Ossoff", office: "U.S. Senator from Georgia", cmtes: [["C00718866", "Senate campaign"]] },
+    { name: "Jon Ossoff", office: "U.S. Senator from Georgia", cmtes: [["C00718866", "Senate campaign"], ["C00630426", "his 2017 House campaign"]] },
     { name: "J.B. Pritzker", office: "Governor of Illinois", cmtes: [], st: [["IL", "32762", "his campaign for governor"], ["AZ", "AZ101523", "Arizona committee of Think Big America, the abortion-rights group he funds"]] },
     { name: "Josh Shapiro", office: "Governor of Pennsylvania", cmtes: [], st: [["PA", "20160016", "his campaign committee"]] },
-    { name: "Elissa Slotkin", office: "U.S. Senator from Michigan", cmtes: [["C00834218", "Senate campaign"], ["C00832147", "leadership PAC"]], st: [["MI", "0521768", "Michigan state committee"]] },
+    { name: "Elissa Slotkin", office: "U.S. Senator from Michigan", cmtes: [["C00834218", "Senate campaign"], ["C00832147", "leadership PAC"], ["C00650150", "House campaign"]], st: [["MI", "0521768", "Michigan state committee"]] },
     { name: "Raphael Warnock", office: "U.S. Senator from Georgia", cmtes: [["C00736876", "Senate campaign"]] },
     { name: "Gretchen Whitmer", office: "Governor of Michigan", cmtes: [["C00842104", "her PAC (Fight Like Hell PAC)"]], st: [["MI", "0518014", "her campaign for governor"]] },
     { name: "Don Lemon", office: "News anchor", cmtes: [] },
   ],
 };
+// A person's federal committees for a cycle: some committees belonged to someone else before
+// (Harris's 2024 committee was Joe Biden's campaign until July 2024, so it's left out before then)
+const d28Cmtes = (p, cycle) => p.cmtes.filter(c => !c[2] || Number(cycle) >= c[2]);
 async function showDems28() {
   remember("dems28");
   const cycle = $("cycle").value;
-  const ids = DEMS_2028.people.flatMap(p => p.cmtes.map(c => c[0]));
+  const ids = DEMS_2028.people.flatMap(p => d28Cmtes(p, cycle).map(c => c[0]));
   loading("2028 Democrats");
   try {
     // Money raised and spent: one lookup per kind of committee covers everyone
@@ -1034,9 +1043,12 @@ async function showDems28() {
       e.amt += r.amt || 0; e.n++;
       stPaid.set(k, e);
     }
-    const npoGroups = (npoInfo?.groups || []).map((g, i) => ({ ...g, i, last: g.returns[0] })).filter(g => g.last);
+    // Nonprofits: the latest tax return for the current cycle (returns arrive a year or more late); for past cycles, only a return for a year in that cycle
+    const current = Number(cycle) >= Number($("cycle").options[0].value);
+    const inCycle = r => { const y = Number(String(r.end).slice(0, 4)); return y === Number(cycle) || y === Number(cycle) - 1; };
+    const npoGroups = (npoInfo?.groups || []).map((g, i) => ({ ...g, i, last: current ? g.returns[0] : g.returns.find(inCycle) })).filter(g => g.last);
     const people = DEMS_2028.people.map((p, i) => {
-      const cs = p.cmtes.map(([id, what]) => ({ id, what, t: tot[id] })).filter(c => c.t);
+      const cs = d28Cmtes(p, cycle).map(([id, what]) => ({ id, what, t: tot[id] })).filter(c => c.t);
       const ss = (p.st || []).map(([st, id, what]) => ({ st, id, what, ...(stPaid.get(st + "|" + id) || {}) })).filter(c => c.n);
       const ns = npoGroups.filter(g => g.person === p.name);
       return { ...p, i, cs, ss, ns, spent: cs.reduce((a, c) => a + (c.t.disbursements || 0), 0) + ss.reduce((a, c) => a + c.amt, 0) };
@@ -1148,7 +1160,7 @@ document.addEventListener("click", async e => {
   cell.innerHTML = `<p class="msg">Loading payments…</p>`;
   try {
     const cycle = $("cycle").value;
-    const { rows: raw, total } = p.cmtes.length ? await fecAll("/schedules/schedule_b/", { committee_id: p.cmtes.map(c => c[0]), two_year_transaction_period: cycle, sort: "-disbursement_amount" }) : { rows: [], total: 0 };
+    const { rows: raw, total } = d28Cmtes(p, cycle).length ? await fecAll("/schedules/schedule_b/", { committee_id: d28Cmtes(p, cycle).map(c => c[0]), two_year_transaction_period: cycle, sort: "-disbursement_amount" }) : { rows: [], total: 0 };
     // State committees' payments, in the same shape as FEC ones
     const mine = new Set((p.st || []).map(([st, id]) => st + "|" + id));
     const stItems = mine.size ? (d28state?.stInfo?.rows || []).filter(r => mine.has(r.st + "|" + r.id) && !stSkip(r))
@@ -1157,7 +1169,7 @@ document.addEventListener("click", async e => {
     const vendors = sumBy(items, r => vendorMatchKey(r.recipient_name), r => r.disbursement_amount);
     const all = vendors.reduce((a, v) => a + v.total, 0);
     cell.innerHTML = !vendors.length ? `<p class="msg">No itemized payments to vendors this cycle.</p>`
-      : (p.cmtes.length ? loadedNote(raw.length, total).replace(/records/, "FEC records") : "") + `<p class="note">${esc(p.name)}'s committees paid <b>${money(all)}</b> to ${vendors.length.toLocaleString()} vendors and people. Money sent to other committees, loans and refunds are left out.</p>
+      : (d28Cmtes(p, cycle).length ? loadedNote(raw.length, total).replace(/records/, "FEC records") : "") + `<p class="note">${esc(p.name)}'s committees paid <b>${money(all)}</b> to ${vendors.length.toLocaleString()} vendors and people. Money sent to other committees, loans and refunds are left out.</p>
         <table><tr><th>#</th><th>Vendor or person</th><th>Paid by</th><th class="amt">Payments</th><th class="amt">Total</th><th class="amt">Share</th></tr>
         ${vendors.slice(0, 15).map((v, i) => `<tr><td>${i + 1}</td><td>${vendorLink(v.sample.recipient_name)}</td><td><small class="msg">${esc([...new Set(items.filter(r => vendorMatchKey(r.recipient_name) === v.key).map(r => r.committee?.name))].join(", "))}</small></td>
           <td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td><td class="amt">${Math.round(100 * v.total / all)}%</td></tr>`).join("")}</table>`;
