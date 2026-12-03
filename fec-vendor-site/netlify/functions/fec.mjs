@@ -8,12 +8,16 @@
 //   2. A saved copy in Netlify Blobs (the site's own storage), which survives uploads.
 //      Same time limits. If the FEC refuses because the hourly limit is used up (or is down),
 //      an older saved copy is sent instead of an error.
+// Each signed-in person can make up to PER_PERSON new FEC lookups an hour (saved answers don't count), so one
+// person can't use up the key for everyone. The sign-in check (netlify/edge-functions/require-login.js) runs first
+// and tells this code who is asking.
 // The storage helper comes from package.json. netlify.toml tells Netlify to bundle it into this file;
 // if it were ever missing, the deploy would fail and Netlify would keep the last working version live.
 import { getStore } from "@netlify/blobs";
 
 const FEC = "https://api.open.fec.gov/v1";
 const HOUR = 3600, DAY = 24 * HOUR;
+const PER_PERSON = 300;   // new FEC lookups per person per hour
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "content-type": "application/json" } });
 
 // Past cycles hardly change, so their answers can be kept much longer
@@ -65,7 +69,20 @@ export default async (req) => {
     note = saved ? "old" : "none";
   } catch (e) { store = null; saved = null; note = "read-error " + String(e?.message || e).slice(0, 120); }   // storage trouble never stops a search
 
-  // 2. Ask the FEC
+  // 2. Ask the FEC, if this person hasn't used up their share for the hour
+  const user = req.headers.get("x-signed-in-user");
+  if (user && store) {
+    try {
+      const counts = getStore("fec-lookups-per-person");
+      const slot = `${user.replace(/[^\w-]/g, "")}-${Math.floor(Date.now() / (HOUR * 1000))}`;
+      const used = Number(await counts.get(slot)) || 0;
+      if (used >= PER_PERSON) {
+        if (saved?.data) return answer(saved.data, 200, 600, "older", note + ", person-limit");
+        return json({ error: `You've used your ${PER_PERSON} FEC lookups for this hour. Searches you've already run still work, and so do the 527, nonprofit and state results. Try new FEC searches again after the hour turns over.` }, 429);
+      }
+      await counts.set(slot, String(used + 1));
+    } catch { /* counting trouble never stops a search */ }
+  }
   let res = null, body = "";
   try {
     res = await fetch(`${FEC}${path}?${params}`, { headers: { "X-Api-Key": key } });
