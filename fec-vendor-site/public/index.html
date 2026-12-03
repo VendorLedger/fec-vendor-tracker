@@ -53,6 +53,8 @@
   .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 15px; }
   th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr.d28top td { border-bottom: none; padding-bottom: 3px; }   /* a person's committees, one per line, kept together */
+  tr.d28more td { padding-top: 3px; }
   th { color: var(--muted); font-weight: 600; font-size: 13px; }
   td.amt, th.amt { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .tag { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
@@ -973,13 +975,14 @@ function moneyFlow(allTotals, info, cycle, items, partial) {
 // ---------- 2028 Democrats ----------
 // People Ballotpedia lists as possible 2028 Democratic presidential candidates, with the federal committees tied to them:
 // their own campaign committees and the PACs they sponsor (found through the FEC's candidate and sponsor records).
-// Governors and other state officials raise most of their money under state law, which the FEC doesn't cover.
-// Each committee: [FEC ID, what it is]
+// Governors and other state officials raise most of their money under state law, which the FEC doesn't cover; their state
+// committees are listed under st when they're in one of the app's state files (found by searching those files' committee names).
+// Each committee: [FEC ID, what it is]. Each state committee: [state, committee ID in the state file, what it is]
 const DEMS_2028 = {
   asOf: "November 2026",
   source: "https://ballotpedia.org/Presidential_candidates,_2028",
   people: [
-    { name: "Andy Beshear", office: "Governor of Kentucky", cmtes: [["C00864785", "his PAC (In This Together PAC)"]] },
+    { name: "Andy Beshear", office: "Governor of Kentucky", cmtes: [["C00864785", "his PAC (In This Together PAC)"]], st: [["GA", "GA-GEORGIAIEINTHISTOGETHER", "Georgia arm of his In This Together PAC (independent spending)"], ["GA", "GA-GEORGIAINTHISTOGETHER", "Georgia arm of his In This Together PAC"]] },
     { name: "Cory Booker", office: "U.S. Senator from New Jersey", cmtes: [["C00540500", "Senate campaign"], ["C00497131", "leadership PAC"]] },
     { name: "Pete Buttigieg", office: "Former U.S. Secretary of Transportation", cmtes: [["C00697441", "his PAC"]] },
     { name: "Brad Carson", office: "Former U.S. Representative from Oklahoma", cmtes: [] },
@@ -990,21 +993,21 @@ const DEMS_2028 = {
     { name: "Josh Green", office: "Governor of Hawaii", cmtes: [] },
     { name: "Michelle Lujan Grisham", office: "Governor of New Mexico", cmtes: [] },
     { name: "Kamala Harris", office: "Former Vice President", cmtes: [["C00703975", "former presidential campaign, now her PAC"]] },
-    { name: "Maura Healey", office: "Governor of Massachusetts", cmtes: [] },
+    { name: "Maura Healey", office: "Governor of Massachusetts", cmtes: [], st: [["MA", "15710", "her campaign committee"]] },
     { name: "Mark Kelly", office: "U.S. Senator from Arizona", cmtes: [["C00696526", "Senate campaign"], ["C00785816", "leadership PAC"]] },
     { name: "Ro Khanna", office: "U.S. Representative from California", cmtes: [["C00503185", "House campaign"]] },
     { name: "Mitch Landrieu", office: "Former Mayor of New Orleans", cmtes: [] },
     { name: "Wes Moore", office: "Governor of Maryland", cmtes: [] },
     { name: "Chris Murphy", office: "U.S. Senator from Connecticut", cmtes: [["C00492645", "Senate campaign"], ["C00459925", "leadership PAC"]] },
     { name: "Phil Murphy", office: "Former Governor of New Jersey", cmtes: [] },
-    { name: "Gavin Newsom", office: "Governor of California", cmtes: [["C00836320", "his PAC (Campaign for Democracy)"], ["C00836338", "his super PAC (Campaign for Democracy)"]] },
+    { name: "Gavin Newsom", office: "Governor of California", cmtes: [["C00836320", "his PAC (Campaign for Democracy)"], ["C00836338", "his super PAC (Campaign for Democracy)"]], st: [["CA", "1380675", "his ballot measure committee"], ["CA", "1486137", "ballot measure committee named for him"], ["CA", "1414018", "his 2022 campaign for governor"], ["CA", "1460135", "officeholder account from his 2022 campaign"]] },
     { name: "Alexandria Ocasio-Cortez", office: "U.S. Representative from New York", cmtes: [["C00639591", "House campaign"], ["C00692202", "leadership PAC"]] },
     { name: "Jon Ossoff", office: "U.S. Senator from Georgia", cmtes: [["C00718866", "Senate campaign"]] },
-    { name: "J.B. Pritzker", office: "Governor of Illinois", cmtes: [] },
-    { name: "Josh Shapiro", office: "Governor of Pennsylvania", cmtes: [] },
-    { name: "Elissa Slotkin", office: "U.S. Senator from Michigan", cmtes: [["C00834218", "Senate campaign"], ["C00832147", "leadership PAC"]] },
+    { name: "J.B. Pritzker", office: "Governor of Illinois", cmtes: [], st: [["IL", "32762", "his campaign for governor"], ["AZ", "AZ101523", "Arizona committee of Think Big America, the abortion-rights group he funds"]] },
+    { name: "Josh Shapiro", office: "Governor of Pennsylvania", cmtes: [], st: [["PA", "20160016", "his campaign committee"]] },
+    { name: "Elissa Slotkin", office: "U.S. Senator from Michigan", cmtes: [["C00834218", "Senate campaign"], ["C00832147", "leadership PAC"]], st: [["MI", "0521768", "Michigan state committee"]] },
     { name: "Raphael Warnock", office: "U.S. Senator from Georgia", cmtes: [["C00736876", "Senate campaign"]] },
-    { name: "Gretchen Whitmer", office: "Governor of Michigan", cmtes: [["C00842104", "her PAC (Fight Like Hell PAC)"]] },
+    { name: "Gretchen Whitmer", office: "Governor of Michigan", cmtes: [["C00842104", "her PAC (Fight Like Hell PAC)"]], st: [["MI", "0518014", "her campaign for governor"]] },
     { name: "Don Lemon", office: "News anchor", cmtes: [] },
   ],
 };
@@ -1017,45 +1020,80 @@ async function showDems28() {
     // Money raised and spent: one lookup per kind of committee covers everyone
     const tot = {};
     const npo = loadGz("irs-data/dems28_990.json.gz").catch(() => null);
+    const stP = STATE_CYCLES.includes(Number(cycle)) ? getStates(cycle).catch(() => null) : Promise.resolve(null);
     await Promise.all(["presidential", "house-senate", "pac"].map(async type => {
       const data = await fec(`/totals/${type}/`, { committee_id: ids, cycle, per_page: 100 });
       for (const r of data.results) tot[r.committee_id] = r;
     }));
+    // State committees: what each paid vendors and people, from the app's state files (they don't include money raised or cash)
+    const [stInfo, npoInfo] = await Promise.all([stP, npo]);
+    const stPaid = new Map();
+    for (const r of stInfo?.rows || []) {
+      if (stSkip(r)) continue;
+      const k = r.st + "|" + r.id, e = stPaid.get(k) || { amt: 0, n: 0, org: r.org };
+      e.amt += r.amt || 0; e.n++;
+      stPaid.set(k, e);
+    }
+    const npoGroups = (npoInfo?.groups || []).map((g, i) => ({ ...g, i, last: g.returns[0] })).filter(g => g.last);
     const people = DEMS_2028.people.map((p, i) => {
-      const cs = p.cmtes.map(([id, what]) => ({ id, what, t: tot[id] }));
-      const sum = f => cs.reduce((a, c) => a + (c.t?.[f] || 0), 0);
-      return { ...p, i, cs, raised: sum("receipts"), spent: sum("disbursements"), cash: sum("last_cash_on_hand_end_period") };
+      const cs = p.cmtes.map(([id, what]) => ({ id, what, t: tot[id] })).filter(c => c.t);
+      const ss = (p.st || []).map(([st, id, what]) => ({ st, id, what, ...(stPaid.get(st + "|" + id) || {}) })).filter(c => c.n);
+      const ns = npoGroups.filter(g => g.person === p.name);
+      return { ...p, i, cs, ss, ns, spent: cs.reduce((a, c) => a + (c.t.disbursements || 0), 0) + ss.reduce((a, c) => a + c.amt, 0) };
     }).sort((a, b) => b.spent - a.spent || a.name.localeCompare(b.name));
-    const active = people.filter(p => p.cs.some(c => c.t));
-    const none = people.filter(p => !p.cs.some(c => c.t));
-    const row = p => `<tr><td><b>${esc(p.name)}</b><br><small class="msg">${esc(p.office)}</small></td>
-      <td><small>${p.cs.filter(c => c.t).map(c => `${groupLink(c.id, c.t.committee_name || c.id)} <span class="msg">${esc(c.what)} · spent ${money(c.t.disbursements)}</span>`).join("<br>")}</small></td>
-      <td class="amt">${money(p.raised)}</td><td class="amt">${money(p.spent)}</td><td class="amt">${money(p.cash)}</td>
-      <td><button class="secondary" data-d28="${p.i}">Top vendors</button></td></tr>
-      <tr class="d28row" id="d28-${p.i}" hidden><td colspan="6"></td></tr>`;
-    $("results").innerHTML = `<div class="card">${printBar()}<h2>Possible 2028 Democratic presidential candidates</h2>${printStamp()}
-      <p class="msg" style="margin:0">${cycle - 1}–${cycle} election cycle · federal (FEC) committees only</p>
+    const active = people.filter(p => p.cs.length || p.ss.length || p.ns.length);
+    const none = people.filter(p => !active.includes(p));
+    // One line per committee or group, each with its own numbers. A campaign and a leadership PAC are separate pots of money
+    // (a leadership PAC can give the same person's campaign only $5,000 per election), so they aren't added together.
+    const asOf = d => d ? new Date(d.slice(0, 10) + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
+    const dash = `<span class="msg" title="Not in this source's data">–</span>`;
+    const row = p => {
+      const lines = [
+        ...p.cs.map(c => [`${groupLink(c.id, c.t.committee_name || c.id)} ${srcBadge("fec")}<br><span class="msg">${esc(c.what)}</span>`,
+          money(c.t.receipts), money(c.t.disbursements),
+          money(c.t.last_cash_on_hand_end_period) + (c.t.coverage_end_date ? `<br><small class="msg">as of ${asOf(c.t.coverage_end_date)}</small>` : "")]),
+        ...p.ss.map(c => [`${esc(c.org)} ${srcBadge("state")}<br><span class="msg">${esc(STATE_NAME[c.st])} · ${esc(c.what)}</span>`,
+          dash, `${money(c.amt)}<br><small class="msg">paid to vendors</small>`, dash]),
+        ...p.ns.map(g => [`<a href="#d28npo-sec">${esc(g.name)}</a> ${srcBadge("npo")}<br><span class="msg">nonprofit · ${esc(yearEnding(g.last.end))} tax return</span>`,
+          `${money(g.last.rev)}<br><small class="msg">revenue</small>`, `${money(g.last.exp)}<br><small class="msg">expenses</small>`, dash]),
+      ];
+      return lines.map((l, k) => `<tr class="${[k ? "d28more" : "", k < lines.length - 1 ? "d28top" : ""].filter(Boolean).join(" ")}">
+        <td>${k ? `<span style="display:none">${esc(p.name)}</span>` : `<b>${esc(p.name)}</b><br><small class="msg">${esc(p.office)}</small>`}</td>
+        <td><small>${l[0]}</small></td><td class="amt">${l[1]}</td><td class="amt">${l[2]}</td><td class="amt">${l[3]}</td>
+        <td>${k || !(p.cs.length || p.ss.length) ? "" : `<button class="secondary" data-d28="${p.i}">Top vendors</button>`}</td></tr>`).join("")
+        + `<tr class="d28row" id="d28-${p.i}" hidden><td colspan="6"></td></tr>`;
+    };
+    d28state = { stInfo };
+    const stNote = !STATE_CYCLES.includes(Number(cycle)) ? ` State committees are only available for ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")}.` : "";
+    $("results").innerHTML = `<div class="card">${printBar()}<h2>Possible 2028 Democratic presidential candidates</h2>${printStamp(["fec", "state", "npo"])}
+      <p class="msg" style="margin:0">${cycle - 1}–${cycle} election cycle · federal committees ${srcBadge("fec")}, state committees ${srcBadge("state")} and tied nonprofits ${srcBadge("npo")}</p>
       <p class="note">People listed by <a href="${DEMS_2028.source}" target="_blank">Ballotpedia</a> as possible candidates for the 2028 Democratic nomination (as of ${DEMS_2028.asOf}),
-      with each person's campaign committee and the PACs they sponsor. Click <b>Top vendors</b> to see who their committees paid, or click a committee for all its payments.</p>
-      <div class="scroll"><table><tr><th>Person</th><th>Federal committees</th><th class="amt">Raised</th><th class="amt">Spent</th><th class="amt">Cash on hand</th><th></th></tr>
+      with each person's federal campaign committee and the PACs they sponsor, their state committees, and nonprofits tied to them, each on its own line.
+      Click <b>Top vendors</b> to see who their committees paid, or click a committee or nonprofit for more.${stNote}</p>
+      <div class="scroll"><table><tr><th>Person</th><th>Committee or group</th><th class="amt">Raised</th><th class="amt">Spent</th><th class="amt">Cash on hand</th><th></th></tr>
       ${active.map(row).join("")}</table></div>
-      ${none.length ? `<h3>No federal committee money this cycle</h3>
-      <p class="note">${none.map(p => `<b>${esc(p.name)}</b> (${esc(p.office)})`).join(", ")}.
-      Governors, mayors and other state or local officials raise money under state law, which the FEC doesn't cover. Some of these people have federal committees in other cycles; pick another cycle above to check.</p>` : ""}
-      ${d28NonprofitSection(await npo)}
+      ${none.length ? `<p class="note"><b>Nothing found this cycle for:</b> ${none.map(p => `${esc(p.name)} (${esc(p.office)})`).join(", ")}.
+      The app has state data for ${STATES.length} states only, so committees in states like Kentucky, Maryland, New Mexico, Hawaii and New Jersey aren't included. Some of these people have federal committees in other cycles; pick another cycle above to check.</p>` : ""}
+      ${d28NonprofitSection(npoInfo)}
       <h3>About these numbers</h3>
-      <p class="note">Raised, spent and cash on hand add up each person's committees, from the FEC's summary of each committee's reports.
-      When one of a person's committees gives money to another (for example, a leadership PAC donating to the same person's campaign), that money can count in both.
+      <p class="note">Raised, spent and cash on hand are shown for each committee separately. ${srcBadge("fec")} Federal numbers are from the FEC's summary of each committee's reports, with cash on hand as of the end of its latest report.
+      ${srcBadge("state")} State numbers are what the committee paid vendors and people in this cycle, from the state's campaign finance reports; the app's state files don't include money raised, gifts to other committees or cash on hand, so those show as –.
+      State committees were found by searching the state files for each person's name and committees; a committee in a state without data in the app isn't shown.
+      ${srcBadge("npo")} Nonprofit numbers are revenue and expenses from the group's latest Form 990 tax return, which covers its own fiscal year rather than the election cycle (see Nonprofits tied to these people, above).
+      They aren't added up per person, because each committee is its own pot of money with its own rules: a campaign committee can only pay for that person's own race (though its money can later move to a new federal campaign of theirs),
+      a leadership PAC can give that person's campaign only $5,000 per election, and a super PAC can't give to or coordinate with any campaign.
+      Some committees also pay each other (for example, a leadership PAC repaying the campaign for shared staff), so adding them up would count that money twice.
+      People are listed by how much all their committees spent, federal and state together.
       The Top vendors list leaves out money sent to other committees, so it only counts payments to outside vendors and people.
       Super PACs that support a person but aren't run by them are not included.</p></div>`;
   } catch (err) { showError($("results"), err); }
 }
 // Nonprofits tied to these people (501(c)(4) groups and the like), from their IRS Form 990s.
 // tools/build_dems28_990.py pulls each group's returns; the list of groups and how each is tied is in tools/dems28_nonprofits.json.
-let d28npo = null;
+let d28npo = null, d28state = null;
 function d28NonprofitSection(d) {
   d28npo = d;
-  if (!d) return `<h3>Nonprofits tied to these people</h3><p class="note">The nonprofit (Form 990) file hasn't been built yet.</p>`;
+  if (!d) return `<h3 id="d28npo-sec">Nonprofits tied to these people</h3><p class="note">The nonprofit (Form 990) file hasn't been built yet.</p>`;
   const groups = d.groups.map((g, i) => ({ ...g, i, last: g.returns[0] }));
   const filed = groups.filter(g => g.last).sort((a, b) => (b.last.exp || 0) - (a.last.exp || 0));
   const notYet = groups.filter(g => !g.last);
@@ -1067,7 +1105,7 @@ function d28NonprofitSection(d) {
       <td class="amt">${g.last.pol ? money(g.last.pol) : "–"}</td><td class="amt">${g.last.grants_paid ? money(g.last.grants_paid) : "–"}</td>
       <td><button class="secondary" data-d28npo="${g.i}">Details</button></td></tr>
       <tr id="d28npo-${g.i}" hidden><td colspan="8"></td></tr>`;
-  return `<h3>Nonprofits tied to these people</h3>
+  return `<h3 id="d28npo-sec">Nonprofits tied to these people</h3>
     <p class="note">Some possible candidates also have a 501(c)(4) "social welfare" group or similar nonprofit. These groups don't report to the FEC and don't have to name their donors, but they file a yearly Form 990 with the IRS.
     Figures are from each group's most recent e-filed return, which covers a fiscal year and arrives months to a year late, so they don't line up with the election cycle picked above.</p>
     ${filed.length ? `<div class="scroll"><table><tr><th>Person</th><th>Nonprofit</th><th>Latest return</th><th class="amt">Revenue</th><th class="amt">Expenses</th><th class="amt">Political spending</th><th class="amt">Grants to others</th><th></th></tr>
@@ -1110,12 +1148,16 @@ document.addEventListener("click", async e => {
   cell.innerHTML = `<p class="msg">Loading payments…</p>`;
   try {
     const cycle = $("cycle").value;
-    const { rows: raw, total } = await fecAll("/schedules/schedule_b/", { committee_id: p.cmtes.map(c => c[0]), two_year_transaction_period: cycle, sort: "-disbursement_amount" });
-    const items = applyMemos(raw.filter(r => !isTransfer(r) && !isSelfPayment(r)), "disbursement_amount", "recipient_name");
+    const { rows: raw, total } = p.cmtes.length ? await fecAll("/schedules/schedule_b/", { committee_id: p.cmtes.map(c => c[0]), two_year_transaction_period: cycle, sort: "-disbursement_amount" }) : { rows: [], total: 0 };
+    // State committees' payments, in the same shape as FEC ones
+    const mine = new Set((p.st || []).map(([st, id]) => st + "|" + id));
+    const stItems = mine.size ? (d28state?.stInfo?.rows || []).filter(r => mine.has(r.st + "|" + r.id) && !stSkip(r))
+      .map(r => ({ recipient_name: r.name, disbursement_amount: r.amt, committee: { name: `${r.org} (${STATE_NAME[r.st]})` } })) : [];
+    const items = [...applyMemos(raw.filter(r => !isTransfer(r) && !isSelfPayment(r)), "disbursement_amount", "recipient_name"), ...stItems];
     const vendors = sumBy(items, r => vendorMatchKey(r.recipient_name), r => r.disbursement_amount);
     const all = vendors.reduce((a, v) => a + v.total, 0);
     cell.innerHTML = !vendors.length ? `<p class="msg">No itemized payments to vendors this cycle.</p>`
-      : loadedNote(raw.length, total) + `<p class="note">${esc(p.name)}'s committees paid <b>${money(all)}</b> to ${vendors.length.toLocaleString()} vendors and people. Money sent to other committees, loans and refunds are left out.</p>
+      : (p.cmtes.length ? loadedNote(raw.length, total).replace(/records/, "FEC records") : "") + `<p class="note">${esc(p.name)}'s committees paid <b>${money(all)}</b> to ${vendors.length.toLocaleString()} vendors and people. Money sent to other committees, loans and refunds are left out.</p>
         <table><tr><th>#</th><th>Vendor or person</th><th>Paid by</th><th class="amt">Payments</th><th class="amt">Total</th><th class="amt">Share</th></tr>
         ${vendors.slice(0, 15).map((v, i) => `<tr><td>${i + 1}</td><td>${vendorLink(v.sample.recipient_name)}</td><td><small class="msg">${esc([...new Set(items.filter(r => vendorMatchKey(r.recipient_name) === v.key).map(r => r.committee?.name))].join(", "))}</small></td>
           <td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td><td class="amt">${Math.round(100 * v.total / all)}%</td></tr>`).join("")}</table>`;
@@ -1178,8 +1220,11 @@ function printSummary() {
     el.classList.add("sum-keep");
     const max = SUMMARY_ROWS_FOR.find(([re]) => re.test(heading))?.[1] ?? SUMMARY_ROWS[Math.min(kept, SUMMARY_ROWS.length - 1)];
     kept++;
-    const rows = [...el.rows].filter(tr => !tr.querySelector("th") && !tr.classList.contains("d28row"));
+    const rows = [...el.rows].filter(tr => !tr.querySelector("th") && !tr.classList.contains("d28row") && !tr.classList.contains("d28more"));
     rows.slice(max).forEach(tr => tr.classList.add("sum-cut"));
+    // A person's extra committee lines go with their first line
+    let cut = false;
+    for (const tr of el.rows) { if (tr.classList.contains("d28more")) { if (cut) tr.classList.add("sum-cut"); } else if (!tr.classList.contains("d28row")) cut = tr.classList.contains("sum-cut"); }
     if (rows.length > max) {
       const more = document.createElement("p");
       more.className = "note sum-note";
