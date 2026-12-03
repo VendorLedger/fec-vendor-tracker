@@ -4,6 +4,61 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Where the Money Goes</title>
+<!-- Sign-in (Clerk). On vendorledger.org everyone signs in before using the app; the site checks each request
+     (netlify/edge-functions/require-login.js). On a computer testing the page locally, sign-in is skipped. -->
+<script>
+const SIGN_IN = /(^|\.)vendorledger\.org$/.test(location.hostname);
+let markSignedIn;
+const signedInReady = new Promise(r => (markSignedIn = r));
+if (SIGN_IN) {
+  document.documentElement.classList.add("needs-signin");
+  // Clerk's code: its sign-in boxes, then the part that keeps people signed in. The publishable key is meant to be public.
+  for (const [src, key] of [["https://clerk.vendorledger.org/npm/@clerk/ui@1/dist/ui.browser.js"],
+                            ["https://clerk.vendorledger.org/npm/@clerk/clerk-js@6/dist/clerk.browser.js", "pk_live_Y2xlcmsudmVuZG9ybGVkZ2VyLm9yZyQ"]]) {
+    const el = document.createElement("script");
+    el.src = src; el.async = false; el.crossOrigin = "anonymous";
+    if (key) el.dataset.clerkPublishableKey = key;
+    document.head.appendChild(el);
+  }
+  // Requests for FEC answers and data files wait until the person is signed in, then carry their sign-in token
+  const plainFetch = window.fetch.bind(window);
+  window.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === "string" ? input : input.url, location.href);
+    if (url.origin !== location.origin || !/^\/(api\/fec|irs-data)\//.test(url.pathname)) return plainFetch(input, init);
+    await signedInReady;
+    const token = await window.Clerk?.session?.getToken().catch(() => null);
+    const headers = new Headers(init.headers || (typeof input === "string" ? undefined : input.headers));
+    if (token) headers.set("X-Signin-Token", token);   // its own header, so it never mixes with Netlify's site password
+    return plainFetch(input, { ...init, headers });
+  };
+  window.addEventListener("load", async () => {
+    const box = document.getElementById("signinBox");
+    try {
+      await window.Clerk.load({ ui: { ClerkUI: window.__internal_ClerkUICtor } });
+    } catch {
+      box.innerHTML = `<p class="err">The sign-in box couldn't load. Check your internet connection (or an ad or script blocker), then reload the page.</p>`;
+      return;
+    }
+    let shownSignIn = false, shownUser = false;
+    const update = () => {
+      if (Clerk.isSignedIn) {
+        document.documentElement.classList.remove("needs-signin");
+        if (!shownUser) { Clerk.mountUserButton(document.getElementById("userBtn")); shownUser = true; }
+        markSignedIn();
+      } else {
+        document.documentElement.classList.add("needs-signin");
+        if (!shownSignIn) {
+          box.innerHTML = "";
+          Clerk.mountSignIn(box, { withSignUp: true, forceRedirectUrl: location.href, signUpForceRedirectUrl: location.href });
+          shownSignIn = true;
+        }
+      }
+    };
+    update();
+    Clerk.addListener(update);
+  });
+}
+</script>
 <style>
   :root {
     --bg: #f6f5f2; --card: #fff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e1dc;
@@ -13,6 +68,13 @@
   * { box-sizing: border-box; }
   body { margin: 0; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
   main { max-width: 920px; margin: 0 auto; padding: 32px 20px 60px; }
+  /* Sign-in: the app is hidden until the person is signed in */
+  #signin { display: none; max-width: 520px; margin: 0 auto; padding: 48px 20px; }
+  html.needs-signin #signin { display: block; }
+  html.needs-signin main, html.needs-signin #userBtn { display: none; }
+  #signinBox { margin-top: 20px; }
+  #userBtn { position: absolute; top: 14px; right: 18px; }
+  @media print { #userBtn, #signin { display: none !important; } }
   h1 { font-size: 28px; margin: 0 0 4px; }
   .sub { color: var(--muted); margin: 0 0 24px; }
   .sources { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; font-size: 14px; }
@@ -131,6 +193,13 @@
 </style>
 </head>
 <body>
+<div id="signin">
+  <h1>Where the Money Goes</h1>
+  <p class="sub">Find out who gets paid in politics: the consultants, firms and staff paid by campaigns, party committees, super PACs and political nonprofits.</p>
+  <p>Sign in, or create a free account with your email, to use the app. New accounts get a 6-digit code by email to confirm the address.</p>
+  <div id="signinBox"><p class="msg">Loading sign-in…</p></div>
+</div>
+<div id="userBtn" title="Your account"></div>
 <main>
   <h1>Where the Money Goes</h1>
   <p class="sub">Find out who gets paid in politics. Look up any candidate, political group or vendor to see which consultants, firms and staff were paid by campaigns, party committees, super PACs and political nonprofits, and how much.
@@ -257,6 +326,10 @@ async function fec(path, params) {
   const viaSite = !typedKey() && await sharedKey;
   if (!viaSite) qs.append("api_key", typedKey() || "DEMO_KEY");
   const res = await fetch(viaSite ? `/api/fec${path}?${qs}` : `${API}${path}?${qs}`);
+  if (viaSite && (res.status === 401 || res.status === 429)) {
+    const j = await res.clone().json().catch(() => null);
+    if (typeof j?.error === "string") throw new Error(j.error);   // "please sign in" or this person's hourly share is used up
+  }
   if (res.status === 429 && viaSite) throw new Error("This site has reached its hourly lookup limit with the FEC. Try again in a little while, or paste your own free API key in the API key box below the search.");
   if (res.status === 429) throw new Error(hasOwnKey()
     ? "Hit the FEC's hourly limit for your API key (1,000 lookups an hour). Wait up to an hour and try again. Searches using only the 527 groups (IRS) or Nonprofits (990) boxes still work, since that data doesn't come from the FEC."
@@ -1628,6 +1701,7 @@ const irsCache = {};
 // Some web hosts unpack the file on the way, so only unpack it here if it still is.
 async function loadGz(url) {
   const r = await fetch(url);
+  if (r.status === 401) throw new Error("Please sign in again: reload the page.");
   if (!r.ok) return null;
   const bytes = new Uint8Array(await r.arrayBuffer());
   const packed = bytes[0] === 0x1f && bytes[1] === 0x8b;
