@@ -8,10 +8,9 @@
 //   2. A saved copy in Netlify Blobs (the site's own storage), which survives uploads.
 //      Same time limits. If the FEC refuses because the hourly limit is used up (or is down),
 //      an older saved copy is sent instead of an error.
-// Loaded carefully: if Netlify hasn't installed the storage helper (it comes from package.json),
-// the middleman still works, just without the saved copies.
-let getStore = null;
-try { ({ getStore } = await import("@netlify/blobs")); } catch { getStore = null; }
+// The storage helper comes from package.json. netlify.toml tells Netlify to bundle it into this file;
+// if it were ever missing, the deploy would fail and Netlify would keep the last working version live.
+import { getStore } from "@netlify/blobs";
 
 const FEC = "https://api.open.fec.gov/v1";
 const HOUR = 3600, DAY = 24 * HOUR;
@@ -26,7 +25,7 @@ function keepFor(params) {
   return cycles.length && cycles.every(c => c < current) ? 30 * DAY : 6 * HOUR;
 }
 
-const answer = (body, status, seconds, note) => new Response(body, {
+const answer = (body, status, seconds, note, store) => new Response(body, {
   status,
   headers: {
     "content-type": "application/json",
@@ -34,6 +33,7 @@ const answer = (body, status, seconds, note) => new Response(body, {
     "Netlify-Vary": "query",
     "Cache-Control": status === 200 ? "public, max-age=600" : "no-store",
     ...(note ? { "X-Saved-Copy": note } : {}),
+    ...(store ? { "X-Store": store } : {}),   // what the saved-copy storage did (for checking it works)
   },
 });
 
@@ -55,12 +55,13 @@ export default async (req) => {
   const name = `${path}?${params}`;
 
   // 1. A saved copy that's still fresh: no FEC lookup at all
-  let store = null, saved = null;
+  let store = null, saved = null, note = "";
   try {
-    store = getStore ? getStore("fec-answers") : null;
-    saved = store ? await store.getWithMetadata(name, { type: "text" }) : null;
-    if (saved && Date.now() - (saved.metadata?.at || 0) < seconds * 1000) return answer(saved.data, 200, seconds, "fresh");
-  } catch { store = null; saved = null; }   // storage trouble never stops a search
+    store = getStore("fec-answers");
+    saved = await store.getWithMetadata(name, { type: "text" });
+    if (saved && Date.now() - (saved.metadata?.at || 0) < seconds * 1000) return answer(saved.data, 200, seconds, "fresh", "read");
+    note = saved ? "old" : "none";
+  } catch (e) { store = null; saved = null; note = "read-error " + (e?.name || "Error"); }   // storage trouble never stops a search
 
   // 2. Ask the FEC
   let res = null, body = "";
@@ -69,12 +70,15 @@ export default async (req) => {
     body = await res.text();
   } catch { res = null; }
   if (res && res.ok) {
-    if (store) { try { await store.set(name, body, { metadata: { at: Date.now() } }); } catch {} }
-    return answer(body, 200, seconds);
+    if (store) {
+      try { await store.set(name, body, { metadata: { at: Date.now() } }); note += ", saved"; }
+      catch (e) { note += ", save-error " + (e?.name || "Error"); }
+    }
+    return answer(body, 200, seconds, "", note);
   }
 
   // 3. The FEC said no (hourly limit used up, or it's down): an older saved copy beats an error
-  if (saved?.data) return answer(saved.data, 200, 600, "older");
+  if (saved?.data) return answer(saved.data, 200, 600, "older", note);
   return answer(body || JSON.stringify({ error: "The FEC didn't answer." }), res ? res.status : 502, 0);
 };
 
