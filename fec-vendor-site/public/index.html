@@ -106,6 +106,23 @@
     .link, a { color: inherit; text-decoration: none; }
     .total, .tag, .src, .bar { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     details { display: block; } details > summary { display: none; }
+    /* "Print summary": just the title, totals and the top rows of the main tables */
+    body.print-summary #results h3:not(.sum-keep), body.print-summary #results h4:not(.sum-keep),
+    body.print-summary #results table:not(.sum-keep), body.print-summary #results .note:not(.print-only):not(.sum-note),
+    body.print-summary #results .err, body.print-summary #results .signs, body.print-summary #results .flowbar,
+    body.print-summary #results .flowkey, body.print-summary #results details,
+    body.print-summary #results tr.sum-cut, body.print-summary #results tr.d28row { display: none !important; }
+    body.print-summary #results .totals { margin-bottom: 6px; }
+    body.print-summary #results h3.sum-keep { margin-top: 12px; }
+    body.print-summary #results .bar, body.print-summary #results .bar ~ * { display: none !important; }
+    body.print-summary #results td, body.print-summary #results th { padding-top: 2px; padding-bottom: 2px; }
+    body.print-summary #results h2 { font-size: 15pt; }
+    body.print-summary #results .total .num { font-size: 15pt; }
+    body.print-summary #results .total { padding: 6px 10px; }
+    body.print-summary #results .bykind, body.print-summary #results td > br:has(+ small.msg),
+    body.print-summary #results td > br + small.msg { display: none !important; }
+    body.print-summary #results .totals { display: flex !important; flex-wrap: nowrap !important; gap: 8px; }
+    body.print-summary #results .totals .total { flex: 1 1 0; min-width: 0; }
   }
 </style>
 </head>
@@ -463,7 +480,7 @@ function candidateFromFile(d, id, name, cycle) {
     <div class="scroll"${rows.length > 15 ? ` style="max-height:560px;overflow-y:auto"` : ""}><table><tr><th>Group</th><th class="amt">Gave to campaign</th><th class="amt">${tag("S")}<br>Ads for</th><th class="amt">${tag("O")}<br>Ads against</th>${hasCoord ? `<th class="amt">Coordinated</th>` : ""}</tr>
     ${rows.map(r => `<tr><td>${groupLink(r.cm, r.group)}${r.kind ? `<br><small class="msg">${esc(r.kind)}</small>` : ""}</td><td class="amt">${amt(r.gifts)}</td><td class="amt">${amt(r.forAds)}</td><td class="amt">${amt(r.against)}</td>${hasCoord ? `<td class="amt">${amt(r.coord)}</td>` : ""}</tr>`).join("")}
     </table></div>
-    ${rows.length > 15 ? `<p class="msg" style="margin-top:4px">Scroll the table to see all ${rows.length.toLocaleString()} groups.</p>` : ""}
+    ${rows.length > 15 ? `<p class="msg no-print" style="margin-top:4px">Scroll the table to see all ${rows.length.toLocaleString()} groups.</p>` : ""}
     <p class="note">Counts every gift from a PAC, party or other committee to this candidate's campaign, every ad or outreach a group reported as for or against them
       (from ${notice ? "24- and 48-hour reports" : "regular reports"}, set by "Report type" above)${hasCoord ? " and party spending coordinated with the campaign" : ""}.
       Gifts from individual people aren't included. Shown as filed, from the FEC's bulk data files.</p>
@@ -631,7 +648,7 @@ function candidatesSection(d, id, cycle) {
     <p class="msg">${rows.filter(r => r.help).length.toLocaleString()} candidates supported, ${rows.filter(r => r.against).length.toLocaleString()} opposed.
       ${line.map(([l, v]) => `${l}: <b>${money(v)}</b>`).join(" · ")}${other >= 1 ? ` · Other or unknown party: <b>${money(other)}</b>` : ""}</p>
     <div class="scroll"${rows.length > 15 ? ` style="max-height:560px;overflow-y:auto"` : ""}><table>${head}${rows.map(tr).join("")}</table></div>
-    ${rows.length > 15 ? `<p class="msg" style="margin-top:4px">Scroll the table to see all ${rows.length.toLocaleString()} candidates.</p>` : ""}
+    ${rows.length > 15 ? `<p class="msg no-print" style="margin-top:4px">Scroll the table to see all ${rows.length.toLocaleString()} candidates.</p>` : ""}
     <p class="note">Counts every gift to a candidate's campaign${hasCoord ? ", party spending coordinated with the campaign" : ""} and every ad or outreach the group reported as for or against a candidate
       (ads from ${notice ? "24- and 48-hour reports" : "regular reports"}, to match the rest of this page). Gifts to other PACs and parties aren't counted here.
       Money a group spends on its own staff, fundraising and overhead isn't tied to a candidate, so it isn't included.
@@ -917,12 +934,50 @@ document.addEventListener("click", e => {
 
 // ---------- Printing ----------
 // A Print button for the top of any results page, plus a line that only appears on paper.
-const printBar = () => `<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-csv title="Download the tables on this page as a spreadsheet file (CSV)">⬇ Download CSV</button><button class="secondary" data-print>🖨 Print / Save as PDF</button></div>`;
+const printBar = () => `<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-csv title="Download the tables on this page as a spreadsheet file (CSV)">⬇ Download CSV</button><button class="secondary" data-print-summary title="Print or save a one-page summary: totals and the top 10 of each main list">🖨 Print summary</button><button class="secondary" data-print title="Print or save everything on this page">🖨 Print everything</button></div>`;
 const printStamp = () => `<p class="print-only note">Printed ${new Date().toLocaleString()} · Source: Federal Election Commission (api.open.fec.gov)</p>`;
 // Long tables show their first rows on screen with a "Show all" button; printing always includes every row.
 const limitRows = (rowsHtml, limit) => rowsHtml.map((r, i) => i < limit ? r : r.replace(/^<tr/, '<tr class="more"')).join("");
 const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary showall" data-showall>Show all ${n.toLocaleString()} ${what}</button>` : "";
+// The sections a one-page summary keeps (by heading), and how many rows of each list
+const SUMMARY_KEEP = /^(Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top 25 vendors|Who paid vendors the most)/;
+const SUMMARY_ROWS = [10, 5];   // the page's first list keeps 10 rows, later lists 5
+function printSummary() {
+  const root = $("results"), added = [];
+  let keep = true;   // a table before any heading (like the 2028 list) is the page's main table
+  let kept = 0;
+  for (const el of root.querySelectorAll("h3, h4, table")) {
+    if (el.closest("tr.d28row") || el.classList.contains("csv-only")) continue;   // opened detail panels, CSV-only lists
+    if (el.tagName !== "TABLE") { keep = SUMMARY_KEEP.test(el.textContent.trim()); if (keep) el.classList.add("sum-keep"); continue; }
+    if (!keep) continue;
+    el.classList.add("sum-keep");
+    const max = SUMMARY_ROWS[Math.min(kept++, SUMMARY_ROWS.length - 1)];
+    const rows = [...el.rows].filter(tr => !tr.querySelector("th") && !tr.classList.contains("d28row"));
+    rows.slice(max).forEach(tr => tr.classList.add("sum-cut"));
+    if (rows.length > max) {
+      const more = document.createElement("p");
+      more.className = "note sum-note";
+      more.textContent = `+ ${(rows.length - max).toLocaleString()} more not shown in this summary.`;
+      (el.closest(".scroll") || el).after(more); added.push(more);
+    }
+  }
+  const top = document.createElement("p");
+  top.className = "note sum-note";
+  top.textContent = `Summary. For every detail, open: ${location.href}`;
+  const h2 = root.querySelector("h2");
+  if (h2) { h2.after(top); added.push(top); }
+  document.body.classList.add("print-summary");
+  const undo = () => {
+    document.body.classList.remove("print-summary");
+    root.querySelectorAll(".sum-keep, .sum-cut").forEach(x => x.classList.remove("sum-keep", "sum-cut"));
+    added.forEach(x => x.remove());
+    window.removeEventListener("afterprint", undo);
+  };
+  window.addEventListener("afterprint", undo);
+  window.print();
+}
 document.addEventListener("click", e => {
+  if (e.target.closest("[data-print-summary]")) { printSummary(); return; }
   if (e.target.closest("[data-print]")) {
     document.querySelectorAll("#results details").forEach(d => d.open = true);
     window.print();
@@ -1792,7 +1847,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     ${complete ? "" : `<p class="err">Partial results: loaded ${loadedN.toLocaleString()} of ${totalN.toLocaleString()} payments. ${hasOwnKey() ? "Try a higher payment size." : "Add your own API key for the full list."}</p>`}
     <h3>Top 25 vendors</h3>
     <p class="note">Click a vendor to see every payment to them, or click <b>Who paid them</b> for a summary of every committee that paid that vendor.</p>
-    <div class="scroll"><table><tr><th></th><th>Vendor</th><th class="no-print">Who paid them</th>${multi ? kinds.map(k => `<th class="amt">${KIND[k].col}${showSrc ? `<br>${srcBadge(KIND[k].src)}` : ""}</th>`).join("") : ""}<th class="amt">Received</th></tr>
+    <div class="scroll"><table><tr><th></th><th>Vendor</th><th class="no-print">Who paid them</th>${multi ? kinds.map(k => `<th class="amt bykind">${KIND[k].col}${showSrc ? `<br>${srcBadge(KIND[k].src)}` : ""}</th>`).join("") : ""}<th class="amt">Received</th></tr>
     ${(topWho = { list: vList.slice(0, 25), showSrc, multi, min }, "")}
     ${vList.slice(0, 25).map((v, i) => {
       return `<tr><td class="rank">${i + 1}</td>
@@ -1800,7 +1855,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
           <small class="msg">${v.count} payment${v.count === 1 ? "" : "s"} · ${pct(v.total)} of all</small>
           ${showSrc ? `<br>${srcs.filter(s => s === "fec" ? v.total - v.by.irs - v.by.npo - v.by.state : v.by[s]).map(srcBadge).join(" ")}` : ""}</td>
         <td class="no-print"><button class="secondary" data-tvw="${i}">Who paid them</button><br><small class="msg">${v.groups.size.toLocaleString()} ${v.groups.size === 1 ? "committee" : "committees"}</small></td>
-        ${multi ? kinds.map(k => `<td class="amt msg">${v.by[k] ? money(v.by[k]) : "–"}</td>`).join("") : ""}
+        ${multi ? kinds.map(k => `<td class="amt msg bykind">${v.by[k] ? money(v.by[k]) : "–"}</td>`).join("") : ""}
         <td class="amt"><b>${money(v.total)}</b></td></tr>
         <tr class="d28row" id="tvw-${i}" hidden><td colspan="${4 + (multi ? kinds.length : 0)}"></td></tr>`;
     }).join("")}
