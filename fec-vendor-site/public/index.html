@@ -169,6 +169,9 @@
       <button type="submit">Search</button>
       <button type="button" class="secondary" id="newSearch" data-newsearch hidden title="Clear this search and start a new one">↺ New search</button>
     </form>
+    <p class="note" id="candNote" style="margin:8px 0 0">Searches all federal candidates <span class="src fec">FEC</span> and state and local candidates in the 17 states with state data <span class="src state">State</span>
+      (2023–2024 and 2025–2026 cycles only). State candidates are found by their <b>campaign committee's name</b>, which doesn't always include the candidate's name
+      (for example “Friends of Jane Doe” or “Georgians First”). Try the last name only, or the committee's name if you know it.</p>
     <details class="key">
       <summary id="keySummary">API key (optional)</summary>
       <span id="keyShared" hidden>This site has a key built in, so you don't need one. If the site gets busy and reaches its hourly lookup limit, you can paste your own free key here to keep going.<br></span>
@@ -234,6 +237,7 @@ function setMode(m) {
   const top = m === "top", noQ = top || m === "dems28";
   $("q").hidden = noQ; $("q").required = !noQ; $("minAmt").hidden = !top; $("side").hidden = !top; $("who").hidden = !(top || m === "vendor");
   $("q").placeholder = placeholders[m] || "";
+  $("candNote").hidden = m !== "candidate";
   document.querySelector("#searchForm button[type=submit]").textContent = top ? "Show leaderboard" : m === "dems28" ? "Show list" : "Search";
 }
 $("tabs").addEventListener("change", () => { setMode(mode()); $("picks").innerHTML = ""; if (mode() === "dems28") showDems28(); });
