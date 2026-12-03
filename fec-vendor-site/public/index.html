@@ -1272,7 +1272,7 @@ async function showVendor(q) {
     const { keep: stPay, dup: stDup } = irsOverlap(stMatch.map(p => ({
       r: {}, kind: "state", src: "state", how: "State campaign spending", amt: p.amt, gid: `st:${p.st}:${p.id}`, gname: p.org, party: irsLean2[p.side],
       sub: `${STATE_NAME[p.st]} ${STATE_KIND[p.kind]}`, name: p.name, date: p.date,
-      why: p.purpose, desc: [p.purpose, [p.city, p.pst].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), fecPay);
+      why: p.purpose, desc: [p.purpose, [p.city, p.pst].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), [...fecPay, ...irsPay]);   // some groups report the same payment to a state and to the FEC or IRS
     if (fecErr && !who.irs && !who.npo && !who.state) throw fecErr;
     const pay = [...fecPay, ...irsPay, ...npoPay, ...staffPay, ...stPay].sort((a, b) => (b.amt || 0) - (a.amt || 0));
     const showSrc = who.irs || who.npo || who.state;
@@ -1369,7 +1369,7 @@ async function showVendor(q) {
           Some people are listed with $0 from the group itself and their pay coming from related organizations (for example ActBlue Civics' CEO, who is paid through other ActBlue entities). That related pay is shown but not added, because it often already appears in FEC reports.
           Staff pay covers all advocacy groups, unions and trade groups, even those that reported no political activity. Names are matched in any word order. ${staffMatch.length ? `${staffMatch.length} staff pay record${staffMatch.length === 1 ? "" : "s"} found.` : "No staff pay records matched."}
           Staff pay is never included in the Top vendors leaderboard.</p>` : ""}
-        ${who.state ? stateNote(stInfo, cycle, `For this search: ${stPay.length.toLocaleString()} state payment${stPay.length === 1 ? "" : "s"} counted${stDup.length ? `, and <b>${stDup.length} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days)` : ""}. The state side matches any name containing your search, so check the spellings list.`) : ""}
+        ${who.state ? stateNote(stInfo, cycle, `For this search: ${stPay.length.toLocaleString()} state payment${stPay.length === 1 ? "" : "s"} counted${stDup.length ? `, and <b>${stDup.length} left out as copies</b> of FEC or IRS payments (same vendor, same amount, within 3 days)` : ""}. The state side matches any name containing your search, so check the spellings list.`) : ""}
         ${who.npo ? npoNote(npoInfo, `${npoCut > 0 ? `${money(npoCut)} was subtracted from 990 figures because the same group already reported paying this vendor to the FEC.` : ""}`) : ""}`;
       $("results").innerHTML = html + `</div>`;
     };
@@ -1615,7 +1615,7 @@ const stSkip = p => irsNoName(p) || isSelfPayment({ recipient_name: p.name, comm
 const stateNote = (info, cycle, extra = "") => `<p class="note">${srcBadge("state")} <b>State campaign reports:</b> payments by candidates, parties and PACs in state and local races, from the campaign finance reports filed with
   Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Massachusetts, Michigan, Minnesota, Nevada, North Carolina, Ohio, Pennsylvania, Texas, Virginia and Washington. ${extra}
   When a committee amended a report, only the newest version is used. Gifts to candidates and other committees, loans, lump-sum lines (such as "unitemized" or "non-Pennsylvania expenditures") and payments between a committee's own accounts are left out.
-  Payments that look like copies of FEC payments (same vendor, same amount, within 3 days) are left out, since some federal committees report to a state too.
+  Payments that look like copies of FEC or IRS 527 payments (same vendor, same amount, within 3 days) are left out, since some groups report the same spending to a state and to the FEC or IRS.
   Payments to the same vendor on the same day for the same purpose are shown as one line.
   ${info?.missing ? `<b>State data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only${STATE_CYCLES.includes(Number(cycle)) ? ", and it hasn't been downloaded yet" : ""}.</b>` : ""}
   Credit card bills (Texas, Massachusetts, and Georgia reports filed since January 2026, where staff reimbursements are broken out too) are replaced by the individual purchases listed on them, and federal committees that also report to Ohio, Colorado or Iowa are left out, since they're already in the FEC data.
@@ -2021,7 +2021,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const stUnknownSum = stUnknown.reduce((a, p) => a + p.amt, 0);
   const stUnknownTop = sumBy(stUnknown, p => `${p.org} (${p.st})`, p => p.amt).slice(0, 5);
   const { keep: stKeep, dup: stDup } = irsOverlap(stBig.filter(p => !dem || p.side === "dem")
-    .map(p => ({ name: p.name, amt: p.amt, gid: `st:${p.st}:${p.id}`, gname: `${p.org} (${p.st})`, kind: "state", src: "state", date: p.date })), payments.filter(p => p.src === "fec"));
+    .map(p => ({ name: p.name, amt: p.amt, gid: `st:${p.st}:${p.id}`, gname: `${p.org} (${p.st})`, kind: "state", src: "state", date: p.date })), payments.filter(p => p.src === "fec" || p.src === "irs"));
   payments.push(...stKeep);
 
   // Credit outside-group payments to their group family, so a group's PAC and its ad-running arm count together
@@ -2135,7 +2135,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
       ${irsDup.length ? `<b>${irsDup.length} IRS payment${irsDup.length === 1 ? "" : "s"} (${money(irsDup.reduce((a, p) => a + p.amt, 0))}) ${irsDup.length === 1 ? "was" : "were"} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days).` : "No IRS payment looked like a copy of an FEC payment (same vendor, same amount, within 3 days)."}`) : ""}
     ${who.state ? stateNote(data.state, cycle, `${dem ? `A state committee counts as Democratic when the state lists its candidate as a Democrat, when its name makes that clear, or, failing that, by where its money goes and comes from: gifts to and from Democratic or Republican committees, party filing fees, and (in Michigan and Ohio) ads for or against candidates.
       ${stUnknownSum > 0 ? `State committees whose side can't be told were left out (${money(stUnknownSum)}; biggest: ${stUnknownTop.map(o => esc(o.key)).join(", ")}).` : ""}` : ""}
-      ${stDup.length ? `<b>${stDup.length} state payment${stDup.length === 1 ? "" : "s"} (${money(stDup.reduce((a, p) => a + p.amt, 0))}) ${stDup.length === 1 ? "was" : "were"} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days).` : ""}`) : ""}
+      ${stDup.length ? `<b>${stDup.length} state payment${stDup.length === 1 ? "" : "s"} (${money(stDup.reduce((a, p) => a + p.amt, 0))}) ${stDup.length === 1 ? "was" : "were"} left out as copies</b> of FEC or IRS payments (same vendor, same amount, within 3 days).` : ""}`) : ""}
     ${who.npo ? npoNote(data.npo, `A nonprofit's side is judged from its name, plus a short list of well-known groups (for example Majority Forward, Sixteen Thirty Fund, America Votes, AFL-CIO; or Americans for Prosperity, One Nation).
       ${dem ? "Only Democratic-aligned nonprofits are counted." : "Only nonprofits known to lean one way are counted, since many others are business or professional groups."}
       ${npoUnknownSum > 0 ? `Nonprofits whose side can't be told were left out (${money(npoUnknownSum)}; biggest: ${npoUnknownTop.map(o => esc(o.key)).join(", ")}).` : ""}
