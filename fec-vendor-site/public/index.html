@@ -17,6 +17,7 @@
   .sub { color: var(--muted); margin: 0 0 24px; }
   .sources { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; font-size: 14px; }
   .sources > span { white-space: nowrap; }
+  .sources > span.wrap { white-space: normal; }   /* the long list of states may wrap onto a second line */
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
   .tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
   .tabs label { cursor: pointer; }
@@ -135,7 +136,7 @@
       <span><span class="src fec">FEC</span> federal campaign finance reports</span>
       <span><span class="src irs">IRS</span> reports from 527 political groups</span>
       <span><span class="src npo">990</span> nonprofit tax returns</span>
-      <span><span class="src state">State</span> state campaign finance reports (California, Colorado, Illinois, Indiana, Iowa, Massachusetts, Michigan, Minnesota, North Carolina, Ohio, Pennsylvania, Texas, Virginia and Washington)</span></span></p>
+      <span class="wrap"><span class="src state">State</span> state campaign finance reports (California, Colorado, Illinois, Indiana, Iowa, Massachusetts, Michigan, Minnesota, North Carolina, Ohio, Pennsylvania, Texas, Virginia and Washington)</span></span></p>
 
   <div class="card">
     <div class="tabs" id="tabs">
