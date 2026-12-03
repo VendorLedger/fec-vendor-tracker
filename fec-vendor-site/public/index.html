@@ -795,8 +795,13 @@ async function campaignSpending(id, cycle) {
     // The FEC's committee history for this candidate and cycle. Presidential races run four years, so for them the whole
     // election is checked too: otherwise a main campaign can be missed (for example Trump's 2024 campaign, or Harris for
     // President, which was Biden's committee until July 2024).
-    const hist = full => fec(`/candidate/${id}/committees/history/${cycle}/`, { election_full: full, designation: ["P", "A"], per_page: 20 }).then(d => d.results || []);
-    const found = [...await hist(false), ...(id.startsWith("P") ? await hist(true) : [])];
+    const hist = (full, designation) => fec(`/candidate/${id}/committees/history/${cycle}/`, { election_full: full, designation, per_page: 20 }).then(d => d.results || []);
+    const look = async designation => [...await hist(false, designation), ...(id.startsWith("P") ? await hist(true, designation) : [])];
+    let found = await look(["P", "A"]), renamed = false;
+    // Some campaigns were turned into PACs after the race (Pete for America became Win the Era PAC, for example).
+    // The FEC then lists the committee as a PAC, even for the campaign years, so if no campaign committee turns up,
+    // the candidate's other committees are used, leaving out joint fundraising committees (they mostly pass money on).
+    if (!found.length) { found = (await look(undefined)).filter(c => c.designation !== "J"); renamed = found.length > 0; }
     const cms = [...new Map(found.map(c => [c.committee_id, c])).values()]
       .sort((a, b) => (a.designation === "P" ? 0 : 1) - (b.designation === "P" ? 0 : 1));   // main campaign first
     if (!cms.length) return el.innerHTML = `<h3>The campaign's own spending</h3><p class="msg">No campaign committee found for this cycle.</p>`;
@@ -809,6 +814,7 @@ async function campaignSpending(id, cycle) {
     el.innerHTML = `<h3>The campaign's own spending</h3>
       <p class="msg">${cms.slice(0, 3).map(c => groupLink(c.committee_id, c.name)).join(", ")}${cms.length > 3 ? ` and ${cms.length - 3} more` : ""}
         paid <b>${money(paid)}</b> to ${vendors.length.toLocaleString()} vendors and people in ${cycle - 1}–${cycle}.</p>
+      ${renamed ? `<p class="note">The FEC no longer lists ${cms.length > 1 ? "these" : "this"} as a campaign committee, usually because the campaign was turned into a PAC after the race, so it appears under its newer name.</p>` : ""}
       ${loadedNote(shown, total)}
       ${vendors.length ? `<div class="scroll"><table><tr><th>Vendor or person</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
         ${vendors.slice(0, 25).map(v => `<tr><td>${vendorLink(v.sample.recipient_name)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
