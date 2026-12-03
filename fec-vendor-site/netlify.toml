@@ -1,3 +1,10 @@
 # Netlify settings: the website files are in "public"; the key middleman is in netlify/functions.
 [build]
   publish = "public"
+
+# The site lives at vendorledger.org. Sign-in only works there, so the old free address sends people over.
+[[redirects]]
+  from = "https://fec-vendor-tracker.netlify.app/*"
+  to = "https://vendorledger.org/:splat"
+  status = 301
+  force = true
