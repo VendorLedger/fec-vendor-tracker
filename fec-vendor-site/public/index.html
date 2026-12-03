@@ -461,7 +461,7 @@ async function showStateCandidate(st, id, name) {
     const pays = all.filter(r => !stSkip(r)).sort((a, b) => (b.amt || 0) - (a.amt || 0));
     const org = all[0]?.org || name, side = all[0]?.side;
     const party = side === "dem" ? "Democratic" : side === "rep" ? "Republican" : "";
-    let html = `<div class="card">${printBar()}<h2>${esc(org)} ${srcBadge("state")}</h2>${printStamp()}
+    let html = `<div class="card">${printBar()}<h2>${esc(org)} ${srcBadge("state")}</h2>${printStamp(["state"])}
       <p class="msg" style="margin:0">State campaign committee · ${esc(STATE_NAME[st] || st)}${party ? ` · ${party}` : ""} · ${cycle - 1}–${cycle} election cycle</p>`;
     if (!pays.length) {
       $("results").innerHTML = html + `<p>No payments to vendors found for this committee in ${cycle - 1}–${cycle}. Try the other cycle.</p>${stateNote(data, cycle)}</div>`;
@@ -1033,7 +1033,15 @@ document.addEventListener("click", e => {
 // ---------- Printing ----------
 // A Print button for the top of any results page, plus a line that only appears on paper.
 const printBar = () => `<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-csv title="Download the tables on this page as a spreadsheet file (CSV)">⬇ Download CSV</button><button class="secondary" data-print-summary title="Print or save a one-page summary: totals and the top 10 of each main list">🖨 Print summary</button><button class="secondary" data-print title="Print or save everything on this page">🖨 Print everything</button></div>`;
-const printStamp = () => `<p class="print-only note">Printed ${new Date().toLocaleString()} · Source: Federal Election Commission (api.open.fec.gov)</p>`;
+// The line printed under the title: when it was printed and where the numbers come from (FEC only unless a list of sources is given)
+const SOURCE_TEXT = {
+  fec: "Federal Election Commission campaign finance reports (api.open.fec.gov)",
+  irs: "IRS Form 8872 reports from 527 political groups",
+  npo: "IRS Form 990 tax returns from nonprofits (top contractors and staff pay)",
+  state: () => `campaign finance reports filed with the election and ethics offices of ${STATES.length} states`,
+};
+const printStamp = (srcs = ["fec"]) => `<p class="print-only note">Printed ${new Date().toLocaleString()} · ${srcs.length > 1 ? "Sources" : "Source"}:
+  ${srcs.map(s => typeof SOURCE_TEXT[s] === "function" ? SOURCE_TEXT[s]() : SOURCE_TEXT[s]).join("; ")}.</p>`;
 // Long tables show their first rows on screen with a "Show all" button; printing always includes every row.
 const limitRows = (rowsHtml, limit) => rowsHtml.map((r, i) => i < limit ? r : r.replace(/^<tr/, '<tr class="more"')).join("");
 const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary showall" data-showall>Show all ${n.toLocaleString()} ${what}</button>` : "";
@@ -1178,8 +1186,17 @@ async function showVendor(q) {
     let spellingsOpen = false;
     const render = () => {
       const kinds = ["camp", "outside", "party", "irs", "npo", "state"].filter(k => who[k]);
-      let html = `<div class="card">${printBar()}<h2>Payments to "${esc(q)}"</h2>${printStamp()}
-        <p class="msg" style="margin:0">${cycleLabel(cycle)} · from ${listJoin(kinds.map(k => KIND[k].plural))}</p>
+      const fecKinds = ["camp", "outside", "party"].filter(k => who[k]);
+      const paidBy = [
+        fecKinds.length && `${listJoin(fecKinds.map(k => KIND[k].plural))} in federal races (FEC)`,
+        who.irs && "527 political groups (IRS Form 8872)",
+        who.npo && "nonprofits (IRS Form 990)",
+        who.state && `candidates, parties and PACs in state and local races in ${STATES.length} states (state reports)`,
+      ].filter(Boolean);
+      let html = `<div class="card">${printBar()}<h2>Payments to "${esc(q)}"</h2>${printStamp(srcs)}
+        <p class="msg" style="margin:0"><b>${cycle - 1}–${cycle} election cycle.</b> Payments made by ${listJoin(paidBy)}.
+          ${who.outside ? `Outside groups' ad spending is counted from their ${useNotices(cycle) ? "24- and 48-hour reports" : "regular reports"}.` : ""}</p>
+        ${who.state ? `<p class="msg" style="margin:4px 0 0">State races included: ${listJoin(STATES.map(s => STATE_NAME[s]))}${STATE_CYCLES.includes(Number(cycle)) ? "" : ` (state data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only, so none for this cycle)`}.</p>` : ""}
         ${fecErr ? `<p class="err"><b>FEC results are missing:</b> ${esc(fecErr.message)} The IRS, 990 and state results below are complete.</p>` : ""}
         <p class="note">Searched these spellings: ${spellings.map(x => `“${esc(x)}”`).join(", ")}. To add another, separate spellings with commas, e.g. <i>TargetSmart, Target Smart</i>.</p>`;
       if (!pay.length) {
@@ -1949,7 +1966,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
                      state: dem ? "Democratic state races (17 states)" : "state races (17 states)" };
   const whoLabel = listJoin(kinds.map(k => partName[k]));
   const WhoLabel = whoLabel.charAt(0).toUpperCase() + whoLabel.slice(1);
-  let html = `<div class="card">${printBar()}<h2>Top vendors paid by ${esc(whoLabel)}</h2>${printStamp()}
+  let html = `<div class="card">${printBar()}<h2>Top vendors paid by ${esc(whoLabel)}</h2>${printStamp([...new Set(kinds.map(k => KIND[k].src))])}
     <p class="msg" style="margin:0">${cycleLabel(cycle)} · payments of ${money(min)} or more</p>
     ${data.fecAsOf && (who.camp || who.outside || who.party) ? `<p class="note" style="margin-top:4px">FEC payments come from a ready-made copy of the FEC's data files as of ${esc(data.fecAsOf)}, so this page doesn't wait on the FEC. Payments filed after that date aren't included yet.</p>` : ""}`;
   if (!vList.length) { $("results").innerHTML = html + `<p>No payments found.</p></div>`; return; }
