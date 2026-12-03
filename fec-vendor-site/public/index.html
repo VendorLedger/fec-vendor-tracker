@@ -384,6 +384,8 @@ async function showCandidate(id, name) {
   const cycle = $("cycle").value;
   loading(`outside spending for ${name}`);
   try {
+    const byCand = await getByCand(cycle);
+    if (byCand) return candidateFromFile(byCand, id, name, cycle);
     let rows, partial = "";
     if (useNotices(cycle)) {
       // The FEC's ready-made totals come from regular reports, so add up the 24/48-hour reports ourselves.
@@ -398,7 +400,8 @@ async function showCandidate(id, name) {
     }
     let html = `<div class="card">${printBar()}<h2>${esc(name)}</h2>${printStamp()}<p class="msg" style="margin:0">${cycleLabel(cycle)}</p>${partial}`;
     if (!rows.length) {
-      $("results").innerHTML = html + `<p>No independent expenditures reported for this candidate in this cycle.</p></div>`;
+      $("results").innerHTML = html + `<p>No independent expenditures reported for this candidate in this cycle.</p><div id="ccamp"></div></div>`;
+      campaignSpending(id, cycle);
       return appendOrgReports(cycle, r => r.candidate_id === id, r => r.candidate_id === id);
     }
     const sum = ind => rows.filter(r => r.support_oppose_indicator === ind).reduce((a, r) => a + r.total, 0);
@@ -410,14 +413,96 @@ async function showCandidate(id, name) {
     <div class="scroll"><table><tr><th>Group</th><th>For / against</th><th class="amt">Total</th></tr>
     ${rows.map(r => `<tr><td>${groupLink(r.committee_id, r.committee_name)}</td><td>${tag(r.support_oppose_indicator)}</td><td class="amt">${money(r.total)}</td></tr>`).join("")}
     </table></div>
-    <h3>Vendors and people paid</h3>
-    <div id="cvendors"><p class="note">Who the groups paid to make ads, mail and outreach about this candidate.</p>
+    <div id="ccamp"></div>
+    <h3>Vendors paid for outside ads about this candidate</h3>
+    <div id="cvendors"><p class="note">Who the groups above paid to make ads, mail and outreach about this candidate.</p>
     <button class="secondary" id="loadVendors">Show vendors and expenses</button></div>
     </div>`;
     $("results").innerHTML = html;
     $("loadVendors").onclick = () => candidateVendors(id, cycle);
+    campaignSpending(id, cycle);
     appendOrgReports(cycle, r => r.candidate_id === id, r => r.candidate_id === id);
   } catch (err) { showError($("results"), err); }
+}
+
+// Every group that gave to the candidate's campaign, ran ads for or against them, or coordinated spending with them
+// (2019–2020 onward, from the same files as the group pages' candidate table).
+const CMTE_KIND = { O: "Super PAC", Q: "PAC", N: "PAC", V: "PAC with a super PAC account", W: "PAC with a super PAC account", U: "Single-candidate group",
+  X: "Party", Y: "Party", Z: "Party (non-federal)", H: "House campaign", S: "Senate campaign", P: "Presidential campaign", I: "Group or person (ads only)",
+  D: "Delegate committee", E: "Electioneering filer", C: "Communication costs filer" };
+function candidateFromFile(d, id, name, cycle) {
+  const notice = useNotices(cycle);
+  const rows = Object.entries(d.g).flatMap(([cm, list]) => list.filter(r => r[0] === id).map(r => {
+    const c = d.cm[cm] || [cm, ""];
+    return { cm, group: c[0] || cm, kind: CMTE_KIND[c[1]] || "", gifts: r[1], forAds: notice ? r[4] : r[2], against: notice ? r[5] : r[3], coord: r[6] };
+  })).filter(r => r.gifts || r.forAds || r.against || r.coord)
+    .sort((a, b) => (b.gifts + b.forAds + b.against + b.coord) - (a.gifts + a.forAds + a.against + a.coord));
+  const c = d.cn[id];
+  if (c && name === id) {
+    const u = new URL(location.href); u.searchParams.set("name", c[0]);
+    try { history.replaceState(null, "", u.pathname + u.search); } catch (e) { /* opened as a file */ }
+  }
+  const sub = c ? [PARTY_SHORT[c[1]] ? partyWord(c[1]) : c[1], officeName[c[2]] || c[2], c[2] === "H" && c[3] ? `${c[3]}-${String(Number(c[4]) || "AL")}` : c[3]].filter(Boolean).join(" · ") : "";
+  let html = `<div class="card">${printBar()}<h2>${esc(c ? candName(c[0]) : name)}</h2>${printStamp()}<p class="msg" style="margin:0">${sub ? esc(sub) + " · " : ""}${cycleLabel(cycle)}</p>`;
+  if (!rows.length) {
+    $("results").innerHTML = html + `<p>No groups reported giving to this candidate's campaign or running ads about them in this cycle.</p><div id="ccamp"></div></div>`;
+    campaignSpending(id, cycle);
+    return appendOrgReports(cycle, r => r.candidate_id === id, r => r.candidate_id === id);
+  }
+  const tot = k => rows.reduce((a, r) => a + r[k], 0);
+  const hasCoord = tot("coord") > 0;
+  const amt = n => n ? money(n) : `<span class="msg">–</span>`;
+  const n = k => rows.filter(r => r[k]).length.toLocaleString();
+  html += `<div class="totals">
+      <div class="total n"><div>Given to the campaign by ${n("gifts")} groups</div><div class="num">${money(tot("gifts"))}</div></div>
+      <div class="total s"><div>Ads to <b>support</b> (${n("forAds")} groups)</div><div class="num">${money(tot("forAds"))}</div></div>
+      <div class="total o"><div>Ads to <b>oppose</b> (${n("against")} groups)</div><div class="num">${money(tot("against"))}</div></div>
+      ${hasCoord ? `<div class="total n"><div>Party spending coordinated with the campaign</div><div class="num">${money(tot("coord"))}</div></div>` : ""}
+    </div>
+    <h3>Groups that spent money for or against ${esc(c ? candName(c[0]) : name)}</h3>
+    <div class="scroll"${rows.length > 15 ? ` style="max-height:560px;overflow-y:auto"` : ""}><table><tr><th>Group</th><th class="amt">Gave to campaign</th><th class="amt">${tag("S")}<br>Ads for</th><th class="amt">${tag("O")}<br>Ads against</th>${hasCoord ? `<th class="amt">Coordinated</th>` : ""}</tr>
+    ${rows.map(r => `<tr><td>${groupLink(r.cm, r.group)}${r.kind ? `<br><small class="msg">${esc(r.kind)}</small>` : ""}</td><td class="amt">${amt(r.gifts)}</td><td class="amt">${amt(r.forAds)}</td><td class="amt">${amt(r.against)}</td>${hasCoord ? `<td class="amt">${amt(r.coord)}</td>` : ""}</tr>`).join("")}
+    </table></div>
+    ${rows.length > 15 ? `<p class="msg" style="margin-top:4px">Scroll the table to see all ${rows.length.toLocaleString()} groups.</p>` : ""}
+    <p class="note">Counts every gift from a PAC, party or other committee to this candidate's campaign, every ad or outreach a group reported as for or against them
+      (from ${notice ? "24- and 48-hour reports" : "regular reports"}, set by "Report type" above)${hasCoord ? " and party spending coordinated with the campaign" : ""}.
+      Gifts from individual people aren't included. Shown as filed, from the FEC's bulk data files.</p>
+    <div id="ccamp"></div>
+    <h3>Vendors paid for outside ads about this candidate</h3>
+    <div id="cvendors"><p class="note">Who the groups above paid to make ads, mail and outreach about this candidate.</p>
+    <button class="secondary" id="loadVendors">Show vendors and expenses</button></div>
+    </div>`;
+  $("results").innerHTML = html;
+  $("loadVendors").onclick = () => candidateVendors(id, cycle);
+  campaignSpending(id, cycle);
+  appendOrgReports(cycle, r => r.candidate_id === id, r => r.candidate_id === id);
+}
+
+// The candidate's own campaign committee(s): who the campaign itself paid
+async function campaignSpending(id, cycle) {
+  const el = $("ccamp");
+  if (!el) return;
+  el.innerHTML = `<h3>The campaign's own spending</h3><p class="msg">Loading the campaign's payments…</p>`;
+  try {
+    const cms = (await fec(`/candidate/${id}/committees/`, { cycle, designation: ["P", "A"], per_page: 20 })).results || [];
+    if (!cms.length) return el.innerHTML = `<h3>The campaign's own spending</h3><p class="msg">No campaign committee found for this cycle.</p>`;
+    const loads = await Promise.all(cms.slice(0, 3).map(c => fecAll("/schedules/schedule_b/", { committee_id: c.committee_id, two_year_transaction_period: cycle, sort: "-disbursement_amount" })));
+    let shown = 0, total = 0, all = [];
+    loads.forEach((l, i) => { shown += l.rows.length; total += l.total; all = all.concat(applyMemos(l.rows, "disbursement_amount", "recipient_name").map(r => ({ ...r, _cm: cms[i] }))); });
+    const pays = all.filter(r => conduitOk(r) && !isTransfer(r) && !isSelfPayment(r));
+    const vendors = sumBy(pays, r => vendorKey(r.recipient_name), r => r.disbursement_amount);
+    const paid = pays.reduce((a, r) => a + (r.disbursement_amount || 0), 0);
+    el.innerHTML = `<h3>The campaign's own spending</h3>
+      <p class="msg">${cms.slice(0, 3).map(c => groupLink(c.committee_id, c.name)).join(", ")}${cms.length > 3 ? ` and ${cms.length - 3} more` : ""}
+        paid <b>${money(paid)}</b> to ${vendors.length.toLocaleString()} vendors and people in ${cycle - 1}–${cycle}.</p>
+      ${loadedNote(shown, total)}
+      ${vendors.length ? `<div class="scroll"><table><tr><th>Vendor or person</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+        ${vendors.slice(0, 25).map(v => `<tr><td>${vendorLink(v.sample.recipient_name)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
+        </table></div>
+        <details><summary class="msg" style="cursor:pointer;margin-top:10px">Show individual payments</summary>${otherTable(pays.slice(0, 50))}</details>` : `<p class="msg">No payments to vendors reported.</p>`}
+      <p class="note">Payments the campaign made to vendors and people, largest first. Gifts to other committees, refunds, loan repayments and money moved between its own accounts are left out.
+        Click the campaign's name for everything it reported.</p>`;
+  } catch (err) { showError(el, err); }
 }
 
 async function candidateVendors(id, cycle) {
@@ -466,10 +551,11 @@ async function showGroup(id, name) {
   $("picks").innerHTML = "";
   loading(`payments by ${name}`);
   try {
-    const [ie, other, cmteInfo] = await Promise.all([
+    const [ie, other, cmteInfo, byCand] = await Promise.all([
       fecAll("/schedules/schedule_e/", { committee_id: id, cycle, ...ieParams(cycle) }),
       fecAll("/schedules/schedule_b/", { committee_id: id, two_year_transaction_period: cycle, sort: "-disbursement_amount" }),
       fec(`/committee/${id}/`, {}).then(d => d.results?.[0]).catch(() => null),
+      getByCand(cycle),
     ]);
     const ieRaw = ie.rows.length;
     if (name === id && cmteInfo?.name) {
@@ -489,6 +575,7 @@ async function showGroup(id, name) {
         <div class="total n"><div>All other payments</div><div class="num">${money(otherSum)}</div></div>
       </div>`;
     html += topFive(ie.rows, otherItems, ie.rows.length < ie.total || other.rows.length < other.total);
+    html += candidatesSection(byCand, id, cycle);
     html += `<h3>Paid for ads & outreach about candidates</h3>`;
     html += ie.rows.length
       ? loadedNote(ieRaw, ie.total) + vendorSummary(ieVendors, r => r.candidate_name ? `${r.support_oppose_indicator === "O" ? "Against" : "For"} ${r.candidate_name}` : "", "Example candidate")
@@ -504,6 +591,52 @@ async function showGroup(id, name) {
     $("results").innerHTML = html + `</div>`;
     appendOrgReports(cycle, r => r.committee_id === id, r => r.committee_id === id);
   } catch (err) { showError($("results"), err); }
+}
+
+// ---------- Candidates a group supported or opposed ----------
+// From irs-data/fec_bycand_<cycle>.json.gz (tools/build_fec_bycand.py): every gift to a candidate's campaign,
+// every ad for or against a candidate (from regular reports and from 24/48-hour reports) and party coordinated spending.
+const byCandCache = {};
+const getByCand = cycle => byCandCache[cycle] ??= (Number(cycle) >= 2020
+  ? loadGz(`irs-data/fec_bycand_${cycle}.json.gz`).catch(() => null) : Promise.resolve(null));
+const PARTY_SHORT = { DEM: "D", REP: "R", LIB: "L", GRE: "G", IND: "I", DFL: "D" };
+const partyWord = p => ({ D: "Democrat", R: "Republican" }[PARTY_SHORT[p]] || "");
+function candName(n) {   // "BROWN, SHERROD" -> "Sherrod Brown"
+  const [last, first] = (n || "").split(",").map(x => x.trim());
+  const nice = x => (x || "").toLowerCase().replace(/(^|[\s\-'.])([a-z])/g, (m, a, b) => a + b.toUpperCase());
+  return first ? `${nice(first.replace(/\b(MR|MRS|MS|DR|HON|THE HON|SEN|REP|JR|SR|III|II)\.?$/gi, ""))} ${nice(last)}`.trim() : nice(n);
+}
+function candidatesSection(d, id, cycle) {
+  if (!d) return "";
+  const notice = useNotices(cycle);
+  const rows = (d.g[id] || []).map(r => {
+    const c = d.cn[r[0]] || [];
+    const gifts = r[1], forAds = notice ? r[4] : r[2], against = notice ? r[5] : r[3], coord = r[6];
+    return { cid: r[0], name: c[0] ? candName(c[0]) : `Candidate ${r[0]}`, raw: c[0] || r[0], party: c[1] || "", office: c[2] || r[0][0],
+             st: c[3] || "", dist: c[4] || "", gifts, forAds, against, coord, help: gifts + forAds + coord };
+  }).filter(r => r.help || r.against).sort((a, b) => (b.help + b.against) - (a.help + a.against));
+  if (!rows.length) return `<h3>Candidates supported or opposed</h3><p class="msg">No gifts to candidates or ads about candidates reported this cycle.</p>`;
+  const sum = (f, p) => rows.filter(r => !p || PARTY_SHORT[r.party] === p).reduce((a, r) => a + f(r), 0);
+  const line = [["For Democrats", sum(r => r.help, "D")], ["Against Democrats", sum(r => r.against, "D")],
+                ["For Republicans", sum(r => r.help, "R")], ["Against Republicans", sum(r => r.against, "R")]].filter(x => x[1]);
+  const other = sum(r => r.help + r.against) - line.reduce((a, x) => a + x[1], 0);
+  const hasCoord = rows.some(r => r.coord), hasGifts = rows.some(r => r.gifts);
+  const where = r => [officeName[r.office] || r.office, r.office === "H" && r.st ? `${r.st}-${String(Number(r.dist) || "AL")}` : r.st].filter(Boolean).join(" · ");
+  const pBadge = r => PARTY_SHORT[r.party] ? `<b title="${esc(partyWord(r.party) || r.party)}">${PARTY_SHORT[r.party]}</b> · ` : r.party ? `${esc(r.party)} · ` : "";
+  const amt = n => n ? money(n) : `<span class="msg">–</span>`;
+  const tr = r => `<tr><td><button class="link" data-cand="${esc(r.cid)}" data-name="${esc(r.raw)}">${esc(r.name)}</button><br><small class="msg">${pBadge(r)}${esc(where(r))}</small></td>
+    ${hasGifts ? `<td class="amt">${amt(r.gifts)}</td>` : ""}<td class="amt">${amt(r.forAds)}</td><td class="amt">${amt(r.against)}</td>${hasCoord ? `<td class="amt">${amt(r.coord)}</td>` : ""}</tr>`;
+  const head = `<tr><th>Candidate</th>${hasGifts ? `<th class="amt">Gave to campaign</th>` : ""}<th class="amt">${tag("S")}<br>Ads for</th><th class="amt">${tag("O")}<br>Ads against</th>${hasCoord ? `<th class="amt">Coordinated with campaign</th>` : ""}</tr>`;
+  return `<h3>Candidates supported or opposed</h3>
+    <p class="msg">${rows.filter(r => r.help).length.toLocaleString()} candidates supported, ${rows.filter(r => r.against).length.toLocaleString()} opposed.
+      ${line.map(([l, v]) => `${l}: <b>${money(v)}</b>`).join(" · ")}${other >= 1 ? ` · Other or unknown party: <b>${money(other)}</b>` : ""}</p>
+    <div class="scroll"${rows.length > 15 ? ` style="max-height:560px;overflow-y:auto"` : ""}><table>${head}${rows.map(tr).join("")}</table></div>
+    ${rows.length > 15 ? `<p class="msg" style="margin-top:4px">Scroll the table to see all ${rows.length.toLocaleString()} candidates.</p>` : ""}
+    <p class="note">Counts every gift to a candidate's campaign${hasCoord ? ", party spending coordinated with the campaign" : ""} and every ad or outreach the group reported as for or against a candidate
+      (ads from ${notice ? "24- and 48-hour reports" : "regular reports"}, to match the rest of this page). Gifts to other PACs and parties aren't counted here.
+      Money a group spends on its own staff, fundraising and overhead isn't tied to a candidate, so it isn't included.
+      Shown as filed: now and then a report lists the wrong candidate ID, so an odd entry (such as a Democratic group "supporting" a Republican) may be a filing error.
+      From the FEC's bulk data files; click a name to see all spending about that candidate.</p>`;
 }
 
 // ---------- Where the money went (PACs and super PACs) ----------
