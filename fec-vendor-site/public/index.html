@@ -373,10 +373,19 @@ $("searchForm").addEventListener("submit", async e => {
   $("picks").innerHTML = `<p class="msg">Searching…</p>`;
   try {
     if (mode() === "candidate") {
-      const list = (await fec("/names/candidates/", { q })).results.slice(0, 8);
-      if (!list.length) return $("picks").innerHTML = `<p class="msg">No candidates found. Try a last name only.</p>`;
-      $("picks").innerHTML = `<p class="msg" style="margin:12px 0 0">Pick a candidate:</p>` + list.map(c =>
-        `<button class="pick" data-cand="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)} <small>· ${esc(officeName[c.office_sought] || c.office_sought)}${c.state ? " · " + esc(c.state) : ""}</small></button>`).join("");
+      // Federal candidates come from the FEC; state candidates from the state files (loaded at the same time)
+      const token = ++candSearchNo, cycle = $("cycle").value;
+      const stP = findStateCandidates(q, cycle).catch(() => undefined);
+      let list = [], fecErr = null;
+      try { list = (await fec("/names/candidates/", { q })).results.slice(0, 8); } catch (err) { fecErr = err; }
+      if (token !== candSearchNo) return;   // a newer search started
+      $("picks").innerHTML = (list.length ? `<p class="msg" style="margin:12px 0 0">Federal candidates ${srcBadge("fec")}:</p>` + list.map(c =>
+        `<button class="pick" data-cand="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)} <small>· ${esc(officeName[c.office_sought] || c.office_sought)}${c.state ? " · " + esc(c.state) : ""}</small></button>`).join("")
+        : `<p class="msg" style="margin:12px 0 0">${fecErr ? "The FEC didn't answer, so federal candidates can't be shown right now." : "No federal candidates found."}</p>`)
+        + `<div id="stpicks"><p class="msg">Looking in state races…</p></div>`;
+      const st = await stP;
+      if (token !== candSearchNo || !$("stpicks")) return;
+      $("stpicks").innerHTML = statePicks(st, q, cycle);
     } else {
       const list = (await fec("/names/committees/", { q })).results.slice(0, 8);
       if (!list.length) return $("picks").innerHTML = `<p class="msg">No groups found. Try fewer words.</p>`;
@@ -388,9 +397,10 @@ $("searchForm").addEventListener("submit", async e => {
 
 // Any clickable name anywhere on the page
 document.addEventListener("click", e => {
-  const b = e.target.closest("[data-cand],[data-group],[data-vendor]");
+  const b = e.target.closest("[data-cand],[data-group],[data-vendor],[data-stcand]");
   if (!b) return;
   window.scrollTo({ top: 0, behavior: "smooth" });
+  if (b.dataset.stcand) { const [st, ...rest] = b.dataset.stcand.split("|"); return showStateCandidate(st, rest.join("|"), b.dataset.name); }
   if (b.dataset.cand) return showCandidate(b.dataset.cand, b.dataset.name);
   if (b.dataset.group) { setMode("group"); $("q").value = b.dataset.name; return showGroup(b.dataset.group, b.dataset.name); }
   if (b.dataset.vendor) { setMode("vendor"); $("q").value = b.dataset.vendor; $("picks").innerHTML = ""; return showVendor(b.dataset.vendor); }
@@ -398,6 +408,86 @@ document.addEventListener("click", e => {
 
 const cycleLabel = c => `${c - 1}–${c} election cycle · ad spending from ${useNotices(c) ? "24- and 48-hour reports" : "regular reports"}`;
 const loading = what => $("results").innerHTML = `<div class="card"><p class="msg">Loading ${esc(what)}…</p></div>`;
+
+// ---------- State candidates ----------
+// The state files list each campaign committee by its name ("Spanberger for Governor", "Friends of Jane Doe"), not by the
+// candidate's name, so a candidate is found when every word typed appears in a campaign committee's name.
+let candSearchNo = 0;
+const stWords = q => (String(q).toUpperCase().match(/[A-Z0-9]+/g) || []).filter(w => w.length > 1);
+async function findStateCandidates(q, cycle) {
+  if (!STATE_CYCLES.includes(Number(cycle))) return null;
+  const words = stWords(q).map(w => new RegExp(`\\b${w}\\b`));
+  if (!words.length) return [];
+  const data = await getStates(cycle);
+  const found = new Map();
+  for (const r of data.rows) {
+    if (r.kind !== "camp") continue;
+    const k = r.st + "|" + r.id;
+    let e = found.get(k);
+    if (e === undefined) {
+      const n = String(r.org).toUpperCase();
+      e = words.every(w => w.test(n)) ? { st: r.st, id: r.id, org: r.org, side: r.side, total: 0, count: 0 } : null;
+      found.set(k, e);
+    }
+    if (e && !stSkip(r)) { e.total += r.amt || 0; e.count++; }
+  }
+  return [...found.values()].filter(Boolean).sort((a, b) => b.total - a.total);
+}
+const stParty = s => s === "dem" ? " (DEM)" : s === "rep" ? " (REP)" : "";
+function statePicks(st, q, cycle) {
+  if (st === undefined) return `<p class="msg">The state files couldn't be loaded, so state candidates can't be shown right now.</p>`;
+  if (st === null) return `<p class="msg">State races can be searched for ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only. Pick one of those cycles to include them.</p>`;
+  if (!st.length) return `<p class="msg">No state campaign committees found with “${esc(q)}” in their name. State committees go by the committee's name (like “Friends of Jane Doe”), so try the last name only.</p>`;
+  const max = 12;
+  return `<p class="msg" style="margin:12px 0 0">State races ${srcBadge("state")}: campaign committees with “${esc(q)}” in their name, biggest spenders first:</p>`
+    + st.slice(0, max).map(c => `<button class="pick" data-stcand="${esc(c.st + "|" + c.id)}" data-name="${esc(c.org)}">${esc(c.org)}${stParty(c.side)} <small>· ${esc(STATE_NAME[c.st])} · paid ${money(c.total)}</small></button>`).join("")
+    + (st.length > max ? `<p class="msg">…and ${(st.length - max).toLocaleString()} more. Add a first name to narrow it down.</p>` : "");
+}
+
+async function showStateCandidate(st, id, name) {
+  remember("candidate", { st, sid: id, name });
+  const cycle = $("cycle").value;
+  loading(`spending by ${name}`);
+  try {
+    if (!STATE_CYCLES.includes(Number(cycle))) {
+      return $("results").innerHTML = `<div class="card"><h2>${esc(name)} ${srcBadge("state")}</h2><p>State data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only. Pick one of those cycles above and search again.</p></div>`;
+    }
+    const data = await getStates(cycle);
+    const all = data.rows.filter(r => r.st === st && r.id === id);
+    const pays = all.filter(r => !stSkip(r)).sort((a, b) => (b.amt || 0) - (a.amt || 0));
+    const org = all[0]?.org || name, side = all[0]?.side;
+    const party = side === "dem" ? "Democratic" : side === "rep" ? "Republican" : "";
+    let html = `<div class="card">${printBar()}<h2>${esc(org)} ${srcBadge("state")}</h2>${printStamp()}
+      <p class="msg" style="margin:0">State campaign committee · ${esc(STATE_NAME[st] || st)}${party ? ` · ${party}` : ""} · ${cycle - 1}–${cycle} election cycle</p>`;
+    if (!pays.length) {
+      $("results").innerHTML = html + `<p>No payments to vendors found for this committee in ${cycle - 1}–${cycle}. Try the other cycle.</p>${stateNote(data, cycle)}</div>`;
+      return;
+    }
+    const total = pays.reduce((a, p) => a + (p.amt || 0), 0);
+    const vendors = sumBy(pays, p => vendorKey(p.name), p => p.amt);
+    const purposes = sumBy(pays.filter(p => (p.purpose || "").trim()), p => p.purpose.trim().toUpperCase().replace(/\s+/g, " "), p => p.amt);
+    html += `<div class="totals">
+        <div class="total state"><div>Paid to vendors and people</div><div class="num">${money(total)}</div></div>
+        <div class="total n"><div>Vendors and people paid</div><div class="num">${vendors.length.toLocaleString()}</div></div>
+        <div class="total n"><div>Payments</div><div class="num">${pays.length.toLocaleString()}</div></div>
+      </div>
+      <h3>Vendors the campaign paid</h3><div class="limited"><div class="scroll"><table><tr><th>Vendor or person</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      ${limitRows(vendors.map(v => `<tr><td>${vendorLink(v.sample.name)}${v.sample.city || v.sample.pst ? `<br><small class="msg">${esc([v.sample.city, v.sample.pst].filter(Boolean).join(", "))}</small>` : ""}</td>
+        <td><small class="msg">${esc(v.sample.purpose || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`), 25)}
+      </table></div>${showAllBtn(vendors.length, 25, "vendors")}</div>
+      ${purposes.length ? `<h3>What the money was for</h3><div class="limited"><div class="scroll"><table><tr><th>Purpose as filed</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      ${limitRows(purposes.map(g => `<tr><td>${esc(g.sample.purpose)}</td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 15)}
+      </table></div>${showAllBtn(purposes.length, 15, "purposes")}</div>
+      ${purposes.reduce((a, g) => a + g.total, 0) < total - 1 ? `<p class="note">${money(total - purposes.reduce((a, g) => a + g.total, 0))} of payments have no purpose listed.</p>` : ""}` : ""}
+      <h3>Individual payments</h3><div class="limited"><div class="scroll"><table><tr><th>Date</th><th>Paid to</th><th>Purpose</th><th class="amt">Amount</th></tr>
+      ${limitRows(pays.map(p => `<tr><td>${esc((p.date || "").slice(0, 10))}</td><td>${vendorLink(p.name)}${p.city || p.pst ? `<br><small class="msg">${esc([p.city, p.pst].filter(Boolean).join(", "))}</small>` : ""}</td>
+        <td><small class="msg">${esc(p.purpose || "")}</small></td><td class="amt">${money(p.amt)}</td></tr>`), 50)}
+      </table></div>${showAllBtn(pays.length, 50, "payments")}</div>
+      ${stateNote(data, cycle, `This page shows the campaign committee's own spending, as reported to ${esc(STATE_NAME[st] || st)}. Click a vendor to see everyone who paid them. Ads that outside groups ran for or against state candidates aren't included here.`)}
+      </div>`;
+    $("results").innerHTML = html;
+  } catch (err) { showError($("results"), err); }
+}
 
 // ---------- Candidate ----------
 async function showCandidate(id, name) {
@@ -944,7 +1034,7 @@ const printStamp = () => `<p class="print-only note">Printed ${new Date().toLoca
 const limitRows = (rowsHtml, limit) => rowsHtml.map((r, i) => i < limit ? r : r.replace(/^<tr/, '<tr class="more"')).join("");
 const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary showall" data-showall>Show all ${n.toLocaleString()} ${what}</button>` : "";
 // The sections a one-page summary keeps (by heading), and how many rows of each list
-const SUMMARY_KEEP = /^(Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top 25 vendors|Who paid vendors the most)/;
+const SUMMARY_KEEP = /^(Vendors the campaign paid|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top 25 vendors|Who paid vendors the most)/;
 const SUMMARY_ROWS = [10, 5];   // the page's first list keeps 10 rows, later lists 5
 const SUMMARY_ROWS_FOR = [[/^Who paid them/, 50]];   // lists that keep more rows than that
 function printSummary() {
@@ -1124,13 +1214,15 @@ async function showVendor(q) {
       for (const p of active) {
         const d = String(p.why ?? p.desc ?? "").trim();   // "why" is the purpose without the city, where the city is added to desc
         if (!d) continue;
-        const m = purposes.get(p.gid) || new Map();
-        m.set(d, (m.get(d) || 0) + Math.abs(p.amt || 0));
+        const m = purposes.get(p.gid) || new Map(), k = d.toUpperCase().replace(/\s+/g, " ");   // same words in different capitals count once
+        const e = m.get(k) || { text: d, total: 0 };
+        e.total += Math.abs(p.amt || 0);
+        m.set(k, e);
         purposes.set(p.gid, m);
       }
       const short = s => s.length > 70 ? s.slice(0, 68) + "…" : s;
       const purposeCell = gid => {
-        const list = [...(purposes.get(gid) || new Map()).entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+        const list = [...(purposes.get(gid) || new Map()).values()].sort((a, b) => b.total - a.total).map(x => x.text);
         if (!list.length) return `<small class="msg">not given</small>`;
         return `<small title="${esc(list.slice(0, 10).join(" · "))}">${list.slice(0, 2).map(d => esc(short(d))).join("<br>")}</small>${list.length > 2 ? `<br><small class="msg">and ${list.length - 2} other purpose${list.length === 3 ? "" : "s"}</small>` : ""}`;
       };
@@ -1973,7 +2065,8 @@ function restore() {
     setMode(view);
     $("picks").innerHTML = "";
     const id = p.get("id"), name = p.get("name") || p.get("id");
-    if (view === "candidate" && id) { $("q").value = name; showCandidate(id, name); }
+    if (view === "candidate" && p.get("st") && p.get("sid")) { $("q").value = name || ""; showStateCandidate(p.get("st"), p.get("sid"), name || p.get("sid")); }
+    else if (view === "candidate" && id) { $("q").value = name; showCandidate(id, name); }
     else if (view === "group" && id) { $("q").value = name; showGroup(id, name); }
     else if (view === "vendor" && p.get("q")) { $("q").value = p.get("q"); showVendor(p.get("q")); }
     else if (view === "top") showTop();
