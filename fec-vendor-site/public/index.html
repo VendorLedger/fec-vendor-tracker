@@ -76,6 +76,15 @@
   .toolbar { float: right; display: flex; gap: 8px; margin-left: 12px; }
   .toolbar button { padding: 6px 12px; font-size: 14px; }
   .csv-only { display: none !important; }
+  /* "Where the money went" bar on group pages */
+  .flowbar { display: flex; height: 26px; border-radius: 6px; overflow: hidden; margin: 8px 0 6px; background: #eee; }
+  .flowbar > div { height: 100%; }
+  .flow-pol { background: #2e8b57; } .flow-fund { background: #e08a1e; } .flow-else { background: #9aa3ad; }
+  .flowkey { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; }
+  .flowkey i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .signs { margin: 10px 0 4px; padding: 10px 14px; border-radius: 8px; background: #fff6e8; border: 1px solid #f0d3a6; font-size: 14px; }
+  .signs.none { background: #eef7f1; border-color: #b9dcc6; }
+  .signs ul { margin: 6px 0 0; padding-left: 20px; }
   .toolbar { flex-wrap: wrap; justify-content: flex-end; }
   .toolbar .linkbox { flex-basis: 100%; font-size: 13px; padding: 6px 8px; }
   .print-only { display: none; }
@@ -456,11 +465,18 @@ async function showGroup(id, name) {
   $("picks").innerHTML = "";
   loading(`payments by ${name}`);
   try {
-    const [ie, other] = await Promise.all([
+    const [ie, other, allTotals, cmteInfo] = await Promise.all([
       fecAll("/schedules/schedule_e/", { committee_id: id, cycle, ...ieParams(cycle) }),
       fecAll("/schedules/schedule_b/", { committee_id: id, two_year_transaction_period: cycle, sort: "-disbursement_amount" }),
+      fec(`/committee/${id}/totals/`, { per_page: 20, sort: "-cycle" }).then(d => d.results).catch(() => null),
+      fec(`/committee/${id}/`, {}).then(d => d.results?.[0]).catch(() => null),
     ]);
     const ieRaw = ie.rows.length;
+    if (name === id && cmteInfo?.name) {
+      name = cmteInfo.name;
+      const u = new URL(location.href); u.searchParams.set("name", name);
+      try { history.replaceState(null, "", u.pathname + u.search); } catch (e) { /* opened as a file */ }
+    }
     ie.rows = applyMemos(ie.rows, "expenditure_amount", "payee_name");
     const otherItems = applyMemos(other.rows, "disbursement_amount", "recipient_name");
     const ieVendors = sumBy(ie.rows, r => r.payee_name, r => r.expenditure_amount);
@@ -472,6 +488,7 @@ async function showGroup(id, name) {
         <div class="total n"><div>Spent on ads & outreach about candidates</div><div class="num">${money(ieSum)}</div></div>
         <div class="total n"><div>All other payments</div><div class="num">${money(otherSum)}</div></div>
       </div>`;
+    html += moneyFlow(allTotals, cmteInfo, cycle, otherItems, other.rows.length < other.total);
     html += topFive(ie.rows, otherItems, ie.rows.length < ie.total || other.rows.length < other.total);
     html += `<h3>Paid for ads & outreach about candidates</h3>`;
     html += ie.rows.length
@@ -488,6 +505,101 @@ async function showGroup(id, name) {
     $("results").innerHTML = html + `</div>`;
     appendOrgReports(cycle, r => r.committee_id === id, r => r.committee_id === id);
   } catch (err) { showError($("results"), err); }
+}
+
+// ---------- Where the money went (PACs and super PACs) ----------
+// Splits a PAC's spending into three parts: political work, fundraising, and everything else.
+// Gifts to candidates and committees and ads about candidates come from the FEC's totals. Operating payments
+// (report lines 21 and 29) are sorted one by one from their descriptions and payees. Money moved to a PAC's own
+// affiliates, refunds to donors and loan repayments are left out, since they aren't spending.
+const FLOW_TYPES = ["N", "Q", "O", "U", "V", "W"];
+const FLOW_FUND = /FUND ?-?RAIS|TELEMARKET|TELEFUND|TELE-?FUND|DONOR|\bLIST (RENT|ACQ|EXCH|MANAG|BROKER)|LIST RENTAL|CAGING|SOLICIT|PROSPECT|DIRECT RESPONSE|CONTRIBUTION PROCESS|PAYMENT PROCESS|DONATION PROCESS|MERCHANT|PROCESSING FEE|TRANSACTION FEE|CREDIT CARD (FEE|PROCESS)|ACQUISITION|RECURRING|MEMBERSHIP RECRUIT|RESPONSE DEVICE|LETTERSHOP|DONATION PLATFORM|LIST SERVICE/i;
+const FLOW_FUND_PAYEE = /\b(ACTBLUE|WINRED|ANEDOT|STRIPE|AUTHORIZE\.?NET|PAYPAL|DONORBOX|NGP VAN)\b/i;
+const FLOW_POL = /CANVASS|FIELD|VOTER|\bGOTV\b|GET.OUT.THE.VOTE|ORGANIZ|REGISTRATION|PHONE ?BANK|DOOR.?KNOCK|PERSUASION|ADVERTIS|MEDIA (BUY|PLACEMENT|PRODUCTION)|\bAD (BUY|PRODUCTION|PLACEMENT)|TELEVISION|\bTV\b|RADIO|\bPOLL(ING|S)?\b|SURVEY|RESEARCH|LITERATURE|YARD SIGN|TURNOUT|BALLOT|CONTRIBUTION TO|DONATION TO|STATE CANDIDATE|LOCAL CANDIDATE|NON-?FEDERAL CANDIDATE|ISSUE ADVOCACY|PETITION|POLITICAL CONTRIBUTION|CAMPAIGN CONTRIBUTION/i;
+const FLOW_MAIL = /DIRECT MAIL|POSTAGE|MAILING|MAIL HOUSE|PRINTING|\bE-?MAIL|DATA (PROCESS|ENTRY|SERVICE|MANAGE)|DIGITAL|ONLINE|\bSMS\b|TEXT MESSAG|PEER.TO.PEER/i;
+const FLOW_STAFF = /SALAR|PAYROLL|WAGE|BENEFIT|HEALTH INS|PAYROLL TAX|STIPEND/i;
+const FLOW_CONSULT = /CONSULT|STRATEG|MANAGEMENT|ADMINISTRAT|RETAINER|PROFESSIONAL SERVICE/i;
+const FLOW_LEGAL = /LEGAL|ATTORNEY|LAW FIRM|COMPLIANCE|ACCOUNTING|AUDIT|BOOKKEEP|TREASURER/i;
+function flowBucket(r) {
+  const d = `${r.disbursement_description || ""} ${r.disbursement_purpose_category === "FUNDRAISING" ? "FUNDRAISING" : ""}`;
+  if (FLOW_FUND.test(d) || FLOW_FUND_PAYEE.test(r.recipient_name || "")) return "fund";
+  if (FLOW_POL.test(d) || ["ADVERTISING", "POLLING"].includes(r.disbursement_purpose_category)) return "pol";
+  if (FLOW_MAIL.test(d)) return "mail";
+  if (FLOW_STAFF.test(d)) return "staff";
+  if (FLOW_CONSULT.test(d)) return "consult";
+  if (FLOW_LEGAL.test(d)) return "legal";
+  return "other";
+}
+const FLOW_ELSE = { mail: "Mail, email, texting, digital and data work (purpose not stated: could be fundraising or voter outreach)", staff: "Staff pay and benefits", consult: "Consultants and management (purpose not stated)", legal: "Lawyers, accountants and compliance", other: "Office, travel, fees and other costs", rest: "Smaller payments not listed one by one" };
+// The share of a cycle's spending that went straight to candidates, committees and ads (used for past cycles)
+function flowBase(t) {
+  const out = (t.transfers_to_affiliated_committee || 0) + (t.contribution_refunds || 0) + (t.loan_repayments_made || 0);
+  return Math.max(0, (t.disbursements || 0) - out);
+}
+const directPol = t => (t.fed_candidate_committee_contributions || 0) + (t.independent_expenditures || 0) + (t.coordinated_expenditures_by_party_committee || 0);
+function moneyFlow(allTotals, info, cycle, items, partial) {
+  const t = allTotals?.find(x => Number(x.cycle) === Number(cycle));
+  if (!t || !FLOW_TYPES.includes(t.committee_type || info?.committee_type)) return "";
+  const base = flowBase(t);
+  if (base < 1000) return "";
+  const pct = n => base ? Math.round(100 * n / base) : 0;
+  // Sort the listed operating payments
+  const b = { pol: 0, fund: 0, mail: 0, staff: 0, consult: 0, legal: 0, other: 0 };
+  const ops = items.filter(r => /^(21|29)/.test(r.line_number || "") && (r.disbursement_amount || 0) > 0);
+  for (const r of ops) b[flowBucket(r)] += r.disbursement_amount;
+  const listed = Object.values(b).reduce((a, x) => a + x, 0);
+  const direct = directPol(t);
+  b.rest = Math.max(0, base - direct - listed);
+  const pol = direct + b.pol, fund = b.fund, other = b.mail + b.staff + b.consult + b.legal + b.other + b.rest;
+  const total = pol + fund + other || 1;
+  const w = n => (100 * n / total).toFixed(1) + "%";
+  const P = n => Math.round(100 * n / total);
+
+  // Payments to people or firms sharing the treasurer's last name
+  const tn = (info?.treasurer_name || "").split(",")[0].trim().toUpperCase();
+  const insiders = tn.length >= 4 ? ops.filter(r => new RegExp(`\\b${tn.replace(/[^A-Z]/g, "")}\\b`).test((r.recipient_name || "").toUpperCase())) : [];
+  const insiderSum = insiders.reduce((a, r) => a + r.disbursement_amount, 0);
+  const small = t.individual_contributions ? (t.individual_unitemized_contributions || 0) / t.individual_contributions : 0;
+  // Past cycles: only direct giving and ads can be counted from totals
+  const past = (allTotals || []).filter(x => Number(x.cycle) < Number(cycle) && flowBase(x) >= 50000)
+    .map(x => ({ cycle: x.cycle, share: directPol(x) / flowBase(x), spent: flowBase(x) }));
+  const lowPast = past.filter(x => x.share < 0.2);
+
+  const signs = [];
+  if (total >= 50000) {
+    if (P(pol) < 20) signs.push(`<b>Little went to political work:</b> only ${P(pol)}% of spending (${money(pol)}) went to candidates, committees, ads or voter outreach.`);
+    if (P(fund) >= 50) signs.push(`<b>Most went to fundraising:</b> ${P(fund)}% (${money(fund)}) paid for raising more money, such as telemarketing, donor mail, list rental and payment processing.`);
+    if (small >= 0.7 && P(fund) >= 35) signs.push(`<b>Small donors, heavy fundraising:</b> ${Math.round(100 * small)}% of its money from individuals came in gifts under $200, while ${P(fund)}% of spending went to fundraising. Scam PACs often show this pattern, raising small, repeated gifts and spending them on more appeals.`);
+    if (insiderSum >= 0.1 * total) signs.push(`<b>Payments to names matching the treasurer:</b> ${money(insiderSum)} (${P(insiderSum)}%) went to ${listJoin([...new Set(insiders.map(r => esc(r.recipient_name)))].slice(0, 4))}, which share the treasurer's last name (${esc(info.treasurer_name)}). This may be a coincidence; check the filings.`);
+    if (P(pol) < 20 && lowPast.length) signs.push(`<b>Same in earlier cycles:</b> in ${listJoin(lowPast.map(x => `${x.cycle - 1}–${x.cycle} (${Math.round(100 * x.share)}%)`))}, little went directly to candidates, committees or ads. (Older cycles count only direct gifts and ads, not voter outreach.)`);
+  }
+  const rows = [
+    ["pol", "To political work", pol, [["Gifts to candidates and committees", t.fed_candidate_committee_contributions || 0], ["Independent ads and outreach about candidates", t.independent_expenditures || 0], ["Coordinated spending", t.coordinated_expenditures_by_party_committee || 0], ["Ads, voter contact, field, polling and research (from payment descriptions)", b.pol]]],
+    ["fund", "To fundraising", fund, [["Telemarketing, donor mail, list rental, payment processing and other fundraising", b.fund]]],
+    ["else", "Everything else", other, Object.keys(FLOW_ELSE).map(k => [FLOW_ELSE[k], b[k]])],
+  ];
+  return `<h3>Where the money went</h3>
+    <p class="note">${money(total)} spent in ${cycle - 1}–${cycle}, not counting money moved to its own affiliates, refunds to donors or loan repayments.</p>
+    <div class="flowbar" role="img" aria-label="${P(pol)}% to political work, ${P(fund)}% to fundraising, ${P(other)}% everything else">
+      <div class="flow-pol" style="width:${w(pol)}" title="To political work: ${money(pol)}"></div><div class="flow-fund" style="width:${w(fund)}" title="To fundraising: ${money(fund)}"></div><div class="flow-else" style="width:${w(other)}" title="Everything else: ${money(other)}"></div></div>
+    <div class="flowkey"><span><i class="flow-pol"></i>To political work <b>${P(pol)}%</b> (${money(pol)})</span><span><i class="flow-fund"></i>To fundraising <b>${P(fund)}%</b> (${money(fund)})</span><span><i class="flow-else"></i>Everything else <b>${P(other)}%</b> (${money(other)})</span></div>
+    ${total < 50000 ? "" : signs.length ? `<div class="signs"><b>Warning signs</b> <span class="msg">(things worth a closer look, not proof of wrongdoing)</span><ul>${signs.map(x => `<li>${x}</li>`).join("")}</ul></div>`
+      : `<div class="signs none"><b>No warning signs found</b> by these checks. ${P(pol)}% of spending went to political work.</div>`}
+    <details><summary class="msg" style="cursor:pointer;margin-top:8px">How this is worked out</summary>
+      <table><tr><th>Part</th><th class="amt">Amount</th><th class="amt">Share</th></tr>
+      ${rows.map(([k, label, amt, parts]) => `<tr><td><b>${label}</b></td><td class="amt"><b>${money(amt)}</b></td><td class="amt"><b>${P(amt)}%</b></td></tr>
+        ${parts.filter(x => x[1]).map(([l, a]) => `<tr><td style="padding-left:22px"><small>${l}</small></td><td class="amt"><small>${money(a)}</small></td><td class="amt"><small class="msg">${P(a)}%</small></td></tr>`).join("")}`).join("")}
+      ${past.length ? `<tr><td colspan="3"><small class="msg">Earlier cycles, share sent straight to candidates, committees and ads: ${past.map(x => `${x.cycle - 1}–${x.cycle} ${Math.round(100 * x.share)}% of ${money(x.spent)}`).join(" · ")}</small></td></tr>` : ""}
+      </table>
+      <p class="note">Gifts and ads come from the FEC's totals for this committee. Other payments are sorted by their stated purpose and payee:
+      fundraising means things like telemarketing, donor mail, list rental, donor "acquisition" and payment processing (ActBlue, WinRed and similar fees);
+      political work means ads, canvassing, field staff, voter registration and contact, polling and research.
+      Some purposes are vague (for example "consulting", "postage" or "digital services"), so they stay in "everything else" rather than being guessed. For a group with warning signs, check what its mail and digital payments were for.
+      Ads that mostly ask for donations are sometimes described just as "advertising", which counts as political work here, so a PAC's fundraising share can be understated.
+      ${partial ? "Only the largest payments were loaded one by one; the rest are counted under smaller payments. " : ""}
+      Payments under $200 aren't listed one by one in FEC reports.
+      Gifts under $200 made up ${Math.round(100 * small)}% of what individuals gave.</p>
+    </details>`;
 }
 
 // ---------- 2028 Democrats ----------
