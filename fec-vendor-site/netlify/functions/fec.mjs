@@ -52,7 +52,9 @@ export default async (req) => {
   params.delete("api_key");
   params.sort(); // same search in a different order still reuses the saved answer
   const seconds = keepFor(params);
-  const name = `${path}?${params}`;
+  // Storage names can't start with "/" or be very long, so each lookup is saved under a short code made from it
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${path}?${params}`));
+  const name = "v1-" + [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
 
   // 1. A saved copy that's still fresh: no FEC lookup at all
   let store = null, saved = null, note = "";
@@ -61,7 +63,7 @@ export default async (req) => {
     saved = await store.getWithMetadata(name, { type: "text" });
     if (saved && Date.now() - (saved.metadata?.at || 0) < seconds * 1000) return answer(saved.data, 200, seconds, "fresh", "read");
     note = saved ? "old" : "none";
-  } catch (e) { store = null; saved = null; note = "read-error " + (e?.name || "Error"); }   // storage trouble never stops a search
+  } catch (e) { store = null; saved = null; note = "read-error " + String(e?.message || e).slice(0, 120); }   // storage trouble never stops a search
 
   // 2. Ask the FEC
   let res = null, body = "";
@@ -72,7 +74,7 @@ export default async (req) => {
   if (res && res.ok) {
     if (store) {
       try { await store.set(name, body, { metadata: { at: Date.now() } }); note += ", saved"; }
-      catch (e) { note += ", save-error " + (e?.name || "Error"); }
+      catch (e) { note += ", save-error " + String(e?.message || e).slice(0, 120); }
     }
     return answer(body, 200, seconds, "", note);
   }
