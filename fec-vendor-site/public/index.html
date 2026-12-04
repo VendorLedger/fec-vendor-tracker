@@ -1717,7 +1717,7 @@ async function showVendor(q) {
           <div class="total n"><div>Total received</div><div class="num">${money(total)}</div></div>
           ${kinds.map(k => `<div class="total ${k === "irs" || k === "npo" || k === "state" ? k : "n"}"><div>${KIND[k].col}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}</div><div class="num">${money(byKind(k))}</div></div>`).join("")}
         </div>
-        ${showSrc ? `<p class="note">Reported in: ${srcs.map(x => `${srcBadge(x)} <b>${money(srcSum(x))}</b>`).join(" · ")}</p>` : ""}`;
+        ${showSrc ? `<p class="note">Reported in: ${srcs.map(x => `${srcBadge(x)} <b>${money(bySrc(x))}</b>`).join(" · ")}</p>` : ""}`;
       if (!fecPending()) {
         const by = sumBy(active, p => p.gid, p => p.amt), top = by[0];
         html = html.replace(`<div class="totals">`, lede([
