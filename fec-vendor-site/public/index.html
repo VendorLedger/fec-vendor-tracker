@@ -157,7 +157,9 @@ if (SIGN_IN) {
   h3 { font-size: 17px; margin: 24px 0 2px; }
   a { color: var(--accent); }
   .toolbar { float: right; display: flex; gap: 8px; margin-left: 12px; }
-  .backbtn { font-size: 15px; margin-bottom: 6px; }
+  .lookup { margin: 12px 0; padding: 10px 12px; border: 1px solid #d8dde6; border-radius: 8px; background: #f8fafc; line-height: 1.6; }
+.lookup .checked { margin: 4px 0; }
+.backbtn { font-size: 15px; margin-bottom: 6px; }
   .findpaid { display: flex; gap: 8px; margin: 10px 0 6px; max-width: 520px; }
   .findpaid input { flex: 1; padding: 8px 10px; font-size: 15px; border: 1px solid #c9ced6; border-radius: 8px; }
   .findpaid button { padding: 6px 14px; font-size: 15px; }
@@ -1749,6 +1751,50 @@ document.addEventListener("click", e => {
 // ---------- Vendor or person ----------
 // The current vendor results, so ticking a spelling can recount them without searching again
 let vendorView = null, vendorSearchNo = 0;
+// ---------- About this vendor ----------
+// Payment records don't say who owns a firm or what its website is, but they do give its city and state. The box on a
+// vendor page shows where the vendor is most often listed and links to search for it elsewhere: the web, and the business
+// registry of that state (through OpenCorporates, which gathers state registries). Vendors someone has checked by hand
+// can be listed in vendor-info.json (see that file) and their website and principals are shown here.
+const vendorInfoP = fetch("vendor-info.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : {}).then(d => {
+  const m = new Map();
+  for (const [name, v] of Object.entries(d.vendors || {})) m.set(vendorMatchKey(name), { name, ...v });
+  return m;
+}).catch(() => new Map());
+let vendorInfo = new Map();
+vendorInfoP.then(m => { vendorInfo = m; });
+const US_STATES = new Set("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" "));
+const placeOf = p => {
+  const r = p.r || {};
+  const city = String(p.city ?? r.recipient_city ?? r.payee_city ?? "").trim().replace(/\s+/g, " ");
+  const st = String(p.pst ?? r.recipient_state ?? r.payee_state ?? "").trim().toUpperCase();
+  return city && st ? `${city.toUpperCase()}, ${st}` : "";
+};
+function vendorLookup(active) {
+  if (!active.length) return "";
+  const name = sumBy(active, p => p.name, p => Math.abs(p.amt || 0))[0].key;   // the spelling with the most money
+  const places = sumBy(active.filter(placeOf), placeOf, p => Math.abs(p.amt || 0)).slice(0, 3);
+  const top = places[0], st = top?.key.split(", ").pop();
+  const titleCase = s => s.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
+  const placeText = x => `${esc(titleCase(x.key.split(", ")[0]))}, ${esc(x.key.split(", ")[1])}`;
+  const q = encodeURIComponent, cityWord = top ? titleCase(top.key.split(", ")[0]) : "";
+  const inState = st && US_STATES.has(st);
+  const links = [
+    `<a href="https://www.google.com/search?q=${q(`"${name}" ${cityWord} ${st || ""}`.trim())}" target="_blank" rel="noopener noreferrer">Search the web</a>`,
+    `<a href="https://opencorporates.com/companies?q=${q(name)}${inState ? `&jurisdiction_code=us_${st.toLowerCase()}` : ""}" target="_blank" rel="noopener noreferrer">Company records${inState ? ` (${esc(STATE_NAME[st] || st)})` : ""}</a>`,
+  ];
+  const checked = [...new Set(active.map(p => p.name))].map(n => vendorInfo.get(vendorMatchKey(n))).find(Boolean);
+  return `<div class="lookup">
+    <h3 style="margin:0 0 4px">About this vendor</h3>
+    ${checked ? `<div class="checked"><span class="tag S">Checked</span> ${checked.website ? `<a href="${esc(/^https?:\/\//.test(checked.website) ? checked.website : "https://" + checked.website)}" target="_blank" rel="noopener noreferrer">${esc(checked.website.replace(/^https?:\/\//, ""))}</a>` : ""}
+      ${checked.principals?.length ? `<br>Principals: ${checked.principals.map(esc).join(", ")}` : ""}
+      ${checked.note ? `<br><small class="msg">${esc(checked.note)}</small>` : ""}
+      ${checked.checked ? `<br><small class="msg">Checked ${esc(checked.checked)}${checked.source ? ` · source: ${esc(checked.source)}` : ""}</small>` : ""}</div>` : ""}
+    ${places.length ? `<div>Based in <b>${placeText(top)}</b>${places.length > 1 ? `<small class="msg"> · also listed in ${places.slice(1).map(placeText).join(", ")}</small>` : ""}</div>` : ""}
+    <div class="no-print">${links.join(" · ")}</div>
+    <small class="msg no-print">Check the city matches.</small>
+  </div>`;
+}
 document.addEventListener("change", e => {
   const box = e.target.closest("[data-spelling]");
   if (box && vendorView) { vendorView.toggle(box.dataset.spelling, box.checked); vendorView.redraw(); }
@@ -1826,12 +1872,12 @@ async function showVendor(q) {
       const irsLeftOut = irsMatch.filter(irsSkip);
       const irsLean2 = { dem: "DEM", rep: "REP" };
       const { keep: irsPay, dup: irsDup } = irsOverlap(irsMatch.filter(p => !irsSkip(p)).map(p => ({
-        r: {}, kind: "irs", src: "irs", how: "527 group spending", amt: p.amt, gid: "irs:" + p.ein, gname: p.org, party: irsLean2[p.side],
+        r: {}, kind: "irs", src: "irs", how: "527 group spending", amt: p.amt, gid: "irs:" + p.ein, gname: p.org, party: irsLean2[p.side], city: p.city, pst: p.st,
         name: p.name, date: p.date, why: p.purpose, desc: [p.purpose, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), fecPay);
       // Nonprofits' top contractors (Form 990): yearly totals
       const npoMatch = npoInfo ? npoInfo.rows.filter(p => keys.some(k => mk(p.name).includes(k))) : [];
       const { keep: npoPay, cut: npoCut } = npoOverlap(npoMatch.map(p => ({
-        r: {}, kind: "npo", src: "npo", how: "Top contractor, yearly total", amt: p.amt, gid: "npo:" + p.ein, gname: p.org, party: irsLean2[p.side],
+        r: {}, kind: "npo", src: "npo", how: "Top contractor, yearly total", amt: p.amt, gid: "npo:" + p.ein, gname: p.org, party: irsLean2[p.side], city: p.city, pst: p.st,
         name: p.name, date: p.end, why: p.what, desc: [p.what, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · "), sub: p.sub })), fecPay);
       // Nonprofit staff pay: the amount is what this group paid the person; pay from related groups is shown, not added
       const staffMatch = staffInfo ? staffInfo.rows.filter(p => spellings.some(sp => nameHasWords(sp, p.name))) : [];
@@ -1843,12 +1889,13 @@ async function showVendor(q) {
       // State committees' payments (see STATES)
       const stMatch = stInfo ? stInfo.rows.filter(p => keys.some(k => mk(p.name).includes(k)) && !stSkip(p)) : [];
       const { keep: stPay, dup: stDup } = irsOverlap(stMatch.map(p => ({
-        r: {}, kind: "state", src: "state", how: "State campaign spending", amt: p.amt, gid: `st:${p.st}:${p.id}`, gname: p.org, party: irsLean2[p.side],
+        r: {}, kind: "state", src: "state", how: "State campaign spending", amt: p.amt, gid: `st:${p.st}:${p.id}`, gname: p.org, party: irsLean2[p.side], city: p.city, pst: p.pst,
         sub: `${STATE_NAME[p.st]} ${STATE_KIND[p.kind]}`, name: p.name, date: p.date,
         why: p.purpose, desc: [p.purpose, [p.city, p.pst].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), [...fecPay, ...irsPay]);   // some groups report the same payment to a state and to the FEC or IRS
       const pay = [...fecPay, ...irsPay, ...npoPay, ...staffPay, ...stPay].sort((a, b) => (b.amt || 0) - (a.amt || 0));
       return { ie, other, sf, fake, pay, irsLeftOut, irsDup, npoCut, staffMatch, stPay, stDup };
     };
+    await vendorInfoP;
     let cur = compute();
     const searchNo = ++vendorSearchNo;
     const showSrc = who.irs || who.npo || who.state;
@@ -1934,6 +1981,7 @@ async function showVendor(q) {
         ${limitRows(payers.map(g => `<tr><td>${payerLink(g.key, g.sample.gname || g.key, showSrc)}${partyTag(g.sample.party)}</td>
           <td><small class="msg">${kindLabel(g.sample.kind, showSrc)}</small></td><td>${purposeCell(g.key)}</td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 30)}
         </table></div>${showAllBtn(payers.length, 30, "payers")}</div>`;
+      html += vendorLookup(active);
       html += `<h3>Individual payments</h3>
         <div class="limited"><div class="scroll"><table><tr><th>Date</th>${showSrc ? "<th>Source</th>" : ""}<th>Paid by</th><th>Paid to / for</th><th>Type</th><th class="amt">Amount</th></tr>
         ${limitRows(active.map(p => `<tr>
