@@ -267,6 +267,7 @@ if (SIGN_IN) {
       </div>
       <div class="tabrow" role="group" aria-labelledby="browseLbl"><b class="tablbl" id="browseLbl">Or browse:</b>
         <label><input type="radio" name="mode" value="top"><span><i class="ico" aria-hidden="true">★</i>Top vendors</span></label>
+        <label><input type="radio" name="mode" value="bystate"><span>Top by state</span></label>
         <label><input type="radio" name="mode" value="dems28"><span>2028 Presidential: Democrats</span></label>
       </div>
     </div>
@@ -290,6 +291,7 @@ if (SIGN_IN) {
         <label title="Nonprofits that did political activity (such as 501(c)(4) groups and unions): their top paid contractors from IRS Form 990"><input type="checkbox" id="whoNpo" checked> Nonprofits <span class="src npo">990</span></label>
         <label title="Candidates, parties and PACs in state and local races in Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Maine, Massachusetts, Michigan, Minnesota, Nevada, New Mexico, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin, from each state's own campaign finance reports (2023–2026)"><input type="checkbox" id="whoState" checked> State reports <span class="src state">State</span></label>
       </span>
+      <select id="stPick" hidden aria-label="State"></select>
       <select id="side" hidden>
         <option value="dem" selected>Democratic side only</option>
         <option value="rep">Republican side only</option>
@@ -299,6 +301,9 @@ if (SIGN_IN) {
       <button type="submit">Search</button>
       <button type="button" class="secondary" id="newSearch" data-newsearch hidden title="Clear this search and start a new one">↺ New search</button>
     </form>
+    <p class="note" id="byStateNote" style="margin:8px 0 0" hidden>The vendors paid the most for races in one state, and the committees that paid them the most.
+      Counts House and Senate campaigns, state parties, and outside groups' ads for or against that state's candidates <span class="src fec">FEC</span>,
+      plus state and local races in the 20 states with state data <span class="src state">State</span>. 2019–2020 cycle onward.</p>
     <p class="note" id="candNote" style="margin:8px 0 0">Searches all federal candidates <span class="src fec">FEC</span> and state and local candidates in the 20 states with state data <span class="src state">State</span>
       (2023–2024 and 2025–2026 cycles only). State candidates are found by their <b>campaign committee's name</b>, which doesn't always include the candidate's name
       (for example “Friends of Jane Doe” or “Georgians First”). Try the last name only, or the committee's name if you know it.</p>
@@ -382,14 +387,15 @@ const placeholders = {
 const mode = () => document.querySelector('input[name=mode]:checked').value;
 function setMode(m) {
   document.querySelector(`input[name=mode][value=${m}]`).checked = true;
-  const top = m === "top", pur = m === "purpose", noQ = top || m === "dems28";
-  $("q").hidden = noQ; $("q").required = !noQ && !pur; $("side").hidden = !(top || pur); $("who").hidden = !(top || pur || m === "vendor");
+  const bySt = m === "bystate", top = m === "top" || bySt, pur = m === "purpose", noQ = top || m === "dems28";
+  $("q").hidden = noQ; $("q").required = !noQ && !pur; $("side").hidden = !(top || pur); $("who").hidden = !(m === "top" || pur || m === "vendor");
+  $("stPick").hidden = !bySt; $("byStateNote").hidden = !bySt;
   $("purposeNote").hidden = !pur;
   if (pur) loadPurposeGroups();
   $("q").placeholder = placeholders[m] || "";
   $("candNote").hidden = m !== "candidate";
   $("groupNote").hidden = m !== "group";
-  document.querySelector("#searchForm button[type=submit]").textContent = top ? "Show leaderboard" : m === "dems28" ? "Show list" : "Search";
+  document.querySelector("#searchForm button[type=submit]").textContent = bySt ? "Show state" : top ? "Show leaderboard" : m === "dems28" ? "Show list" : "Search";
 }
 // Clicking another tab starts fresh: the old search text and results are cleared (← Back still brings them back)
 $("tabs").addEventListener("change", () => {
@@ -537,7 +543,7 @@ const warmed = new Set();
 function warmUp() {
   const m = mode(), cycle = $("cycle").value, who = getWho();
   const want = m === "candidate" ? ["state"] : m === "group" ? ["irs"]
-    : m === "vendor" || m === "top" || m === "purpose" ? ["irs", "npo", "state"].filter(k => who[k]) : [];
+    : m === "bystate" ? ["state"] : m === "vendor" || m === "top" || m === "purpose" ? ["irs", "npo", "state"].filter(k => who[k]) : [];
   for (const k of want) {
     if (warmed.has(k + cycle)) continue;
     warmed.add(k + cycle);
@@ -556,6 +562,7 @@ $("searchForm").addEventListener("submit", async e => {
   $("results").innerHTML = "";
   if (mode() === "vendor") { $("picks").innerHTML = ""; return showVendor(q); }
   if (mode() === "top") { $("picks").innerHTML = ""; return showTop(); }
+  if (mode() === "bystate") { $("picks").innerHTML = ""; return showTop({ state: $("stPick").value }); }
   if (mode() === "purpose") { $("picks").innerHTML = ""; return q ? showPurpose(q) : showPurpose(null, pickedTopic); }
   if (mode() === "dems28") { $("picks").innerHTML = ""; return showDems28(); }
   $("picks").innerHTML = `<p class="msg">Searching…</p>`;
@@ -2412,6 +2419,20 @@ function irsOverlap(irsPays, fecPays) {
 // and works out each committee's side (Democratic, Republican or unknown).
 const STATES = ["AZ", "CA", "CO", "GA", "IL", "IN", "IA", "ME", "MA", "MI", "MN", "NV", "NM", "NC", "OH", "PA", "TX", "VA", "WA", "WI"];
 const STATE_NAME = { AZ: "Arizona", CA: "California", CO: "Colorado", GA: "Georgia", IL: "Illinois", IN: "Indiana", IA: "Iowa", ME: "Maine", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", NV: "Nevada", NM: "New Mexico", NC: "North Carolina", OH: "Ohio", PA: "Pennsylvania", TX: "Texas", VA: "Virginia", WA: "Washington", WI: "Wisconsin" };
+// Every state, for Top by state; the ones with their own state data are marked in the menu
+const ALL_STATE_NAME = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware",
+  DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky",
+  LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana",
+  NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio",
+  OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah",
+  VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming" };
+const ALL_STATES = Object.keys(ALL_STATE_NAME).sort((a, b) => ALL_STATE_NAME[a].localeCompare(ALL_STATE_NAME[b]));
+$("stPick").innerHTML = ALL_STATES.map(c => `<option value="${c}">${esc(ALL_STATE_NAME[c])}${STATES.includes(c) ? " (+ state races)" : ""}</option>`).join("");
+// Switching states from the results: the page stays where it is
+document.addEventListener("change", e => {
+  const sel = e.target.closest("[data-pstate]");
+  if (sel && ALL_STATE_NAME[sel.value]) { $("stPick").value = sel.value; showTop({ state: sel.value }); }
+});
 const STATE_KIND = { camp: "candidate campaign", party: "party committee", outside: "PAC or group" };
 const stateCache = {};
 function getStates(cycle) {
@@ -2589,8 +2610,16 @@ async function showPurpose(q, name) {
 
 // opts (Purpose search only): { q: the words searched, match: test for a purpose text, title }
 async function showTop(opts = {}) {
-  if (opts.match) remember("purpose", opts.topic ? { topic: opts.topic } : { q: opts.q }); else remember("top");
-  const cycle = $("cycle").value, who = getWho();
+  if (opts.match) remember("purpose", opts.topic ? { topic: opts.topic } : { q: opts.q });
+  else if (opts.state) remember("bystate", { state: opts.state });
+  else remember("top");
+  const cycle = $("cycle").value;
+  // Top by state: 527 groups and nonprofits can't be tied to a state (their reports only give the vendor's address)
+  const who = opts.state ? { camp: true, outside: true, party: true, irs: false, npo: false, state: STATES.includes(opts.state) } : getWho();
+  if (opts.state && Number(cycle) < 2020) {
+    $("results").innerHTML = `<div class="card"><p class="err">Top by state covers the 2019–2020 cycle onward. Pick a later cycle.</p></div>`;
+    return;
+  }
   // Every payment size, using the ready-made FEC file (2020 on). Older cycles are looked up live from the FEC,
   // which is only practical for payments of $100,000 or more.
   let min = 0;
@@ -2601,7 +2630,7 @@ async function showTop(opts = {}) {
   const maxPages = hasOwnKey() ? 200 : 3;
   // Ready-made FEC data for recent cycles, built from the FEC's bulk files: no FEC lookups needed
   // The default view (all payments, every box ticked) is built ahead of time: show that if it's up to date
-  if (!opts.match && !min && Object.values(who).every(Boolean) && $("source").value === "auto") {
+  if (!opts.match && !opts.state && !min && Object.values(who).every(Boolean) && $("source").value === "auto") {
     const board = await getBoard(cycle);
     const view = board?.views[$("side").value];   // "all", "dem" or "rep"; an older board without one is added up live
     if (view) { showBoard(view); return; }
@@ -2610,12 +2639,12 @@ async function showTop(opts = {}) {
   if (!pre?.s) min = 100000;
   const cacheKey = `${cycle}|${min}|${useNotices(cycle)}`;
   // Switching Purpose topics: the old results stay (dimmed) until the new ones are ready, so the page doesn't jump
-  const updating = !!(opts.match && $("results").querySelector(".card .totals"));
+  const updating = !!((opts.match || opts.state) && $("results").querySelector(".card .totals"));
   if (updating) {
     $("results").classList.add("updating");
     $("results").insertAdjacentHTML("beforeend", `<div hidden><p id="topStatus"></p><div id="topBar"></div></div>`);
     await new Promise(r => setTimeout(r, 20));   // let the dimming show before the adding up starts
-  } else $("results").innerHTML = `<div class="card"><h2>${opts.match ? `Purpose: ${esc(opts.title)}` : "Top vendors"}</h2>
+  } else $("results").innerHTML = `<div class="card"><h2>${opts.match ? `Purpose: ${esc(opts.title)}` : opts.state ? `Top by state: ${esc(ALL_STATE_NAME[opts.state] || opts.state)}` : "Top vendors"}</h2>
     <p class="msg" id="topStatus">Loading payments…</p><div class="progress"><div id="topBar" style="width:2%"></div></div>
     ${pre || hasOwnKey() ? "" : `<p class="err">You're using the practice key, so only a small sample will load. Add your own free API key under "Advanced options" above for the full leaderboard.</p>`}</div>`;
   try {
@@ -2766,13 +2795,13 @@ function fromTopFile(t, min, split = false) {
         expenditure_date: r[3], candidate_id: r[4], support_oppose_indicator: r[5], election_type: r[6],
         transaction_id: r[8], file_number: r[9], candidate_name: cand(r[4])[0], candidate_party: cand(r[4])[1] || null, expenditure_description: r[10] || "" }));
   const f = t.f.filter(r => r[2] >= min && r[4] !== "X").map(r => ({ committee_id: r[0], committee: cmte(r[0]), committee_name: cmte(r[0])?.name,
-    payee_name: r[1], expenditure_amount: r[2], expenditure_date: r[3], transaction_id: r[5], file_number: r[6] }));
+    payee_name: r[1], expenditure_amount: r[2], expenditure_date: r[3], transaction_id: r[5], file_number: r[6], candidate_id: r[7] || null }));
   const ec = t.ec.map(r => ({ committee_id: r[0], committee_name: r[1], payee_name: r[2], amount: r[3], disbursement_amount: r[4], disbursement_date: r[5] }));
   const cc = t.cc.map(r => ({ committee_id: r[0], committee_name: r[1], candidate_id: r[2], candidate_name: r[3], candidate_party: r[4] || null,
     transaction_amount: r[5], support_oppose_indicator: r[6], primary_general_indicator: r[7] }));
   const set = rows => ({ rows, total: rows.length });
   return {
-    data: { ie: set(ie), other: set(typed(OUTSIDE_TYPES)), ec, cc, fecAsOf: t.as_of },
+    data: { ie: set(ie), other: set(typed(OUTSIDE_TYPES)), ec, cc, fecAsOf: t.as_of, fecSt: t.st || null },
     camp: set(typed(["H", "S", "P"])),
     party: { b: set(typed(["X", "Y"])), f },
   };
@@ -2895,6 +2924,10 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     const party = data.party || { b: { rows: [], total: 0 }, f: [] };
     // The side picked: "dem", "rep", or null for both parties
     const want = side === "dem" || side === "rep" ? side : null, oneSide = !!want;
+    // Which state a payment belongs to (for Top by state): a House or Senate race's state from the candidate ID (H6FL06266 -> FL),
+    // or the state of the campaign or state party paying (national committees and other groups belong to none)
+    const cmSt = id => data.fecSt?.[id] || null;
+    const candSt = id => /^[HS]\d[A-Z]{2}/.test(id || "") ? id.slice(2, 4) : null;
     const sumAmt = rows => rows.reduce((a, r) => a + (r.disbursement_amount ?? r.expenditure_amount ?? 0), 0);
     const fake = [...ie.rows, ...other.rows, ...camp.rows, ...party.b.rows].filter(r => !isRegistered(r));
     const fakeSum = sumAmt(fake);
@@ -2928,7 +2961,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     const otherRows = bReal.filter(r => !isTransfer(r) && !isSelfPayment(r));
     const ecBig = ec.filter(r => (r.disbursement_amount || 0) >= min);
     const outsidePay = !who.outside ? [] : [
-      ...applyMemos(ieReal, "expenditure_amount", "payee_name").map(r => ({ name: r.payee_name, amt: r.expenditure_amount, pur: r.expenditure_description, gid: r.committee_id, gname: r.committee?.name, date: r.expenditure_date || r.dissemination_date })),
+      ...applyMemos(ieReal, "expenditure_amount", "payee_name").map(r => ({ name: r.payee_name, amt: r.expenditure_amount, pur: r.expenditure_description, gid: r.committee_id, gname: r.committee?.name, date: r.expenditure_date || r.dissemination_date, st: candSt(r.candidate_id) })),
       ...applyMemos(otherRows, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, pur: r.disbursement_description, gid: r.committee_id, gname: r.committee?.name, date: r.disbursement_date })),
       ...ecBig.map(r => ({ name: r.payee_name, amt: r.amount, gid: r.committee_id, gname: r.committee_name, date: r.disbursement_date })),
     ].filter(p => keepGroup(p.gid)).map(p => ({ ...p, kind: "outside" }));
@@ -2942,10 +2975,10 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
 
     const payments = [
       ...outsidePay,
-      ...applyMemos(campVendor, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, pur: r.disbursement_description, gid: r.committee_id, gname: r.committee?.name, kind: "camp", date: r.disbursement_date })),
-      ...applyMemos(partyVendor, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, pur: r.disbursement_description, gid: r.committee_id, gname: r.committee?.name, kind: "party", date: r.disbursement_date })),
-      ...applyMemos(partyF, "expenditure_amount", "payee_name").map(r => ({ name: r.payee_name, amt: r.expenditure_amount, gid: r.committee_id, gname: r.committee?.name || r.committee_name, kind: "party", date: r.expenditure_date })),
-      ...applyMemos(partyIE, "expenditure_amount", "payee_name").map(r => ({ name: r.payee_name, amt: r.expenditure_amount, pur: r.expenditure_description, gid: r.committee_id, gname: r.committee?.name, kind: "party", date: r.expenditure_date || r.dissemination_date })),
+      ...applyMemos(campVendor, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, pur: r.disbursement_description, gid: r.committee_id, gname: r.committee?.name, kind: "camp", date: r.disbursement_date, st: cmSt(r.committee_id) })),
+      ...applyMemos(partyVendor, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, pur: r.disbursement_description, gid: r.committee_id, gname: r.committee?.name, kind: "party", date: r.disbursement_date, st: cmSt(r.committee_id) })),
+      ...applyMemos(partyF, "expenditure_amount", "payee_name").map(r => ({ name: r.payee_name, amt: r.expenditure_amount, gid: r.committee_id, gname: r.committee?.name || r.committee_name, kind: "party", date: r.expenditure_date, st: candSt(r.candidate_id) || cmSt(r.committee_id) })),
+      ...applyMemos(partyIE, "expenditure_amount", "payee_name").map(r => ({ name: r.payee_name, amt: r.expenditure_amount, pur: r.expenditure_description, gid: r.committee_id, gname: r.committee?.name, kind: "party", date: r.expenditure_date || r.dissemination_date, st: candSt(r.candidate_id) || cmSt(r.committee_id) })),
     ].filter(p => p.name).map(p => ({ ...p, src: "fec" }));
 
     // ----- 527 groups (IRS) -----
@@ -2975,7 +3008,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     const stUnknownSum = stUnknown.reduce((a, p) => a + p.amt, 0);
     const stUnknownTop = sumBy(stUnknown, p => `${p.org} (${p.st})`, p => p.amt).slice(0, 5);
     const { keep: stKeep, dup: stDup } = irsOverlap(stBig.filter(p => !oneSide || p.side === want)
-      .map(p => ({ name: p.name, amt: p.amt, pur: p.purpose, gid: `st:${p.st}:${p.id}`, gname: `${p.org} (${p.st})`, kind: "state", src: "state", date: p.date })), payments.filter(p => p.src === "fec" || p.src === "irs"));
+      .map(p => ({ name: p.name, amt: p.amt, pur: p.purpose, gid: `st:${p.st}:${p.id}`, gname: `${p.org} (${p.st})`, kind: "state", src: "state", date: p.date, st: p.st })), payments.filter(p => p.src === "fec" || p.src === "irs"));
     for (const p of stKeep) payments.push(p);
 
     // Credit outside-group payments to their group family, so a group's PAC and its ad-running arm count together
@@ -2984,11 +3017,13 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     return { allPayments: payments, ie, other, ec, cc, camp, party, want, oneSide, sumAmt, fake, fakeSum, partySide, campReal, campVendor, campTransferSum, partyB, partyVendor, partyTransferSum, partyF, partyIE, ieReal, bReal, conduitSum, fam, leansFam, leans, keepGroup, memberSpend, famLabel, transferSum, otherRows, ecBig, outsidePay, unknownSum, ecUnknown, ecUnknownSum, ccRows, ccOrgs, irsBig, irsVendorRows, irsTransferSum, irsUnknown, irsUnknownSum, irsUnknownTop, irsKeep, irsDup, npoBig, npoUnknown, npoUnknownSum, npoUnknownTop, npoKeep, npoCut, stBig, stUnknown, stUnknownSum, stUnknownTop, stKeep, stDup };
   };
   const prepKey = [cycle, min, side, JSON.stringify(who), useNotices(cycle)].join("|");
-  const P = opts.match && prepCache.key === prepKey ? prepCache.val : prep();
-  if (opts.match) { prepCache.key = prepKey; prepCache.val = P; }
+  const filtered = !!(opts.match || opts.state);
+  const P = filtered && prepCache.key === prepKey ? prepCache.val : prep();
+  if (filtered) { prepCache.key = prepKey; prepCache.val = P; }
   const { ie, other, ec, cc, camp, party, want, oneSide, sumAmt, fake, fakeSum, partySide, campReal, campVendor, campTransferSum, partyB, partyVendor, partyTransferSum, partyF, partyIE, ieReal, bReal, conduitSum, fam, leansFam, leans, keepGroup, memberSpend, famLabel, transferSum, otherRows, ecBig, outsidePay, unknownSum, ecUnknown, ecUnknownSum, ccRows, ccOrgs, irsBig, irsVendorRows, irsTransferSum, irsUnknown, irsUnknownSum, irsUnknownTop, irsKeep, irsDup, npoBig, npoUnknown, npoUnknownSum, npoUnknownTop, npoKeep, npoCut, stBig, stUnknown, stUnknownSum, stUnknownTop, stKeep, stDup } = P;
   // Purpose search: keep only payments whose purpose matches (copies of FEC payments were already left out above, using every payment)
-  const payments = opts.match ? P.allPayments.filter(p => opts.match(p.pur)) : P.allPayments;
+  // Top by state: keep only payments tied to that state
+  const payments = filtered ? P.allPayments.filter(p => (!opts.match || opts.match(p.pur)) && (!opts.state || p.st === opts.state)) : P.allPayments;
   const vendors = new Map(), groups = new Map();
   for (const p of payments) {
     const k = mk(p.name), n = p.n ?? 1;
@@ -3024,7 +3059,9 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   // Words for the side picked, used in headings and notes
   const sw = { dem: { adj: "Democratic", pl: "Democrats", one: "a Democrat", other: "Republicans", parties: "DNC, DSCC and DCCC" },
                rep: { adj: "Republican", pl: "Republicans", one: "a Republican", other: "Democrats", parties: "RNC, NRSC and NRCC" } }[want] || {};
-  let html = `<div class="card">${printBar()}<h2>${opts.match ? `Purpose: ${esc(opts.title)}${oneSide ? ` (${sw.adj} side)` : ""}` : `Top vendors${oneSide ? `: ${sw.adj} side` : ""}`}</h2>${printStamp([...new Set(kinds.map(k => KIND[k].src))])}
+  const stName = opts.state ? ALL_STATE_NAME[opts.state] || opts.state : "";
+  let html = `<div class="card">${printBar()}<h2>${opts.match ? `Purpose: ${esc(opts.title)}${oneSide ? ` (${sw.adj} side)` : ""}` : opts.state ? `Top by state: ${esc(stName)}${oneSide ? ` (${sw.adj} side)` : ""}` : `Top vendors${oneSide ? `: ${sw.adj} side` : ""}`}</h2>${printStamp([...new Set(kinds.map(k => KIND[k].src))])}
+    ${opts.state ? `<p class="msg" style="margin:0 0 4px"><label class="ptopic no-print">State:<select data-pstate>${ALL_STATES.map(c => `<option value="${c}"${c === opts.state ? " selected" : ""}>${esc(ALL_STATE_NAME[c])}</option>`).join("")}</select></label></p>` : ""}
     ${opts.match ? `<p class="msg" style="margin:0 0 4px">${topicNames.length ? `<label class="ptopic no-print">Topic:<select data-ptopic>${opts.topic ? "" : `<option selected disabled>Your own words</option>`}${topicNames.map(n => `<option${n === opts.topic ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label> · ` : ""}Searches for: ${esc(purposeTerms(opts.q).map(t => t.toLowerCase()).join(", "))}</p>` : ""}
     <p class="msg" style="margin:0">${cycleLabel(cycle)} · ${esc(listJoin(kinds.map(k => shortName[k])))} · ${min ? `payments of ${money(min)}+` : "all payments"}${fecAsOf}</p>`;
   if (!vList.length) { $("results").innerHTML = html + `<p>No payments found.</p></div>`; return; }
@@ -3032,10 +3069,10 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     <div class="totals">
       <div class="total n"><div>Paid to ${vList.length.toLocaleString()} vendors</div><div class="num">${money(grand)}</div></div>
       <div class="total n"><div>Biggest vendor: ${esc(vList[0].name)}</div><div class="num">${money(vList[0].total)}</div></div>
-      <div class="total n"><div>Committees paying vendors${opts.match ? ` <button type="button" class="link no-print" data-jump="whoPaidH" style="font-size:13px">See which ↓</button>` : ""}</div><div class="num">${gList.length.toLocaleString()}</div></div>
+      <div class="total n"><div>Committees paying vendors${filtered ? ` <button type="button" class="link no-print" data-jump="whoPaidH" style="font-size:13px">See which ↓</button>` : ""}</div><div class="num">${gList.length.toLocaleString()}</div></div>
       <div class="total n"><div>Payments counted</div><div class="num">${payments.reduce((a, p) => a + (p.n ?? 1), 0).toLocaleString()}</div></div>
     </div>
-    ${opts.match && gList.length ? `<div class="pcallout no-print"><b>Who paid for it the most:</b> ${[15, 25, 50].map(n => `<button type="button" class="link" data-gtopn="${n}">Top ${n}</button>`).join(" · ")}</div>` : ""}
+    ${filtered && gList.length ? `<div class="pcallout no-print"><b>${opts.state ? `Top spenders in ${esc(stName)}:` : "Who paid for it the most:"}</b> ${[15, 25, 50].map(n => `<button type="button" class="link" data-gtopn="${n}">Top ${n}</button>`).join(" · ")}</div>` : ""}
     ${complete ? "" : `<p class="err">Partial results: loaded ${loadedN.toLocaleString()} of ${totalN.toLocaleString()} payments. ${hasOwnKey() ? "The FEC limits how many can be looked up at once." : "Add your own API key for the full list."}</p>`}
     <h3>Top vendors</h3>
     <p class="note">Show: ${[25, 50, 100].map(n => `<button type="button" class="link topn" data-topn="${n}" aria-pressed="${n === 25}">Top ${n}</button>`).join(" · ")}.
@@ -3055,12 +3092,13 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     <h3 class="csv-only">${vList.length > CSV_MAX ? `Top ${CSV_MAX.toLocaleString()} of ${vList.length.toLocaleString()}` : `All ${vList.length.toLocaleString()}`} vendors</h3>
     <table class="csv-only"><tr><th>Rank</th><th>Vendor</th><th>Payments</th><th>Biggest client</th>${multi ? kinds.map(k => `<th>${KIND[k].col}</th>`).join("") : ""}<th>Received</th></tr>
     ${vList.slice(0, CSV_MAX).map((v, i) => `<tr><td>${i + 1}</td><td>${esc(v.name)}</td><td>${v.count}</td><td>${esc([...v.groups.values()].sort((a, b) => b.total - a.total)[0]?.name || "")}</td>${multi ? kinds.map(k => `<td>${money(v.by[k])}</td>`).join("") : ""}<td>${money(v.total)}</td></tr>`).join("")}</table>
-    <h3${opts.match ? ` id="whoPaidH"` : ""}>Who paid vendors the most</h3>
-    ${opts.match ? `<p class="note no-print">Show: ${[15, 25, 50].map(n => `<button type="button" class="link topn" data-gtopn="${n}" aria-pressed="${n === 15}">Top ${n}</button>`).join(" · ")}</p>` : ""}
+    <h3${filtered ? ` id="whoPaidH"` : ""}>${opts.state ? `Top spenders in ${esc(stName)}` : "Who paid vendors the most"}</h3>
+    ${opts.state ? `<p class="note">Ranked by what each committee paid vendors for races in ${esc(stName)}. Money a committee gave to other committees isn't counted here, so each dollar is counted once, when it's spent.</p>` : ""}
+    ${filtered ? `<p class="note no-print">Show: ${[15, 25, 50].map(n => `<button type="button" class="link topn" data-gtopn="${n}" aria-pressed="${n === 15}">Top ${n}</button>`).join(" · ")}</p>` : ""}
     <div class="scroll"><table><tr><th></th><th>Committee</th><th class="amt">Vendors</th><th class="amt">Paid to vendors</th></tr>
-    ${gList.slice(0, opts.match ? 50 : 15).map((g, i) => `<tr${opts.match ? ` class="gprow" data-rank="${i + 1}"${i >= 15 ? " hidden" : ""}` : ""}><td class="rank">${i + 1}</td><td>${payerLink(g.id, g.name, showSrc)}${multi ? `<br><small class="msg">${KIND[g.kind].one}</small>` : ""}</td><td class="amt">${g.vendors.size}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
+    ${gList.slice(0, filtered ? 50 : 15).map((g, i) => `<tr${filtered ? ` class="gprow" data-rank="${i + 1}"${i >= 15 ? " hidden" : ""}` : ""}><td class="rank">${i + 1}</td><td>${payerLink(g.id, g.name, showSrc)}${multi ? `<br><small class="msg">${KIND[g.kind].one}</small>` : ""}</td><td class="amt">${g.vendors.size}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
     </table></div>
-    ${!who.outside || opts.match ? "" : `<h3>Organizations messaging their members${oneSide ? ` for ${sw.pl}` : ""}</h3>
+    ${!who.outside || filtered ? "" : `<h3>Organizations messaging their members${oneSide ? ` for ${sw.pl}` : ""}</h3>
     <p class="note">Communication costs: what corporations, unions and membership groups spent messaging their own members or employees
     ${oneSide ? `to support ${sw.pl} or oppose ${sw.other} in general elections` : "about candidates"}. All amounts, ${cycle - 1}–${cycle}.
     These reports don't name a vendor, so they aren't in the vendor rankings above.</p>
@@ -3070,6 +3108,13 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
         <td class="amt">${o.count}</td><td class="amt">${money(o.total)}</td></tr>`).join("")}</table></div>`
       : `<p class="msg">None reported this cycle.</p>`}`}
     <h3>About these numbers</h3>
+    ${opts.state ? `<p class="note"><b>What counts as spending in ${esc(stName)}:</b> payments by ${esc(stName)}'s House and Senate campaigns and its state and local party committees,
+    plus ads and outreach for or against ${esc(stName)}'s House and Senate candidates by outside groups and national parties (their independent expenditures and coordinated spending) <span class="src fec">FEC</span>${who.state ? `,
+    and every payment by candidates, parties and PACs in ${esc(stName)}'s state and local races <span class="src state">State</span>` : ""}.
+    ${who.state ? "" : `${esc(stName)} isn't one of the 20 states with state data yet, so its governor, legislature and local races aren't included. `}
+    Not included: presidential campaigns, and national parties' and outside groups' everyday costs (staff, rent, fundraising), which can't be tied to one state;
+    527 groups and nonprofits, whose reports give only the vendor's address; and issue ads, which don't say where they ran.
+    A vendor's total here is only what it was paid for ${esc(stName)} races, not everything it was paid.</p>` : ""}
     ${opts.match ? `<p class="note"><b>How Purpose search works:</b> a payment counts when the purpose written on the report contains one of the words, as a whole word or with a usual ending (<i>canvass</i> also finds canvassing; <i>meta</i> doesn't find metal).
     Reports describe the same work in different ways, and often vaguely (such as "consulting" or "media buy"), so some payments for this work are missed and a few that only mention a word are included. Check a vendor's payments before relying on a total.
     Not searched, because no purpose is listed: party coordinated spending, issue ads that mention a candidate, and Iowa and Nevada state payments.
@@ -3130,7 +3175,7 @@ function remember(view, extra = {}) {
     const w = getWho();
     p.set("who", Object.keys(WHO_BOX).filter(k => w[k]).join(","));
   }
-  if (view === "top" || view === "purpose") p.set("side", $("side").value);
+  if (view === "top" || view === "purpose" || view === "bystate") p.set("side", $("side").value);
   const url = `${location.pathname}?${p}`;
   if (url === location.pathname + location.search) return;
   try { if (restoring) history.replaceState(history.state, "", url); else history.pushState({ n: pageNo() + 1 }, "", url); } catch (e) { /* opened as a file: links can't change */ }
@@ -3139,7 +3184,7 @@ const setIf = (id, v) => { if (v != null && [...$(id).options].some(o => o.value
 // Opens the search saved in the web address, if there is one
 function restore() {
   const p = new URLSearchParams(location.search), view = p.get("view");
-  if (!["candidate", "group", "vendor", "purpose", "top", "dems28"].includes(view)) return false;
+  if (!["candidate", "group", "vendor", "purpose", "top", "bystate", "dems28"].includes(view)) return false;
   restoring = true;
   try {
     setIf("cycle", p.get("cycle"));
@@ -3159,6 +3204,7 @@ function restore() {
     else if (view === "purpose" && p.get("topic")) { $("q").value = ""; showPurpose(null, p.get("topic")); }
     else if (view === "purpose" && p.get("q")) { $("q").value = p.get("q"); showPurpose(p.get("q")); }
     else if (view === "top") showTop();
+    else if (view === "bystate" && ALL_STATE_NAME[p.get("state")]) { $("stPick").value = p.get("state"); showTop({ state: p.get("state") }); }
     else if (view === "dems28") showDems28();
     else return false;
   } finally { restoring = false; }
