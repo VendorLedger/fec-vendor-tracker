@@ -1694,6 +1694,15 @@ document.addEventListener("click", e => {
     if (hide && detail?.classList.contains("d28row")) { detail.hidden = true; const w = tr.querySelector("[data-tvw]"); if (w) w.textContent = "Who paid them"; }
   });
 });
+// Who paid for it the most (Purpose search): Top 15 / 25 / 50 committees, from the box near the top or above the table
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-gtopn]");
+  if (!b) return;
+  const n = Number(b.dataset.gtopn), card = b.closest(".card");
+  card.querySelectorAll(".topn[data-gtopn]").forEach(x => x.setAttribute("aria-pressed", String(Number(x.dataset.gtopn) === n)));
+  card.querySelectorAll("tr.gprow").forEach(tr => { tr.hidden = Number(tr.dataset.rank) > n; });
+  if (!b.classList.contains("topn")) $("whoPaidH")?.scrollIntoView({ behavior: "smooth", block: "start" });
+});
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-tvw]");
   if (!b || !topWho) return;
@@ -3020,8 +3029,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
       <div class="total n"><div>Committees paying vendors${opts.match ? ` <button type="button" class="link no-print" data-jump="whoPaidH" style="font-size:13px">See which ↓</button>` : ""}</div><div class="num">${gList.length.toLocaleString()}</div></div>
       <div class="total n"><div>Payments counted</div><div class="num">${payments.reduce((a, p) => a + (p.n ?? 1), 0).toLocaleString()}</div></div>
     </div>
-    ${opts.match && gList.length ? `<div class="pcallout"><b>Who paid for it the most:</b> ${gList.slice(0, 3).map(g => `${payerLink(g.id, g.name, showSrc)} <b>${money(g.total)}</b>`).join(" · ")}
-      · <button type="button" class="link no-print" data-jump="whoPaidH">See the top 15 ↓</button></div>` : ""}
+    ${opts.match && gList.length ? `<div class="pcallout no-print"><b>Who paid for it the most:</b> ${[15, 25, 50].map(n => `<button type="button" class="link" data-gtopn="${n}">Top ${n}</button>`).join(" · ")}</div>` : ""}
     ${complete ? "" : `<p class="err">Partial results: loaded ${loadedN.toLocaleString()} of ${totalN.toLocaleString()} payments. ${hasOwnKey() ? "The FEC limits how many can be looked up at once." : "Add your own API key for the full list."}</p>`}
     <h3>Top vendors</h3>
     <p class="note">Show: ${[25, 50, 100].map(n => `<button type="button" class="link topn" data-topn="${n}" aria-pressed="${n === 25}">Top ${n}</button>`).join(" · ")}.
@@ -3042,8 +3050,9 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     <table class="csv-only"><tr><th>Rank</th><th>Vendor</th><th>Payments</th><th>Biggest client</th>${multi ? kinds.map(k => `<th>${KIND[k].col}</th>`).join("") : ""}<th>Received</th></tr>
     ${vList.slice(0, CSV_MAX).map((v, i) => `<tr><td>${i + 1}</td><td>${esc(v.name)}</td><td>${v.count}</td><td>${esc([...v.groups.values()].sort((a, b) => b.total - a.total)[0]?.name || "")}</td>${multi ? kinds.map(k => `<td>${money(v.by[k])}</td>`).join("") : ""}<td>${money(v.total)}</td></tr>`).join("")}</table>
     <h3${opts.match ? ` id="whoPaidH"` : ""}>Who paid vendors the most</h3>
+    ${opts.match ? `<p class="note no-print">Show: ${[15, 25, 50].map(n => `<button type="button" class="link topn" data-gtopn="${n}" aria-pressed="${n === 15}">Top ${n}</button>`).join(" · ")}</p>` : ""}
     <div class="scroll"><table><tr><th></th><th>Committee</th><th class="amt">Vendors</th><th class="amt">Paid to vendors</th></tr>
-    ${gList.slice(0, 15).map((g, i) => `<tr><td class="rank">${i + 1}</td><td>${payerLink(g.id, g.name, showSrc)}${multi ? `<br><small class="msg">${KIND[g.kind].one}</small>` : ""}</td><td class="amt">${g.vendors.size}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
+    ${gList.slice(0, opts.match ? 50 : 15).map((g, i) => `<tr${opts.match ? ` class="gprow" data-rank="${i + 1}"${i >= 15 ? " hidden" : ""}` : ""}><td class="rank">${i + 1}</td><td>${payerLink(g.id, g.name, showSrc)}${multi ? `<br><small class="msg">${KIND[g.kind].one}</small>` : ""}</td><td class="amt">${g.vendors.size}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
     </table></div>
     ${!who.outside || opts.match ? "" : `<h3>Organizations messaging their members${dem ? " for Democrats" : ""}</h3>
     <p class="note">Communication costs: what corporations, unions and membership groups spent messaging their own members or employees
