@@ -102,6 +102,7 @@ if (SIGN_IN) {
   .pchips { display: flex; gap: 6px; flex-wrap: wrap; }
   .pchips button { padding: 5px 12px; border-radius: 99px; border: 1px solid var(--line); color: inherit; font: inherit; font-size: 14px; font-weight: 400; cursor: pointer; }
   .pchips button:hover { border-color: var(--accent); }
+  .pcallout { background: var(--bg); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; padding: 10px 14px; margin: 14px 0 4px; }
   #results.updating { opacity: .45; pointer-events: none; transition: opacity .15s; }
   .ptopic select { font: inherit; font-size: 14px; padding: 3px 6px; margin-left: 4px; }
   .pchips button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -3016,9 +3017,11 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     <div class="totals">
       <div class="total n"><div>Paid to ${vList.length.toLocaleString()} vendors</div><div class="num">${money(grand)}</div></div>
       <div class="total n"><div>Biggest vendor: ${esc(vList[0].name)}</div><div class="num">${money(vList[0].total)}</div></div>
-      <div class="total n"><div>Committees paying vendors</div><div class="num">${gList.length.toLocaleString()}</div></div>
+      <div class="total n"><div>Committees paying vendors${opts.match ? ` <button type="button" class="link no-print" data-jump="whoPaidH" style="font-size:13px">See which ↓</button>` : ""}</div><div class="num">${gList.length.toLocaleString()}</div></div>
       <div class="total n"><div>Payments counted</div><div class="num">${payments.reduce((a, p) => a + (p.n ?? 1), 0).toLocaleString()}</div></div>
     </div>
+    ${opts.match && gList.length ? `<div class="pcallout"><b>Who paid for it the most:</b> ${gList.slice(0, 3).map(g => `${payerLink(g.id, g.name, showSrc)} <b>${money(g.total)}</b>`).join(" · ")}
+      · <button type="button" class="link no-print" data-jump="whoPaidH">See the top 15 ↓</button></div>` : ""}
     ${complete ? "" : `<p class="err">Partial results: loaded ${loadedN.toLocaleString()} of ${totalN.toLocaleString()} payments. ${hasOwnKey() ? "The FEC limits how many can be looked up at once." : "Add your own API key for the full list."}</p>`}
     <h3>Top vendors</h3>
     <p class="note">Show: ${[25, 50, 100].map(n => `<button type="button" class="link topn" data-topn="${n}" aria-pressed="${n === 25}">Top ${n}</button>`).join(" · ")}.
@@ -3038,7 +3041,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     <h3 class="csv-only">${vList.length > CSV_MAX ? `Top ${CSV_MAX.toLocaleString()} of ${vList.length.toLocaleString()}` : `All ${vList.length.toLocaleString()}`} vendors</h3>
     <table class="csv-only"><tr><th>Rank</th><th>Vendor</th><th>Payments</th><th>Biggest client</th>${multi ? kinds.map(k => `<th>${KIND[k].col}</th>`).join("") : ""}<th>Received</th></tr>
     ${vList.slice(0, CSV_MAX).map((v, i) => `<tr><td>${i + 1}</td><td>${esc(v.name)}</td><td>${v.count}</td><td>${esc([...v.groups.values()].sort((a, b) => b.total - a.total)[0]?.name || "")}</td>${multi ? kinds.map(k => `<td>${money(v.by[k])}</td>`).join("") : ""}<td>${money(v.total)}</td></tr>`).join("")}</table>
-    <h3>Who paid vendors the most</h3>
+    <h3${opts.match ? ` id="whoPaidH"` : ""}>Who paid vendors the most</h3>
     <div class="scroll"><table><tr><th></th><th>Committee</th><th class="amt">Vendors</th><th class="amt">Paid to vendors</th></tr>
     ${gList.slice(0, 15).map((g, i) => `<tr><td class="rank">${i + 1}</td><td>${payerLink(g.id, g.name, showSrc)}${multi ? `<br><small class="msg">${KIND[g.kind].one}</small>` : ""}</td><td class="amt">${g.vendors.size}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
     </table></div>
