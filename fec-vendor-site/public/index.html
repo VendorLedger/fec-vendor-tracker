@@ -104,6 +104,15 @@ if (SIGN_IN) {
   button.secondary { background: #fff; color: var(--accent); }
   .pick { display: block; width: 100%; text-align: left; background: #fff; color: var(--ink); border: 1px solid var(--line); margin-top: 8px; }
   .pick:hover { border-color: var(--accent); }
+  /* Each kind of search result gets its own color, matching its source badge (FEC blue, IRS orange, 990 purple, State green) */
+  .pickhead { margin: 22px 0 0; font-weight: 600; color: var(--ink); font-size: 15px; }
+  .pick[data-cand], .pick[data-group] { border-left: 5px solid var(--accent); }
+  .pick[data-irsgroup] { border-left: 5px solid #d89a35; background: #fffaf0; }
+  .pick[data-npo] { border-left: 5px solid #9b74d6; background: #faf7fe; }
+  .pick[data-stcand] { border-left: 5px solid #3f9a6e; background: #f5fbf8; }
+  .pick[data-irsgroup]:hover { border-color: #d89a35; }
+  .pick[data-npo]:hover { border-color: #9b74d6; }
+  .pick[data-stcand]:hover { border-color: #3f9a6e; }
   .pick small, small.msg { color: var(--muted); }
   .link { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; text-align: left; font: inherit; text-decoration: underline; text-decoration-color: #b9c6db; text-underline-offset: 2px; }
   .link:hover { text-decoration-color: var(--accent); }
@@ -489,7 +498,7 @@ $("searchForm").addEventListener("submit", async e => {
       let list = [], fecErr = null;
       try { list = (await fec("/names/candidates/", { q })).results.slice(0, 8); } catch (err) { fecErr = err; }
       if (token !== candSearchNo) return;   // a newer search started
-      $("picks").innerHTML = (list.length ? `<p class="msg" style="margin:12px 0 0">Federal candidates ${srcBadge("fec")}:</p>` + list.map(c =>
+      $("picks").innerHTML = (list.length ? `<p class="pickhead">Federal candidates ${srcBadge("fec")}:</p>` + list.map(c =>
         `<button class="pick" data-cand="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)} <small>· ${esc(officeName[c.office_sought] || c.office_sought)}${c.state ? " · " + esc(c.state) : ""}</small></button>`).join("")
         : `<p class="msg" style="margin:12px 0 0">${fecErr ? "The FEC didn't answer, so federal candidates can't be shown right now." : "No federal candidates found."}</p>`)
         + `<div id="stpicks"><p class="msg">Looking in state races…</p></div>`;
@@ -504,7 +513,7 @@ $("searchForm").addEventListener("submit", async e => {
       let list = [], fecErr = null;
       try { list = (await fec("/names/committees/", { q })).results.slice(0, 8); } catch (err) { fecErr = err; }
       if (token !== candSearchNo) return;
-      $("picks").innerHTML = (list.length ? `<p class="msg" style="margin:12px 0 0">Groups that report to the FEC ${srcBadge("fec")}:</p>` + list.map(c =>
+      $("picks").innerHTML = (list.length ? `<p class="pickhead">Groups that report to the FEC ${srcBadge("fec")}:</p>` + list.map(c =>
         `<button class="pick" data-group="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)} <small>· ${esc(c.id)}</small></button>`).join("")
         : `<p class="msg" style="margin:12px 0 0">${fecErr ? "The FEC didn't answer, so FEC groups can't be shown right now." : "No FEC groups found."}</p>`)
         + `<div id="irspicks"><p class="msg">Looking in 527 groups…</p></div><div id="npopicks"><p class="msg">Looking in nonprofits…</p></div>`;
@@ -513,7 +522,7 @@ $("searchForm").addEventListener("submit", async e => {
       $("irspicks").innerHTML = irsPicks(irs, q, cycle);
       const npo = await npoP;
       if (token !== candSearchNo || !$("npopicks")) return;
-      $("npopicks").innerHTML = npoPicks(npo, q);
+      $("npopicks").innerHTML = npoPicks(npo, q, list.length > 0 || (irs || []).length > 0);
       // Found nowhere: explain the usual reasons, since many groups don't report to the FEC or the IRS as political groups
       if (!list.length && !fecErr && !(irs || []).length && Array.isArray(npo) && !npo.length) $("npopicks").innerHTML += notFoundHelp(q);
     }
@@ -566,7 +575,7 @@ function statePicks(st, q, cycle) {
   if (st === null) return `<p class="msg">State races can be searched for ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only. Pick one of those cycles to include them.</p>`;
   if (!st.length) return `<p class="msg">No state campaign committees found with “${esc(q)}” in their name. State committees go by the committee's name (like “Friends of Jane Doe”), so try the last name only.</p>`;
   const max = 12;
-  return `<p class="msg" style="margin:12px 0 0">State races ${srcBadge("state")}: campaign committees with “${esc(q)}” in their name, biggest spenders first:</p>`
+  return `<p class="pickhead">State races ${srcBadge("state")}: campaign committees with “${esc(q)}” in their name, biggest spenders first:</p>`
     + st.slice(0, max).map(c => `<button class="pick" data-stcand="${esc(c.st + "|" + c.id)}" data-name="${esc(c.org)}">${esc(c.org)}${stParty(c.side)} <small>· ${esc(STATE_NAME[c.st])} · paid ${money(c.total)}</small></button>`).join("")
     + (st.length > max ? `<p class="msg">…and ${(st.length - max).toLocaleString()} more. Add a first name to narrow it down.</p>` : "");
 }
@@ -643,7 +652,7 @@ function irsPicks(list, q, cycle) {
   if (list === null) return `<p class="msg">There's no 527 group data for ${cycle - 1}–${cycle}.</p>`;
   if (!list.length) return `<p class="msg">No 527 groups found with “${esc(q)}” in their name.</p>`;
   const max = 12;
-  return `<p class="msg" style="margin:12px 0 0">527 groups that report to the IRS ${srcBadge("irs")}, biggest spenders first:</p>`
+  return `<p class="pickhead">527 groups that report to the IRS ${srcBadge("irs")}, biggest spenders first:</p>`
     + list.slice(0, max).map(g => `<button class="pick" data-irsgroup="${esc(g.ein)}" data-name="${esc(g.org)}">${esc(g.org)}${stParty(g.side)} <small>· paid vendors ${money(g.paid)}${g.gave ? ` · gave ${money(g.gave)} to others` : ""}</small></button>`).join("")
     + (list.length > max ? `<p class="msg">…and ${(list.length - max).toLocaleString()} more. Add another word to narrow it down.</p>` : "");
 }
@@ -714,17 +723,25 @@ const NPO_KIND = {
   8: ["501(c)(8)", "fraternal society"],
   19: ["501(c)(19)", "veterans' group"],
 };
-const npoKind = n => NPO_KIND[n] || [n ? `501(c)(${n})` : "Tax-exempt group", "tax-exempt group"];
+const npoKind = n => NPO_KIND[n] || (n ? [`501(c)(${n})`, "tax-exempt group"] : ["", "Tax-exempt group"]);
+const npoLabel = n => npoKind(n).filter(Boolean).join(" ");
 async function findNonprofits(q) {
   const res = await fetch(`/api/npo/search?q=${encodeURIComponent(q)}`);
   if (!res.ok) throw new Error("nonprofit search failed");
   return (await res.json()).organizations || [];
 }
-function npoPicks(list, q) {
+// ProPublica matches any name containing the words, so a short search like "SMP" brings up unrelated charities.
+// Advocacy groups, unions and trade groups (the ones that can do political work) are listed first, and when the
+// search already found FEC or 527 groups, the nonprofits are folded away unless one's name matches exactly.
+function npoPicks(list, q, foundOthers) {
   if (list === undefined) return `<p class="msg">The nonprofit search (ProPublica) didn't answer, so nonprofits can't be shown right now.</p>`;
   if (!list.length) return `<p class="msg">No nonprofits found named “${esc(q)}”.</p>`;
-  return `<p class="msg" style="margin:12px 0 0">Nonprofits that file a yearly IRS Form 990 ${srcBadge("npo")}:</p>`
-    + list.slice(0, 8).map(o => `<button class="pick" data-npo="${esc(String(o.ein))}" data-name="${esc(o.name)}">${esc(o.name)}${o.sub_name && o.sub_name !== o.name ? ` <small>(${esc(o.sub_name)})</small>` : ""} <small>· ${esc(npoKind(o.subseccd)[0])} ${esc(npoKind(o.subseccd)[1])}${o.city ? ` · ${esc(o.city)}, ${esc(o.state || "")}` : ""}</small></button>`).join("");
+  const political = o => [4, 5, 6].includes(o.subseccd) ? 0 : 1;
+  const exact = o => vendorMatchKey(o.name) === vendorMatchKey(q);
+  const sorted = [...list].sort((a, b) => (exact(b) - exact(a)) || (political(a) - political(b)));
+  const buttons = sorted.slice(0, 8).map(o => `<button class="pick" data-npo="${esc(String(o.ein))}" data-name="${esc(o.name)}">${esc(o.name)}${o.sub_name && o.sub_name !== o.name ? ` <small>(${esc(o.sub_name)})</small>` : ""} <small>· ${esc(npoLabel(o.subseccd))}${o.city ? ` · ${esc(o.city)}, ${esc(o.state || "")}` : ""}</small></button>`).join("");
+  if (foundOthers && !list.some(exact)) return `<details style="margin-top:12px"><summary class="msg" style="cursor:pointer">Nonprofits with similar names ${srcBadge("npo")} (${Math.min(list.length, 8)})</summary>${buttons}</details>`;
+  return `<p class="pickhead">Nonprofits that file a yearly IRS Form 990 ${srcBadge("npo")}:</p>` + buttons;
 }
 const notFoundHelp = q => `<div class="hint"><b>Not found anywhere.</b> “${esc(q)}” doesn't match a group that reports to the FEC, a 527 group or a nonprofit. Some common reasons:
   <ul style="margin:6px 0 0;padding-left:20px">
@@ -751,7 +768,6 @@ async function showNonprofit(ein, name) {
     const res = await fetch(`/api/npo/org/${encodeURIComponent(ein)}`);
     if (!res.ok) throw new Error(res.status === 404 ? "ProPublica has no record of this nonprofit." : "The nonprofit data (ProPublica) didn't answer. Try again in a moment.");
     const d = await res.json(), o = d.organization || {};
-    const [code, what] = npoKind(o.subsection_code);
     const years = (d.years || []).sort((a, b) => b.tax_prd - a.tax_prd);
     const latest = years[0];
     const ppLink = `https://projects.propublica.org/nonprofits/organizations/${encodeURIComponent(ein)}`;
@@ -760,7 +776,7 @@ async function showNonprofit(ein, name) {
     const own = await Promise.all([2020, 2022, 2024, 2026].map(c => get990(c).catch(() => null)));
     const contractors = own.flatMap(x => (x?.rows || []).filter(r => String(r.ein).replace(/\D/g, "").padStart(9, "0") === ein)).sort((a, b) => (b.end || "").localeCompare(a.end || "") || b.amt - a.amt);
     let html = `<div class="card">${printBar()}<h2>${esc(o.name || name)} ${srcBadge("npo")}</h2>${printStamp(["npo"])}
-      <p class="msg" style="margin:0">${esc(code)} ${esc(what)} · EIN ${esc(ein.replace(/^(\d\d)/, "$1-"))}${o.city ? ` · ${esc(o.city)}, ${esc(o.state || "")}` : ""}${o.ruling_date ? ` · tax-exempt since ${esc(String(o.ruling_date).slice(0, 4))}` : ""}</p>
+      <p class="msg" style="margin:0">${esc(npoLabel(o.subsection_code))} · EIN ${esc(ein.replace(/^(\d\d)/, "$1-"))}${o.city ? ` · ${esc(o.city)}, ${esc(o.state || "")}` : ""}${o.ruling_date ? ` · tax-exempt since ${esc(String(o.ruling_date).slice(0, 4))}` : ""}</p>
       <div class="hint"><b>Where this group reports.</b> ${npoWhere(o.subsection_code)}</div>`;
     if (latest) {
       const spent = latest.totfuncexpns, raised = latest.totrevenue;
@@ -1026,13 +1042,28 @@ async function showGroup(id, name) {
     const otherItems = applyMemos(other.rows, "disbursement_amount", "recipient_name");
     const ieVendors = sumBy(ie.rows, r => r.payee_name, r => r.expenditure_amount);
     const ieSum = ie.rows.reduce((a, r) => a + (r.expenditure_amount || 0), 0);
-    const otherRows = sumBy(otherItems, r => r.recipient_name, r => r.disbursement_amount);
-    const otherSum = otherItems.reduce((a, r) => a + (r.disbursement_amount || 0), 0);
+    // Split the other payments three ways, so money passed to other committees isn't mistaken for vendor spending:
+    // vendors and people (staff, consultants, rent…), gifts and transfers to other groups, and the rest (loan
+    // repayments, refunds to donors, moves between the group's own accounts).
+    const sum = rows => rows.reduce((a, r) => a + (r.disbursement_amount || 0), 0);
+    const isGift = r => isTransfer(r) && !/LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|LOSS/i.test(`${r.disbursement_description || ""}`)
+      && (!!r.recipient_committee_id || /CONTRIBUTION|DONATION|TRANSFER/i.test(`${r.disbursement_description || ""} ${r.disbursement_purpose_category || ""}`));
+    const vendorItems = otherItems.filter(r => conduitOk(r) && !isTransfer(r) && !isSelfPayment(r));
+    const giftItems = otherItems.filter(r => !vendorItems.includes(r) && isGift(r) && !isSelfPayment(r));
+    const restItems = otherItems.filter(r => !vendorItems.includes(r) && !giftItems.includes(r));
+    const vendorRows = sumBy(vendorItems, r => r.recipient_name, r => r.disbursement_amount);
+    const giftRows = sumBy(giftItems, r => r.recipient_committee_id || r.recipient_name, r => r.disbursement_amount);
+    const restRows = sumBy(restItems, r => r.recipient_name, r => r.disbursement_amount);
+    const partialOther = other.rows.length < other.total;
     let html = `<div class="card">${printBar()}<h2>${esc(name)}</h2>${printStamp()}<p class="msg" style="margin:0">${cycleLabel(cycle)} · FEC ID ${esc(id)}</p>
       <div class="totals">
         <div class="total n"><div>Spent on ads & outreach about candidates</div><div class="num">${money(ieSum)}</div></div>
-        <div class="total n"><div>All other payments</div><div class="num">${money(otherSum)}</div></div>
-      </div>`;
+        <div class="total n"><div>Paid to vendors and people</div><div class="num">${money(sum(vendorItems))}</div></div>
+        <div class="total n"><div>Sent to other groups</div><div class="num">${money(sum(giftItems))}</div></div>
+        ${restItems.length ? `<div class="total n"><div>Loan repayments, refunds and other</div><div class="num">${money(sum(restItems))}</div></div>` : ""}
+      </div>
+      ${partialOther ? `<p class="note">These totals count the ${other.rows.length.toLocaleString()} largest of ${other.total.toLocaleString()} payment records, so the real totals are higher.</p>` : ""}
+      ${!ieSum && giftItems.length ? `<p class="note">This group reported no ads of its own this cycle. Groups like this often pay for ads through other committees they fund: see <b>Money sent to other groups</b> below, and click a name to see what that group spent.</p>` : ""}`;
     html += topFive(ie.rows, otherItems, ie.rows.length < ie.total || other.rows.length < other.total);
     html += candidatesSection(byCand, id, cycle);
     html += `<h3>Paid for ads & outreach about candidates</h3>`;
@@ -1040,13 +1071,21 @@ async function showGroup(id, name) {
       ? loadedNote(ieRaw, ie.total) + vendorSummary(ieVendors, r => r.candidate_name ? `${r.support_oppose_indicator === "O" ? "Against" : "For"} ${r.candidate_name}` : "", "Example candidate")
         + `<details><summary class="msg" style="cursor:pointer;margin-top:10px">Show individual expenses</summary>${ieTable(ie.rows.slice(0, 50))}</details>`
       : `<p class="msg">None reported this cycle.</p>`;
-    html += `<h3>All other payments</h3><p class="note">Staff, consultants, lawyers, rent, fees, and money sent to other groups.</p>`;
-    html += otherRows.length
-      ? loadedNote(other.rows.length, other.total) + `<div class="scroll"><table><tr><th>Paid to</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
-         ${otherRows.slice(0, 50).map(v => `<tr><td>${vendorLink(v.key)}${memoNote(v.sample)}</td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
+    html += `<h3>Vendors and people paid</h3><p class="note">Staff, consultants, ad firms, lawyers, rent and fees.</p>`;
+    html += vendorRows.length
+      ? loadedNote(other.rows.length, other.total) + `<div class="scroll"><table><tr><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+         ${vendorRows.slice(0, 50).map(v => `<tr><td>${vendorLink(v.key)}${memoNote(v.sample)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
          </table></div>
-         <details><summary class="msg" style="cursor:pointer;margin-top:10px">Show individual payments</summary>${otherTable(otherItems.slice(0, 50))}</details>`
+         <details><summary class="msg" style="cursor:pointer;margin-top:10px">Show individual payments</summary>${otherTable(vendorItems.slice(0, 50))}</details>`
       : `<p class="msg">None reported this cycle.</p>`;
+    if (giftRows.length) html += `<h3>Money sent to other groups</h3><p class="note">Gifts and transfers to other PACs, super PACs, parties and campaigns. "Affiliated" groups are part of the same organization. Click a name to see what that group spent.</p>
+      <div class="scroll"><table><tr><th>Sent to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      ${giftRows.slice(0, 50).map(g => `<tr><td>${g.sample.recipient_committee_id ? groupLink(g.sample.recipient_committee_id, g.sample.recipient_name || g.sample.recipient_committee_id) : esc(g.sample.recipient_name || "")}</td><td><small class="msg">${esc(g.sample.disbursement_description || "")}</small></td><td class="amt">${g.count.toLocaleString()}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
+      </table></div>`;
+    if (restRows.length) html += `<h3>Loan repayments, refunds and other</h3><p class="note">Not spending on vendors or other groups: paying back loans, refunding donors and moving money between the group's own accounts.</p>
+      <div class="scroll"><table><tr><th>Paid to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      ${restRows.slice(0, 25).map(v => `<tr><td>${esc(v.key)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
+      </table></div>`;
     $("results").innerHTML = html + `</div>`;
     appendOrgReports(cycle, r => r.committee_id === id, r => r.committee_id === id);
   } catch (err) { showError($("results"), err); }
