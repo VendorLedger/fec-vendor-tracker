@@ -1717,7 +1717,7 @@ async function showVendor(q) {
           <div class="total n"><div>Total received</div><div class="num">${money(total)}</div></div>
           ${kinds.map(k => `<div class="total ${k === "irs" || k === "npo" || k === "state" ? k : "n"}"><div>${KIND[k].col}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}</div><div class="num">${money(byKind(k))}</div></div>`).join("")}
         </div>
-        ${showSrc ? `<p class="note">By where it was reported: ${srcs.map(x => `${srcBadge(x)} <b>${money(bySrc(x))}</b> ${srcWord[x]}`).join(" · ")}.</p>` : ""}`;
+        ${showSrc ? `<p class="note">Reported in: ${srcs.map(x => `${srcBadge(x)} <b>${money(srcSum(x))}</b>`).join(" · ")}</p>` : ""}`;
       if (!fecPending()) {
         const by = sumBy(active, p => p.gid, p => p.amt), top = by[0];
         html = html.replace(`<div class="totals">`, lede([
@@ -2521,20 +2521,12 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const multi = kinds.length > 1;
   const byKind = k => vList.reduce((a, v) => a + v.by[k], 0);
 
-  const partName = { camp: dem ? "Democratic campaigns" : "candidate campaigns",
-                     outside: dem ? "Democratic-aligned outside groups" : "outside groups",
-                     party: dem ? "Democratic party committees" : "party committees",
-                     irs: dem ? "Democratic 527 groups (IRS)" : "527 groups (IRS)",
-                     npo: dem ? "Democratic-aligned nonprofits (990)" : "nonprofits (990)",
-                     state: dem ? "Democratic state races (17 states)" : "state races (17 states)" };
-  const whoLabel = listJoin(kinds.map(k => partName[k]));
-  const WhoLabel = whoLabel.charAt(0).toUpperCase() + whoLabel.slice(1);
-  let html = `<div class="card">${printBar()}<h2>Top vendors paid by ${esc(whoLabel)}</h2>${printStamp([...new Set(kinds.map(k => KIND[k].src))])}
-    <p class="msg" style="margin:0">${cycleLabel(cycle)} · payments of ${money(min)} or more</p>
-    ${data.fecAsOf && (who.camp || who.outside || who.party) ? `<p class="note" style="margin-top:4px">FEC payments come from a ready-made copy of the FEC's data files as of ${esc(data.fecAsOf)}, so this page doesn't wait on the FEC. Payments filed after that date aren't included yet.</p>` : ""}`;
+  const shortName = { camp: "campaigns", outside: "outside groups", party: "party committees", irs: "527s", npo: "nonprofits", state: "state races" };
+  const fecAsOf = data.fecAsOf && (who.camp || who.outside || who.party) ? ` · FEC data as of ${esc(data.fecAsOf)}` : "";
+  let html = `<div class="card">${printBar()}<h2>Top vendors${dem ? ": Democratic side" : ""}</h2>${printStamp([...new Set(kinds.map(k => KIND[k].src))])}
+    <p class="msg" style="margin:0">${cycleLabel(cycle)} · ${esc(listJoin(kinds.map(k => shortName[k])))} · payments of ${money(min)}+${fecAsOf}</p>`;
   if (!vList.length) { $("results").innerHTML = html + `<p>No payments found.</p></div>`; return; }
-  html += `${showSrc ? `<p class="note">By where it was reported: ${srcs.map(x => `${srcBadge(x)} <b>${money(srcSum(x))}</b> ${{ fec: "in FEC reports", irs: "in IRS 527 reports", npo: "in nonprofits' 990s (yearly totals)", state: "in state reports" }[x]}`).join(" · ")}.
-      Each vendor below is marked with where its money was reported.</p>` : ""}
+  html += `${showSrc ? `<p class="note">Reported in: ${srcs.map(x => `${srcBadge(x)} <b>${money(srcSum(x))}</b>`).join(" · ")}</p>` : ""}
     <div class="totals">
       <div class="total n"><div>Paid to ${vList.length.toLocaleString()} vendors</div><div class="num">${money(grand)}</div></div>
       <div class="total n"><div>Biggest vendor: ${esc(vList[0].name)}</div><div class="num">${money(vList[0].total)}</div></div>
