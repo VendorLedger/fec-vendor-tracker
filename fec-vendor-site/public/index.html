@@ -2674,7 +2674,8 @@ window.addEventListener("scroll", showToTop, { passive: true });
 // The New search button next to Search shows only while there are results to clear
 new MutationObserver(() => { $("newSearch").hidden = !$("results").childElementCount; showToTop(); }).observe($("results"), { childList: true });
 // The example searches show only on the empty start page
-const showExamples = () => { $("examples").hidden = !!($("results").childElementCount || $("picks").childElementCount); };
+const showExamples = () => { $("examples").hidden = mode() === "top" || mode() === "dems28" || !!($("results").childElementCount || $("picks").childElementCount); };
+$("tabs").addEventListener("change", showExamples);
 for (const id of ["results", "picks"]) new MutationObserver(showExamples).observe($(id), { childList: true });
 showExamples();
 
