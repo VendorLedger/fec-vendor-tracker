@@ -83,14 +83,16 @@ if (SIGN_IN) {
   .sources > span { white-space: nowrap; }
   .sources > span.wrap { white-space: normal; }   /* the long list of states may wrap onto a second line */
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
-  .tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+  .tabs { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+  /* Two rows: the three searches, then the two ready-made lists, each with a small label */
+  .tabrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .tablbl { font-weight: 600; font-size: 13px; color: var(--muted); width: 82px; flex: none; }
+  @media (max-width: 600px) { .tablbl { width: 100%; } }   /* on phones the label sits above its buttons */
   .tabs label { cursor: pointer; }
   .tabs input { display: none; }
   .tabs span { display: inline-block; padding: 8px 14px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
   .tabs input:checked + span { background: var(--accent); border-color: var(--accent); color: #fff; }
   .tabs .ico { font-style: normal; margin-right: 6px; }
-  /* The two ready-made lists are shaded, so they stand apart from the three searches */
-  .tabs input[value="top"]:not(:checked) + span, .tabs input[value="dems28"]:not(:checked) + span { background: #eceff3; }
   [hidden] { display: none !important; }
   .who { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 0 4px; }
   .who label { white-space: nowrap; cursor: pointer; }
@@ -242,11 +244,15 @@ if (SIGN_IN) {
 
   <div class="card">
     <div class="tabs" id="tabs">
-      <label><input type="radio" name="mode" value="candidate" checked><span><i class="ico" aria-hidden="true">👤</i>Candidate</span></label>
-      <label><input type="radio" name="mode" value="group"><span><i class="ico" aria-hidden="true">🏛️</i>Group (PAC)</span></label>
-      <label><input type="radio" name="mode" value="vendor"><span><i class="ico" aria-hidden="true">💼</i>Vendor or person paid</span></label>
-      <label><input type="radio" name="mode" value="top"><span><i class="ico" aria-hidden="true">★</i>Top vendors</span></label>
-      <label><input type="radio" name="mode" value="dems28"><span><i class="ico" aria-hidden="true">🗳️</i>2028 Presidential: Democrats</span></label>
+      <div class="tabrow" role="group" aria-labelledby="searchByLbl"><b class="tablbl" id="searchByLbl">Search by:</b>
+        <label><input type="radio" name="mode" value="candidate" checked><span>Candidate</span></label>
+        <label><input type="radio" name="mode" value="group"><span>Group (PAC)</span></label>
+        <label><input type="radio" name="mode" value="vendor"><span>Vendor or person paid</span></label>
+      </div>
+      <div class="tabrow" role="group" aria-labelledby="browseLbl"><b class="tablbl" id="browseLbl">Or browse:</b>
+        <label><input type="radio" name="mode" value="top"><span><i class="ico" aria-hidden="true">★</i>Top vendors</span></label>
+        <label><input type="radio" name="mode" value="dems28"><span>2028 Presidential: Democrats</span></label>
+      </div>
     </div>
     <form id="searchForm" role="search" autocomplete="off">
       <input type="text" id="q" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
