@@ -26,7 +26,10 @@ function keepFor(params) {
   const current = y % 2 ? y + 1 : y;
   const cycles = ["cycle", "two_year_transaction_period", "election_year", "fec_election_year"]
     .flatMap(k => params.getAll(k)).map(Number).filter(Boolean);
-  return cycles.length && cycles.every(c => c < current) ? 30 * DAY : 6 * HOUR;
+  if (!cycles.length || cycles.some(c => c >= current)) return 6 * HOUR;   // current cycle: new reports arrive all the time
+  // Older cycles barely change: the one just finished still gets the odd correction, so it's kept 90 days;
+  // anything before that is kept a year.
+  return cycles.every(c => c < current - 2) ? 365 * DAY : 90 * DAY;
 }
 
 const answer = (body, status, seconds, note, store) => new Response(body, {
