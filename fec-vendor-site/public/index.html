@@ -212,14 +212,14 @@ if (SIGN_IN) {
 <body>
 <div id="signin">
   <h1>Where the Money Goes</h1>
-  <p class="sub">Find out who gets paid in politics: the consultants, firms and staff paid by campaigns, party committees, super PACs and political nonprofits.</p>
+  <p class="sub">One place to search political spending, federal and non-federal: see which consultants, firms and staff get paid by campaigns, parties, super PACs, 527 groups and political nonprofits.</p>
   <p>Sign in, or create a free account with your email, to use the app. New accounts get a 6-digit code by email to confirm the address.</p>
   <div id="signinBox"><p class="msg">Loading sign-in…</p></div>
 </div>
 <div id="userBtn" title="Your account"></div>
 <main>
   <h1>Where the Money Goes</h1>
-  <p class="sub">Find out who gets paid in politics. Look up any candidate, political group or vendor to see which consultants, firms and staff were paid by campaigns, party committees, super PACs and political nonprofits, and how much.
+  <p class="sub">One place to search political spending, federal and non-federal. Look up any candidate, group or vendor to see which consultants, firms and staff got paid, and how much, across FEC reports, IRS filings and 17 states’ campaign finance records.
     <span class="sources">Results are marked by source:
       <span><span class="src fec">FEC</span> federal campaign finance reports</span>
       <span><span class="src irs">IRS</span> reports from 527 political groups</span>
@@ -303,7 +303,7 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "
 // The plain-English summary sentence at the top of each result page
 const lede = parts => { const t = parts.filter(Boolean).join(" "); return t ? `<p class="lede">${t}</p>` : ""; };
 const cyc = c => `${c - 1}–${c}`;
-const purposeOf = d => { const t = String(d || "").trim().toLowerCase(); return t ? `, ${esc(t.length > 40 ? t.slice(0, 38) + "…" : t)}` : ""; };
+const purposeOf = d => { const t = String(d || "").replace(/^\s*NON[- ]?CONTRIBUTION( ACCOUNT)?\s*:?/i, "").trim().toLowerCase(); return t ? `, ${esc(t.length > 40 ? t.slice(0, 38) + "…" : t)}` : ""; };
 const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 const officeName = { P: "President", S: "Senate", H: "House" };
 // FEC codes for PACs, super PACs and other non-party, non-campaign groups
