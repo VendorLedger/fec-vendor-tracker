@@ -1,0 +1,27 @@
+{
+  "_how_to_use": [
+    "Word groups for the Purpose search. Each group shows as a link under the search box; clicking it searches for all of its words at once.",
+    "A word matches whole words in the purpose text, plus common endings: 'canvass' also finds CANVASSING and CANVASSERS, 'mail' finds MAILER and MAILINGS, but 'meta' doesn't find METAL.",
+    "Capitals and punctuation don't matter: 'door to door' also finds DOOR-TO-DOOR.",
+    "To change a group, edit its words. To add a group, copy a line. Put a comma after every line except the last one in the list."
+  ],
+  "groups": {
+    "Canvassing": ["canvass", "canvasing", "door knocking", "door to door", "block walking", "lit drop", "literature drop"],
+    "Texting": ["text", "sms", "p2p", "peer to peer", "mms"],
+    "Phone calls": ["phone bank", "phonebank", "phone calls", "paid phones", "robocall", "dialer", "telephone town hall"],
+    "Field organizing & GOTV": ["field", "gotv", "get out the vote", "organizing", "organizer", "voter contact", "relational"],
+    "Voter registration": ["voter registration", "voter reg", "registration drive", "register voters", "registering voters"],
+    "TV & radio": ["tv", "television", "cable", "radio", "airtime", "broadcast"],
+    "Media buys (type not stated)": ["media buy", "media placement", "placed media", "ad buy", "paid media"],
+    "Digital ads": ["digital advertising", "digital ads", "digital media", "digital placement", "online advertising", "online ads", "social media advertising", "facebook", "google ads", "meta", "youtube", "streaming", "ctv", "connected tv", "programmatic"],
+    "Mail": ["mail", "postcard", "postage"],
+    "Email": ["email"],
+    "Fundraising": ["fundraising", "fund raising", "fundraiser", "finance consulting", "call time", "donor", "prospecting", "telemarketing", "list rental", "list acquisition"],
+    "Digital fundraising": ["digital fundraising", "online fundraising", "email fundraising"],
+    "Polling & research": ["poll", "survey", "focus group", "research"],
+    "Data & voter files": ["voter file", "data", "database", "analytics", "modeling", "targeting"],
+    "Printing, signs & literature": ["printing", "sign", "banner", "palm card", "door hanger", "literature"],
+    "Petitions & signatures": ["petition", "signature gathering"],
+    "Video & ad production": ["ad production", "video", "videography", "media production"]
+  }
+}
