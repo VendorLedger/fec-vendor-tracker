@@ -355,7 +355,14 @@ function setMode(m) {
   $("groupNote").hidden = m !== "group";
   document.querySelector("#searchForm button[type=submit]").textContent = top ? "Show leaderboard" : m === "dems28" ? "Show list" : "Search";
 }
-$("tabs").addEventListener("change", () => { setMode(mode()); $("picks").innerHTML = ""; if (mode() === "dems28") showDems28(); });
+// Clicking another tab starts fresh: the old search text and results are cleared (← Back still brings them back)
+$("tabs").addEventListener("change", () => {
+  setMode(mode());
+  const had = $("results").childElementCount || $("picks").childElementCount;
+  $("q").value = ""; $("picks").innerHTML = ""; $("results").innerHTML = "";
+  try { if (had && location.search) history.pushState({ n: pageNo() + 1 }, "", location.pathname); } catch (err) { /* opened as a file */ }
+  if (mode() === "dems28") showDems28();
+});
 setMode("candidate");
 
 // ---------- Talking to the FEC ----------
