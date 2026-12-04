@@ -108,6 +108,7 @@ if (SIGN_IN) {
   input[type=text] { flex: 1 1 240px; }
   button { background: var(--accent); color: #fff; border-color: var(--accent); cursor: pointer; }
   button.secondary { background: #fff; color: var(--accent); }
+  button[data-tvw] { padding: 3px 10px; font-size: 13px; white-space: nowrap; border-radius: 6px; }   /* Top vendors' "Who paid them" */
   .pick { display: block; width: 100%; text-align: left; background: #fff; color: var(--ink); border: 1px solid var(--line); margin-top: 8px; }
   .pick:hover { border-color: var(--accent); }
   /* Each kind of search result gets its own color, matching its source badge (FEC blue, IRS orange, 990 purple, State green) */
