@@ -157,6 +157,11 @@ if (SIGN_IN) {
   h3 { font-size: 17px; margin: 24px 0 2px; }
   a { color: var(--accent); }
   .toolbar { float: right; display: flex; gap: 8px; margin-left: 12px; }
+  .backbtn { font-size: 15px; margin-bottom: 6px; }
+  .jump { font-size: 15px; margin: 10px 0 4px; line-height: 1.9; }
+  .jump b { margin-right: 4px; }
+  .jump .link { margin-right: 2px; }
+  .trynext { margin-top: 18px; padding: 10px 14px; border-radius: 8px; background: #eef3fa; font-size: 15px; }
   .toolbar button { padding: 6px 12px; font-size: 14px; }
   .csv-only { display: none !important; }
   /* "Where the money went" bar on group pages */
@@ -929,7 +934,7 @@ function candidateFromFile(d, id, name, cycle) {
   const c = d.cn[id];
   if (c && name === id) {
     const u = new URL(location.href); u.searchParams.set("name", c[0]);
-    try { history.replaceState(null, "", u.pathname + u.search); } catch (e) { /* opened as a file */ }
+    try { history.replaceState(history.state, "", u.pathname + u.search); } catch (e) { /* opened as a file */ }
   }
   const sub = c ? [PARTY_SHORT[c[1]] ? partyWord(c[1]) : c[1], officeName[c[2]] || c[2], c[2] === "H" && c[3] ? `${c[3]}-${String(Number(c[4]) || "AL")}` : c[3]].filter(Boolean).join(" · ") : "";
   let html = `<div class="card">${printBar()}<h2>${esc(c ? candName(c[0]) : name)}</h2>${printStamp()}<p class="msg" style="margin:0">${sub ? esc(sub) + " · " : ""}${cycleLabel(cycle)}</p>`;
@@ -1105,7 +1110,7 @@ async function showGroup(id, name) {
     if (name === id && cmteInfo?.name) {
       name = cmteInfo.name;
       const u = new URL(location.href); u.searchParams.set("name", name);
-      try { history.replaceState(null, "", u.pathname + u.search); } catch (e) { /* opened as a file */ }
+      try { history.replaceState(history.state, "", u.pathname + u.search); } catch (e) { /* opened as a file */ }
     }
     ie.rows = applyMemos(ie.rows, "expenditure_amount", "payee_name");
     const otherItems = applyMemos([...other.rows, ...extra.rows], "disbursement_amount", "recipient_name");
@@ -1541,7 +1546,9 @@ document.addEventListener("click", e => {
 
 // ---------- Printing ----------
 // A Print button for the top of any results page, plus a line that only appears on paper.
-const printBar = () => `<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-csv title="Download the tables on this page as a spreadsheet file (CSV)">⬇ Download CSV</button><button class="secondary" data-print-summary title="Print or save a one-page summary: totals and the top 10 of each main list">🖨 Print summary</button><button class="secondary" data-print title="Print or save everything on this page">🖨 Print everything</button></div>`;
+// How many pages deep the person has gone in this app (0 = the page they opened), for the "← Back" button
+const pageNo = () => Number(history.state?.n) || 0;
+const printBar = () => `${pageNo() > 0 ? `<button type="button" class="link backbtn no-print" data-back title="Go back to the page you were on before">← Back</button>` : ""}<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-csv title="Download the tables on this page as a spreadsheet file (CSV)">⬇ Download CSV</button><button class="secondary" data-print-summary title="Print or save a one-page summary: totals and the top 10 of each main list">🖨 Print summary</button><button class="secondary" data-print title="Print or save everything on this page">🖨 Print everything</button></div>`;
 // The line printed under the title: when it was printed and where the numbers come from (FEC only unless a list of sources is given)
 const SOURCE_TEXT = {
   fec: "Federal Election Commission campaign finance reports (api.open.fec.gov)",
@@ -2664,7 +2671,7 @@ function remember(view, extra = {}) {
   if (view === "top") { p.set("min", $("minAmt").value); p.set("side", $("side").value); }
   const url = `${location.pathname}?${p}`;
   if (url === location.pathname + location.search) return;
-  try { history[restoring ? "replaceState" : "pushState"](null, "", url); } catch (e) { /* opened as a file: links can't change */ }
+  try { if (restoring) history.replaceState(history.state, "", url); else history.pushState({ n: pageNo() + 1 }, "", url); } catch (e) { /* opened as a file: links can't change */ }
 }
 const setIf = (id, v) => { if (v != null && [...$(id).options].some(o => o.value === v)) $(id).value = v; };
 // Opens the search saved in the web address, if there is one
@@ -2699,12 +2706,54 @@ window.addEventListener("popstate", () => {
 });
 restore();
 
+// ---------- Guideposts: "Jump to" links, "← Back" and "Try next" ----------
+document.addEventListener("click", e => {
+  if (e.target.closest("[data-back]")) { history.back(); return; }
+  const j = e.target.closest("[data-jump]");
+  if (j) document.getElementById(j.dataset.jump)?.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+// Results load in pieces (some sections arrive later), so these are refreshed whenever the results change.
+let guideTimer = 0;
+function updateGuides() {
+  const res = $("results"), card = res.querySelector(".card");
+  // Jump to: a link to each section, when a page has 3 or more
+  const heads = card ? [...res.querySelectorAll("h3")].filter(h => !h.closest("details, .jump, .trynext") && h.textContent.trim()) : [];
+  heads.forEach((h, i) => { if (!h.id) h.id = `sec-${i + 1}`; });
+  const jumpHtml = heads.length >= 3 ? `<b>Jump to:</b> ${heads.map(h => `<button type="button" class="link" data-jump="${h.id}">${esc(h.textContent.trim().replace(/\s*\(.*?\)/g, "").replace(/:$/, ""))}</button>`).join(" · ")}` : "";
+  let jump = res.querySelector(".jump");
+  if (!jumpHtml) jump?.remove();
+  else {
+    if (!jump) {
+      jump = document.createElement("p"); jump.className = "jump no-print";
+      const after = card.querySelector(".lede") || card.querySelector("h2 ~ p.msg") || card.querySelector("h2");
+      (after || card.firstChild).after(jump);
+    }
+    if (jump.innerHTML !== jumpHtml) jump.innerHTML = jumpHtml;
+  }
+  // Try next: what clicking names on this page does, based on the kinds of links it has
+  const has = sel => !!res.querySelector(sel);
+  const tips = [
+    has("[data-vendor]") && "a vendor to see everyone who paid them",
+    has("[data-group]") && "a group to see everything it spent",
+    has("[data-cand]") && "a candidate to see their campaign's vendors and who spent for or against them",
+  ].filter(Boolean);
+  const tipHtml = tips.length ? `<b>Try next:</b> click ${tips.length > 1 ? tips.slice(0, -1).join(", ") + ", or " + tips[tips.length - 1] : tips[0]}. ${pageNo() > 0 ? "Use <b>← Back</b> at the top to return." : ""}` : "";
+  let tip = res.querySelector(".trynext");
+  if (!tipHtml) tip?.remove();
+  else {
+    if (!tip) { tip = document.createElement("p"); tip.className = "trynext no-print"; }
+    if (tip.innerHTML !== tipHtml) tip.innerHTML = tipHtml;
+    if (res.lastElementChild !== tip) res.append(tip);
+  }
+}
+new MutationObserver(() => { clearTimeout(guideTimer); guideTimer = setTimeout(updateGuides, 80); }).observe($("results"), { childList: true, subtree: true });
+
 // ---------- New search: back to an empty search box ----------
 document.addEventListener("click", e => {
   if (!e.target.closest("[data-newsearch]")) return;
   if (mode() === "top" || mode() === "dems28") setMode("candidate");
   $("q").value = ""; $("picks").innerHTML = ""; $("results").innerHTML = "";
-  try { if (location.search) history.pushState(null, "", location.pathname); } catch (err) { /* opened as a file */ }
+  try { if (location.search) history.pushState({ n: pageNo() + 1 }, "", location.pathname); } catch (err) { /* opened as a file */ }
   window.scrollTo({ top: 0, behavior: "smooth" });
   $("q").focus({ preventScroll: true });
   $("toTop").hidden = true;
