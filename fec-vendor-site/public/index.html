@@ -1140,7 +1140,6 @@ async function showGroup(id, name) {
       partialOther ? "These figures count only the largest payments, so the real totals are higher." : "",
     ]);
     let html = `<div class="card">${printBar()}<h2>${esc(name)}</h2>${printStamp()}<p class="msg" style="margin:0">${cycleLabel(cycle)} · FEC ID ${esc(id)}</p>
-      ${summary}
       <div class="totals">
         <div class="total n"><div>Spent on ads & outreach about candidates</div><div class="num">${money(ieSum)}</div></div>
         <div class="total n"><div>Paid to vendors and people</div><div class="num">${money(sum(vendorItems))}</div></div>
