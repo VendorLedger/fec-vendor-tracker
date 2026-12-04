@@ -1,4 +1,4 @@
-// The lock: only signed-in people can use the FEC middleman (/api/fec/...) and the data files (/irs-data/...).
+// The lock: only signed-in people can use the FEC and nonprofit middlemen (/api/fec/..., /api/npo/...) and the data files (/irs-data/...).
 // It runs at Netlify's edge, before anything else, so it also covers answers Netlify has saved.
 //
 // Each request carries the person's Clerk sign-in token (sent by the page in X-Signin-Token, or in Clerk's __session cookie).
@@ -68,4 +68,4 @@ export default async (req, context) => {
   return context.next(new Request(req, { headers }));
 };
 
-export const config = { path: ["/api/fec/*", "/irs-data/*"] };
+export const config = { path: ["/api/fec/*", "/api/npo/*", "/irs-data/*"] };
