@@ -760,7 +760,7 @@ function npoPicks(list, q, foundOthers) {
   const exact = o => vendorMatchKey(o.name) === vendorMatchKey(q);
   const sorted = [...list].sort((a, b) => (exact(b) - exact(a)) || (political(a) - political(b)));
   const buttons = sorted.slice(0, 8).map(o => `<button class="pick" data-npo="${esc(String(o.ein))}" data-name="${esc(o.name)}">${esc(o.name)}${o.sub_name && o.sub_name !== o.name ? ` <small>(${esc(o.sub_name)})</small>` : ""} <small>· ${esc(npoLabel(o.subseccd))}${o.city ? ` · ${esc(o.city)}, ${esc(o.state || "")}` : ""}</small></button>`).join("");
-  if (foundOthers && !list.some(exact)) return `<details style="margin-top:12px"><summary class="msg" style="cursor:pointer">Nonprofits with similar names ${srcBadge("npo")} (${Math.min(list.length, 8)})</summary>${buttons}</details>`;
+  if (foundOthers && !list.some(exact)) return `<details open style="margin-top:12px"><summary class="msg" style="cursor:pointer">Nonprofits with similar names ${srcBadge("npo")} (${Math.min(list.length, 8)})</summary>${buttons}</details>`;
   return `<p class="pickhead">Nonprofits that file a yearly IRS Form 990 ${srcBadge("npo")}:</p>` + buttons;
 }
 const notFoundHelp = q => `<div class="hint"><b>Not found anywhere.</b> “${esc(q)}” doesn't match a group that reports to the FEC, a 527 group or a nonprofit. Some common reasons:
