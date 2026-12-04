@@ -458,7 +458,7 @@ const otherRow = r => `<tr>
   <td>${esc((r.disbursement_date || "").slice(0, 10))}</td>
   <td>${groupLink(r.committee_id, r.committee?.name || r.committee_id)}</td>
   <td>${vendorLink(r.recipient_name)}<br><small class="msg">${esc(r.disbursement_description)}</small>${memoNote(r)}</td>
-  <td class="amt">${money(r.disbursement_amount)}${r.disbursement_amount < 0 ? `<br><small class="msg">refund or correction</small>` : ""}<br><small>${sourceLink(r.pdf_url)}</small></td></tr>`;
+  <td class="amt">${money(r.disbursement_amount)}${r.disbursement_amount < 0 ? `<br><small class="msg">refund or correction</small>` : ""}${rawNote(r)}<br><small>${sourceLink(r.pdf_url)}</small></td></tr>`;
 const otherTable = rows => `<div class="scroll"><table><tr><th>Date</th><th>Group</th><th>Paid to / for</th><th class="amt">Amount</th></tr>${rows.map(otherRow).join("")}</table></div>`;
 
 // Which reports to read ad & outreach spending from (see the "Report type" setting).
@@ -1054,18 +1054,40 @@ function topFive(ieRows, otherRows, partial) {
     ${top.map((v, i) => `<tr><td>${i + 1}</td><td>${vendorLink(v.sample.name)}</td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td><td class="amt">${pct(v.total)}</td></tr>`).join("")}
     </table></div>`;
 }
+// Reports the FEC has received but hasn't finished processing. Its processed data can run months behind,
+// and a group's biggest spending (right before an election) is often only in these raw filings.
+// Used for the current cycle only. A raw report counts only if none of its payments (or those of the report it corrects)
+// are in the processed payments already loaded, and only the latest version of a corrected report counts, so nothing is counted twice.
+const rawLoad = (id, cycle) => Number(cycle) !== latestCycle ? Promise.resolve(null) : Promise.all([
+  fec("/efile/filings/", { committee_id: id, per_page: 100, sort: "-receipt_date" }).then(d => d.results || []),
+  fecAll("/schedules/schedule_b/efile/", { committee_id: id, sort: "-disbursement_amount" }),
+]).then(([filings, b]) => ({ filings, rows: b.rows, total: b.total })).catch(() => ({ failed: true }));
+function rawExtra(raw, processedRows, cycle) {
+  if (!raw || raw.failed) return { rows: [], reports: [], partial: false };
+  const done = new Set(processedRows.map(r => String(r.file_number)));
+  const reports = raw.filings.filter(f => /^F3X/.test(f.form_type || "") && !f.amended_by && f.most_recent !== false
+    && !(f.amendment_chain || [f.file_number]).some(n => done.has(String(n))));
+  const ok = new Set(reports.map(f => String(f.file_number)));
+  const rows = raw.rows.filter(r => ok.has(String(r.file_number)) && String(r.disbursement_date || "") >= `${cycle - 1}-01-01`)
+    .map(r => ({ ...r, raw: true }));
+  return { rows, reports: reports.filter(f => rows.some(r => String(r.file_number) === String(f.file_number))), partial: raw.rows.length < raw.total };
+}
+const rawNote = r => r.raw ? `<br><small class="msg">not yet processed by the FEC</small>` : "";
+
 async function showGroup(id, name) {
   remember("group", { id, name });
   const cycle = $("cycle").value;
   $("picks").innerHTML = "";
   loading(`payments by ${name}`);
   try {
-    const [ie, other, cmteInfo, byCand] = await Promise.all([
+    const [ie, other, cmteInfo, byCand, raw] = await Promise.all([
       fecAll("/schedules/schedule_e/", { committee_id: id, cycle, ...ieParams(cycle) }),
       fecAll("/schedules/schedule_b/", { committee_id: id, two_year_transaction_period: cycle, sort: "-disbursement_amount" }),
       fec(`/committee/${id}/`, {}).then(d => d.results?.[0]).catch(() => null),
       getByCand(cycle),
+      rawLoad(id, cycle),
     ]);
+    const extra = rawExtra(raw, other.rows, cycle);
     const ieRaw = ie.rows.length;
     if (name === id && cmteInfo?.name) {
       name = cmteInfo.name;
@@ -1073,22 +1095,26 @@ async function showGroup(id, name) {
       try { history.replaceState(null, "", u.pathname + u.search); } catch (e) { /* opened as a file */ }
     }
     ie.rows = applyMemos(ie.rows, "expenditure_amount", "payee_name");
-    const otherItems = applyMemos(other.rows, "disbursement_amount", "recipient_name");
+    const otherItems = applyMemos([...other.rows, ...extra.rows], "disbursement_amount", "recipient_name");
     const ieVendors = sumBy(ie.rows, r => r.payee_name, r => r.expenditure_amount);
     const ieSum = ie.rows.reduce((a, r) => a + (r.expenditure_amount || 0), 0);
     // Split the other payments three ways, so money passed to other committees isn't mistaken for vendor spending:
     // vendors and people (staff, consultants, rent…), gifts and transfers to other groups, and the rest (loan
     // repayments, refunds to donors, moves between the group's own accounts).
     const sum = rows => rows.reduce((a, r) => a + (r.disbursement_amount || 0), 0);
-    const isGift = r => isTransfer(r) && !/LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|LOSS/i.test(`${r.disbursement_description || ""}`)
-      && (!!r.recipient_committee_id || /CONTRIBUTION|DONATION|TRANSFER/i.test(`${r.disbursement_description || ""} ${r.disbursement_purpose_category || ""}`));
+    const isGift = r => isTransfer(r) && !/LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|LOSS|LIQUIDAT/i.test(purposeText(r))
+      && (!!r.recipient_committee_id || /CONTRIBUTION|DONATION|TRANSFER/i.test(purposeText(r)));
     const vendorItems = otherItems.filter(r => conduitOk(r) && !isTransfer(r) && !isSelfPayment(r));
     const giftItems = otherItems.filter(r => !vendorItems.includes(r) && isGift(r) && !isSelfPayment(r));
     const restItems = otherItems.filter(r => !vendorItems.includes(r) && !giftItems.includes(r));
     const vendorRows = sumBy(vendorItems, r => r.recipient_name, r => r.disbursement_amount);
     const giftRows = sumBy(giftItems, r => r.recipient_committee_id || r.recipient_name, r => r.disbursement_amount);
     const restRows = sumBy(restItems, r => r.recipient_name, r => r.disbursement_amount);
-    const partialOther = other.rows.length < other.total;
+    const partialOther = other.rows.length < other.total || extra.partial;
+    const rawSum = otherItems.filter(r => r.raw).reduce((a, r) => a + (r.disbursement_amount || 0), 0);
+    const day = d => new Date(String(d).slice(0, 10) + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+    const rawMsg = extra.rows.length ? `<p class="note">Includes <b>${money(rawSum)}</b> from ${plural(extra.reports.length, "report", "reports")} the FEC hasn't finished processing yet (filed ${listJoin(extra.reports.map(f => day(f.receipt_date)).reverse())}). These figures may change a little once it does.</p>`
+      : raw?.failed ? `<p class="note">Couldn't check for reports the FEC hasn't finished processing yet, so the most recent payments may be missing. Try again in a moment.</p>` : "";
     const topV = vendorRows[0], topG = giftRows[0], topIe = ieVendors[0];
     const summary = lede([
       `In ${cyc(cycle)}, ${esc(name)}`,
@@ -1105,9 +1131,10 @@ async function showGroup(id, name) {
         <div class="total n"><div>Sent to other groups</div><div class="num">${money(sum(giftItems))}</div></div>
         ${restItems.length ? `<div class="total n"><div>Loan repayments, refunds and other</div><div class="num">${money(sum(restItems))}</div></div>` : ""}
       </div>
-      ${partialOther ? `<p class="note">These totals count the ${other.rows.length.toLocaleString()} largest of ${other.total.toLocaleString()} payment records, so the real totals are higher.</p>` : ""}
+      ${partialOther ? `<p class="note">These totals count the ${(other.rows.length + extra.rows.length).toLocaleString()} largest of ${(other.total + (raw?.total || 0)).toLocaleString()} payment records, so the real totals are higher.</p>` : ""}
+      ${rawMsg}
       ${!ieSum && giftItems.length ? `<p class="note">This group reported no ads of its own this cycle. Groups like this often pay for ads through other committees they fund: see <b>Money sent to other groups</b> below, and click a name to see what that group spent.</p>` : ""}`;
-    html += topFive(ie.rows, otherItems, ie.rows.length < ie.total || other.rows.length < other.total);
+    html += topFive(ie.rows, otherItems, ie.rows.length < ie.total || partialOther);
     html += candidatesSection(byCand, id, cycle);
     html += `<h3>Paid for ads & outreach about candidates</h3>`;
     html += ie.rows.length
@@ -2327,8 +2354,12 @@ function groupLeans(ieRows) {
 const isRegistered = r => !!r.committee;
 // Donations and transfers to other committees (federal or state) are not vendor payments,
 // and neither are campaigns repaying loans (usually to the candidate), refunding donors, or losing money on investments.
+// Super PACs with a second "non-contribution" bank account (such as MAGA Inc.) start every line with "NON-CONTRIBUTION:".
+// That's the account's name, not a donation, so it's dropped before reading what the payment was for.
+const purposeText = r => `${r.disbursement_description || ""} ${r.disbursement_purpose_category || ""}`.replace(/\bNON[- ]?CONTRIBUTION( ACCOUNT)?\b:?/gi, " ");
+// Crypto donations turned into cash ("bitcoins received, liquidated") aren't spending either.
 const isTransfer = r => !!r.recipient_committee_id
-  || /CONTRIBUTION|DONATION|TRANSFER|LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|REALIZED LOSS|LOSS ON INVESTMENT|INVESTMENT LOSS/i.test(`${r.disbursement_description || ""} ${r.disbursement_purpose_category || ""}`);
+  || /CONTRIBUTION|DONATION|TRANSFER|LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|REALIZED LOSS|LOSS ON INVESTMENT|INVESTMENT LOSS|LIQUIDAT/i.test(purposeText(r));
 
 // Donation-processing platforms: they pass donors' money to candidates and aren't groups spending to win races.
 const CONDUITS = { C00401224: "ActBlue", C00694323: "WinRed" };
