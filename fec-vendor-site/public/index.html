@@ -232,7 +232,7 @@ if (SIGN_IN) {
       <label><input type="radio" name="mode" value="group"><span>Group (PAC)</span></label>
       <label><input type="radio" name="mode" value="vendor"><span>Vendor or person paid</span></label>
       <label><input type="radio" name="mode" value="top"><span>★ Top vendors</span></label>
-      <label><input type="radio" name="mode" value="dems28"><span>2028 Democrats</span></label>
+      <label><input type="radio" name="mode" value="dems28"><span>2028 presidential: Democrats</span></label>
     </div>
     <form id="searchForm" role="search" autocomplete="off">
       <input type="text" id="q" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
@@ -1324,7 +1324,7 @@ async function showDems28() {
   remember("dems28");
   const cycle = $("cycle").value;
   const ids = DEMS_2028.people.flatMap(p => d28Cmtes(p, cycle).map(c => c[0]));
-  loading("2028 Democrats");
+  loading("possible 2028 Democratic presidential candidates");
   try {
     // Money raised and spent: one lookup per kind of committee covers everyone
     const tot = {};
