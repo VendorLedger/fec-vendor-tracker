@@ -257,8 +257,9 @@ if (SIGN_IN) {
     <form id="searchForm" role="search" autocomplete="off">
       <input type="text" id="q" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
       <select id="minAmt" hidden>
+        <option value="0" selected>All payments (FEC ones under $25,000 as totals)</option>
         <option value="1000000">Payments of $1 million or more (fast)</option>
-        <option value="100000" selected>Payments of $100,000 or more</option>
+        <option value="100000">Payments of $100,000 or more</option>
         <option value="25000">Payments of $25,000 or more (slow)</option>
       </select>
       <span id="who" class="who" hidden>
@@ -1673,7 +1674,7 @@ document.addEventListener("click", e => {
   cell.innerHTML = `<h4 style="margin:6px 0">Who paid ${esc(v.name)}</h4>
     <p class="note" style="margin-top:0"><b>${payers.length.toLocaleString()} ${payers.length === 1 ? "committee" : "committees"}</b> paid ${esc(v.name)} <b>${money(v.total)}</b>
       in ${v.count.toLocaleString()} payment${v.count === 1 ? "" : "s"}${topWho.multi ? `: ${listJoin(kindLine)}` : ""}.
-      Counts the same payments as the list above (${money(topWho.min)} or more each); click the vendor's name for every payment.</p>
+      Counts the same payments as the list above (${topWho.min ? `${money(topWho.min)} or more each` : "all sizes"}); click the vendor's name for every payment.</p>
     <div class="scroll" ${payers.length > 15 ? `style="max-height:480px;overflow-y:auto"` : ""}><table><tr><th></th><th>Paid by</th>${topWho.multi ? "<th>Kind</th>" : ""}<th class="amt">Payments</th><th class="amt">Total</th><th class="amt">Share</th></tr>
     ${payers.map(([id, g], i) => `<tr><td class="rank">${i + 1}</td><td>${payerLink(id, g.name, topWho.showSrc)}</td>${topWho.multi ? `<td><small class="msg">${KIND[g.kind].one}</small></td>` : ""}
       <td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td><td class="amt">${(100 * g.total / v.total).toFixed(g.total / v.total < 0.01 ? 1 : 0)}%</td></tr>`).join("")}</table></div>`;
@@ -2478,15 +2479,17 @@ const irsNote = (info, extra = "") => `<p class="note">${srcBadge("irs")} <b>527
   ${info?.built ? `Source: ${esc(info.built)}.` : ""} Everything marked ${srcBadge("fec")} comes from FEC reports.</p>`;
 async function showTop() {
   remember("top");
-  const cycle = $("cycle").value, min = Number($("minAmt").value), who = getWho();
+  const cycle = $("cycle").value, who = getWho();
+  let min = Number($("minAmt").value);
   if (!who.camp && !who.outside && !who.party && !who.irs && !who.npo && !who.state) {
     $("results").innerHTML = `<div class="card"><p class="err">Tick at least one box: campaigns, outside groups, party committees, 527 groups, nonprofits or state reports.</p></div>`;
     return;
   }
-  const cacheKey = `${cycle}|${min}|${useNotices(cycle)}`;
   const maxPages = hasOwnKey() ? 200 : 3;
   // Ready-made FEC data for recent cycles, built from the FEC's bulk files: no FEC lookups needed
   const pre = await getTopFile(cycle);
+  if (!min && !pre?.s) min = 25000;
+  const cacheKey = `${cycle}|${min}|${useNotices(cycle)}`;
   $("results").innerHTML = `<div class="card"><h2>Top vendors</h2>
     <p class="msg" id="topStatus">Loading payments…</p><div class="progress"><div id="topBar" style="width:2%"></div></div>
     ${pre || hasOwnKey() ? "" : `<p class="err">You're using the practice key, so only a small sample will load. Add your own free API key under "Advanced options" above for the full leaderboard.</p>`}</div>`;
@@ -2577,7 +2580,9 @@ function getTopFile(cycle) {
   return topFiles[cycle];
 }
 function fromTopFile(t, min) {
-  if (min < t.min) return null;   // the file only has payments of $25,000 or more
+  // The file has every payment of $25,000 or more, plus ("s") smaller regular payments added up per payer and vendor,
+  // which are used only for "All payments"
+  if (min ? min < t.min : !t.s) return null;
   const cms = new Map();
   const cmte = id => {
     if (!id || !t.cm[id]) return null;
@@ -2590,6 +2595,9 @@ function fromTopFile(t, min) {
     line_number: r[4], disbursement_description: r[5], disbursement_purpose_category: r[6], memo_code: r[7] || null,
     transaction_id: r[8], back_reference_transaction_id: r[9] || null, file_number: r[10],
     recipient_committee_id: r[11] || null, recipient_committee: cmte(r[11]) }));
+  if (!min) t.s.forEach((r, i) => b.push({ committee_id: r[0], committee: cmte(r[0]), recipient_name: r[1], disbursement_amount: r[2], _n: r[3], _filler: true,
+    disbursement_description: r[4], disbursement_purpose_category: r[5], memo_code: null, transaction_id: `s${i}`, file_number: "",
+    line_number: CONDUITS[r[0]] ? "21B" : "", disbursement_date: "" }));
   const typed = types => b.filter(r => types.includes(r.committee?.committee_type));
   // Memo lines in these files don't say which payment they break down, so count the payment itself and skip its memo lines
   const ie = useNotices(t.cycle)
@@ -2695,8 +2703,11 @@ const isPartyCmte = r => ["X", "Y", "Z"].includes(r.committee?.committee_type);
 // A committee paying itself is moving money between its own accounts: e.g. "NRCC" paying "NRCC",
 // or the DSCC paying "DSCC RECOUNT" / "DSCC HEADQUARTERS" (its separate recount and building accounts).
 const OWN_ACCOUNT = /RECOUNT|HEADQUARTERS|LEGAL|OPERATING|BUILDING|CONVENTION|ACCOUNT|FEDERAL|NONFEDERAL/;
+// Each name worked out once (the state files repeat the same few hundred thousand names across 1.7 million payments)
+const vkCache = new Map();
+const vkey = n => { n = n || ""; let k = vkCache.get(n); if (k === undefined) { k = vendorKey(n); vkCache.set(n, k); } return k; };
 const isSelfPayment = r => {
-  const to = vendorKey(r.recipient_name), from = vendorKey(r.committee?.name);
+  const to = vkey(r.recipient_name), from = vkey(r.committee?.name);
   if (!to || !from) return false;
   if (to === from) return true;
   const first = from.split(" ")[0];
@@ -2714,6 +2725,8 @@ const KIND = {
 const kindLabel = (k, showSrc) => `${KIND[k].one}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}`;
 const listJoin = a => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
 
+// The downloadable list stops here: with every payment size there can be 300,000 vendors, too many to build quickly
+const CSV_MAX = 25000;
 function renderTop(data, cycle, min, side = "all", who = { camp: false, outside: true, party: false }) {
   const { ie, other, ec = [], cc = [] } = data;
   const camp = data.camp || { rows: [], total: 0 };
@@ -2753,7 +2766,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const ecBig = ec.filter(r => (r.disbursement_amount || 0) >= min);
   const outsidePay = !who.outside ? [] : [
     ...applyMemos(ieReal, "expenditure_amount", "payee_name").map(r => ({ name: r.payee_name, amt: r.expenditure_amount, gid: r.committee_id, gname: r.committee?.name, date: r.expenditure_date || r.dissemination_date })),
-    ...applyMemos(otherRows, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, gid: r.committee_id, gname: r.committee?.name, date: r.disbursement_date })),
+    ...applyMemos(otherRows, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, gid: r.committee_id, gname: r.committee?.name, date: r.disbursement_date })),
     ...ecBig.map(r => ({ name: r.payee_name, amt: r.amount, gid: r.committee_id, gname: r.committee_name, date: r.disbursement_date })),
   ].filter(p => keepGroup(p.gid)).map(p => ({ ...p, kind: "outside" }));
   const unknownSum = dem && who.outside ? sumAmt(otherRows.filter(r => !leansFam.get(fam.root(r.committee_id)))) : 0;
@@ -2766,8 +2779,8 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
 
   const payments = [
     ...outsidePay,
-    ...applyMemos(campVendor, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, gid: r.committee_id, gname: r.committee?.name, kind: "camp", date: r.disbursement_date })),
-    ...applyMemos(partyVendor, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, gid: r.committee_id, gname: r.committee?.name, kind: "party", date: r.disbursement_date })),
+    ...applyMemos(campVendor, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, gid: r.committee_id, gname: r.committee?.name, kind: "camp", date: r.disbursement_date })),
+    ...applyMemos(partyVendor, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, gid: r.committee_id, gname: r.committee?.name, kind: "party", date: r.disbursement_date })),
     ...applyMemos(partyF, "expenditure_amount", "payee_name").map(r => ({ name: r.payee_name, amt: r.expenditure_amount, gid: r.committee_id, gname: r.committee?.name || r.committee_name, kind: "party", date: r.expenditure_date })),
     ...applyMemos(partyIE, "expenditure_amount", "payee_name").map(r => ({ name: r.payee_name, amt: r.expenditure_amount, gid: r.committee_id, gname: r.committee?.name, kind: "party", date: r.expenditure_date || r.dissemination_date })),
   ].filter(p => p.name).map(p => ({ ...p, src: "fec" }));
@@ -2781,7 +2794,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const irsUnknownTop = sumBy(irsUnknown, p => p.org, p => p.amt).slice(0, 5);
   const { keep: irsKeep, dup: irsDup } = irsOverlap(irsVendorRows.filter(p => !dem || p.side === "dem")
     .map(p => ({ name: p.name, amt: p.amt, gid: "irs:" + p.ein, gname: p.org, kind: "irs", src: "irs", date: p.date })), payments);
-  payments.push(...irsKeep);
+  for (const p of irsKeep) payments.push(p);   // (one at a time: with every payment size there can be over a million)
 
   // ----- Nonprofits (Form 990 top contractors; yearly totals) -----
   const npoBig = who.npo && data.npo ? data.npo.rows.filter(p => p.amt >= min) : [];
@@ -2791,7 +2804,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const npoUnknownTop = sumBy(npoUnknown, p => p.org, p => p.amt).slice(0, 5);
   const { keep: npoKeep, cut: npoCut } = npoOverlap(npoBig.filter(p => dem ? p.side === "dem" : !!p.side)
     .map(p => ({ name: p.name, amt: p.amt, gid: "npo:" + p.ein, gname: p.org, kind: "npo", src: "npo", date: p.end })), payments.filter(p => p.src === "fec"));
-  payments.push(...npoKeep);
+  for (const p of npoKeep) payments.push(p);
 
   // ----- State races (see STATES) -----
   const stBig = who.state && data.state ? data.state.rows.filter(p => p.amt >= min && !stSkip(p)) : [];
@@ -2800,19 +2813,19 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const stUnknownTop = sumBy(stUnknown, p => `${p.org} (${p.st})`, p => p.amt).slice(0, 5);
   const { keep: stKeep, dup: stDup } = irsOverlap(stBig.filter(p => !dem || p.side === "dem")
     .map(p => ({ name: p.name, amt: p.amt, gid: `st:${p.st}:${p.id}`, gname: `${p.org} (${p.st})`, kind: "state", src: "state", date: p.date })), payments.filter(p => p.src === "fec" || p.src === "irs"));
-  payments.push(...stKeep);
+  for (const p of stKeep) payments.push(p);
 
   // Credit outside-group payments to their group family, so a group's PAC and its ad-running arm count together
   for (const p of payments) memberSpend.set(p.gid, (memberSpend.get(p.gid) || 0) + p.amt);
   for (const p of payments) { if (p.kind !== "outside") continue; const r = fam.root(p.gid); if (fam.members(r).length > 1) { p.gid = r; p.gname = famLabel(r); } }
   const vendors = new Map(), groups = new Map();
   for (const p of payments) {
-    const k = vendorMatchKey(p.name);
+    const k = mk(p.name), n = p.n ?? 1;
     const v = vendors.get(k) || { names: {}, total: 0, by: { camp: 0, outside: 0, party: 0, irs: 0, npo: 0, state: 0 }, count: 0, groups: new Map() };
     v.names[p.name] = (v.names[p.name] || 0) + 1;
-    v.total += p.amt; v.by[p.kind] += p.amt; v.count++;
+    v.total += p.amt; v.by[p.kind] += p.amt; v.count += n;
     const g = v.groups.get(p.gid) || { name: p.gname || p.gid, total: 0, count: 0, kind: p.kind };
-    g.total += p.amt; g.count++; v.groups.set(p.gid, g);
+    g.total += p.amt; g.count += n; v.groups.set(p.gid, g);
     vendors.set(k, v);
     const G = groups.get(p.gid) || { name: p.gname || p.gid, total: 0, vendors: new Set(), kind: p.kind };
     G.total += p.amt; G.vendors.add(k); groups.set(p.gid, G);
@@ -2837,14 +2850,14 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const shortName = { camp: "campaigns", outside: "outside groups", party: "party committees", irs: "527s", npo: "nonprofits", state: "state reports" };
   const fecAsOf = data.fecAsOf && (who.camp || who.outside || who.party) ? ` · FEC data as of ${esc(data.fecAsOf)}; recent reports the FEC hasn't processed yet aren't included` : "";
   let html = `<div class="card">${printBar()}<h2>Top vendors${dem ? ": Democratic side" : ""}</h2>${printStamp([...new Set(kinds.map(k => KIND[k].src))])}
-    <p class="msg" style="margin:0">${cycleLabel(cycle)} · ${esc(listJoin(kinds.map(k => shortName[k])))} · payments of ${money(min)}+${fecAsOf}</p>`;
+    <p class="msg" style="margin:0">${cycleLabel(cycle)} · ${esc(listJoin(kinds.map(k => shortName[k])))} · ${min ? `payments of ${money(min)}+` : "all payments"}${fecAsOf}</p>`;
   if (!vList.length) { $("results").innerHTML = html + `<p>No payments found.</p></div>`; return; }
   html += `${showSrc ? `<p class="note">Reported in: ${srcs.map(x => `${srcBadge(x)} <b>${money(srcSum(x))}</b>`).join(" · ")}</p>` : ""}
     <div class="totals">
       <div class="total n"><div>Paid to ${vList.length.toLocaleString()} vendors</div><div class="num">${money(grand)}</div></div>
       <div class="total n"><div>Biggest vendor: ${esc(vList[0].name)}</div><div class="num">${money(vList[0].total)}</div></div>
       <div class="total n"><div>Committees paying vendors</div><div class="num">${gList.length.toLocaleString()}</div></div>
-      <div class="total n"><div>Payments counted</div><div class="num">${payments.length.toLocaleString()}</div></div>
+      <div class="total n"><div>Payments counted</div><div class="num">${payments.reduce((a, p) => a + (p.n ?? 1), 0).toLocaleString()}</div></div>
     </div>
     ${complete ? "" : `<p class="err">Partial results: loaded ${loadedN.toLocaleString()} of ${totalN.toLocaleString()} payments. ${hasOwnKey() ? "Try a higher payment size." : "Add your own API key for the full list."}</p>`}
     <h3>Top 25 vendors</h3>
@@ -2854,7 +2867,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     ${vList.slice(0, 25).map((v, i) => {
       return `<tr><td class="rank">${i + 1}</td>
         <td>${vendorLink(v.name)}<div class="bar" style="width:${(v.total / max) * 100}%"></div>
-          <small class="msg">${v.count} payment${v.count === 1 ? "" : "s"} · ${pct(v.total)} of all</small>
+          <small class="msg">${v.count.toLocaleString()} payment${v.count === 1 ? "" : "s"} · ${pct(v.total)} of all</small>
           ${showSrc ? `<br>${srcs.filter(s => s === "fec" ? v.total - v.by.irs - v.by.npo - v.by.state : v.by[s]).map(srcBadge).join(" ")}` : ""}</td>
         <td class="no-print"><button class="secondary" data-tvw="${i}">Who paid them</button><br><small class="msg">${v.groups.size.toLocaleString()} ${v.groups.size === 1 ? "committee" : "committees"}</small></td>
         ${multi ? kinds.map(k => `<td class="amt msg bykind">${v.by[k] ? money(v.by[k]) : "–"}</td>`).join("") : ""}
@@ -2862,9 +2875,9 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
         <tr class="d28row" id="tvw-${i}" hidden><td colspan="${4 + (multi ? kinds.length : 0)}"></td></tr>`;
     }).join("")}
     </table></div>
-    <h3 class="csv-only">All ${vList.length.toLocaleString()} vendors</h3>
+    <h3 class="csv-only">${vList.length > CSV_MAX ? `Top ${CSV_MAX.toLocaleString()} of ${vList.length.toLocaleString()}` : `All ${vList.length.toLocaleString()}`} vendors</h3>
     <table class="csv-only"><tr><th>Rank</th><th>Vendor</th><th>Payments</th><th>Biggest client</th>${multi ? kinds.map(k => `<th>${KIND[k].col}</th>`).join("") : ""}<th>Received</th></tr>
-    ${vList.map((v, i) => `<tr><td>${i + 1}</td><td>${esc(v.name)}</td><td>${v.count}</td><td>${esc([...v.groups.values()].sort((a, b) => b.total - a.total)[0]?.name || "")}</td>${multi ? kinds.map(k => `<td>${money(v.by[k])}</td>`).join("") : ""}<td>${money(v.total)}</td></tr>`).join("")}</table>
+    ${vList.slice(0, CSV_MAX).map((v, i) => `<tr><td>${i + 1}</td><td>${esc(v.name)}</td><td>${v.count}</td><td>${esc([...v.groups.values()].sort((a, b) => b.total - a.total)[0]?.name || "")}</td>${multi ? kinds.map(k => `<td>${money(v.by[k])}</td>`).join("") : ""}<td>${money(v.total)}</td></tr>`).join("")}</table>
     <h3>Who paid vendors the most</h3>
     <div class="scroll"><table><tr><th></th><th>Committee</th><th class="amt">Vendors</th><th class="amt">Paid to vendors</th></tr>
     ${gList.slice(0, 15).map((g, i) => `<tr><td class="rank">${i + 1}</td><td>${payerLink(g.id, g.name, showSrc)}${multi ? `<br><small class="msg">${KIND[g.kind].one}</small>` : ""}</td><td class="amt">${g.vendors.size}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
@@ -2913,7 +2926,8 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
       The payment-size filter applies to each yearly total.`) : ""}
     <p class="note">${fake.length ? `Left out ${fake.length} report${fake.length === 1 ? "" : "s"} totaling ${money(fakeSum)} from filers with no FEC registration record. These are usually bogus filings, such as billion-dollar payments to "Warren Buffet".` : ""}
     Payments through credit cards or consultants are credited to the final vendor when the filing lists it.
-    Only payments of ${money(min)} or more are included, so true totals are higher.
+    ${min ? `Only payments of ${money(min)} or more are included, so true totals are higher.`
+      : `FEC payments under ${money(25000)} are counted as one total per committee and vendor, leaving out vendors with less than ${money(5000)} of them. FEC ad spending (independent expenditures) under ${money(25000)} isn't included.`}
     A payment to a vendor is money the vendor <i>received</i>, not profit: ad-buying firms pass most of it on to TV stations and websites and keep a commission.</p>
     </div>`;
   $("results").innerHTML = html;
@@ -2982,7 +2996,7 @@ let guideTimer = 0;
 function updateGuides() {
   const res = $("results"), card = res.querySelector(".card");
   // Jump to: a link to each section, when a page has 3 or more
-  const heads = card ? [...res.querySelectorAll("h3")].filter(h => !h.closest("details, .jump, .trynext") && h.textContent.trim()) : [];
+  const heads = card ? [...res.querySelectorAll("h3")].filter(h => !h.closest("details, .jump, .trynext, .csv-only") && !h.classList.contains("csv-only") && h.textContent.trim()) : [];
   heads.forEach((h, i) => { if (!h.id) h.id = `sec-${i + 1}`; });
   const jumpHtml = heads.length >= 3 ? `<b>Jump to:</b> ${heads.map(h => `<button type="button" class="link" data-jump="${h.id}">${esc(h.textContent.trim().replace(/\s*\(.*?\)/g, "").replace(/:$/, ""))}</button>`).join(" · ")}` : "";
   let jump = res.querySelector(".jump");
