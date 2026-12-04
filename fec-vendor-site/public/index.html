@@ -771,13 +771,14 @@ async function showNonprofit(ein, name) {
           <div class="total n"><div>Donations and grants received</div><div class="num">${opt(latest.totcntrbgfts)}</div></div>
           <div class="total n"><div>Assets at year end</div><div class="num">${opt(latest.totassetsend)}</div></div>
         </div>
-        <h3>Year by year</h3><div class="limited"><div class="scroll"><table><tr><th>Year ending</th><th class="amt">Money in</th><th class="amt">Donations and grants received</th><th class="amt">Money out</th><th class="amt">Officers' pay</th><th class="amt">Other salaries</th><th class="amt">Outside fundraisers' fees</th><th class="amt">Assets at year end</th><th>Return</th></tr>
-        ${limitRows(years.map(y => `<tr><td>${esc(fy(y.tax_prd))}${y.formtype ? `<br><small class="msg">Form ${FORM[y.formtype] || ""}</small>` : ""}</td><td class="amt">${opt(y.totrevenue)}</td><td class="amt">${opt(y.totcntrbgfts)}</td><td class="amt">${opt(y.totfuncexpns)}</td><td class="amt">${opt(y.compnsatncurrofcr)}</td><td class="amt">${opt(y.othrsalwages)}</td><td class="amt">${opt(y.profndraising)}</td><td class="amt">${opt(y.totassetsend)}</td><td>${y.pdf_url ? `<a href="${esc(y.pdf_url)}" target="_blank" rel="noopener">PDF</a>` : ""}</td></tr>`), 15)}
-        </table></div>${showAllBtn(years.length, 15, "years")}</div>`;
+        <h3>Recent years</h3><div class="limited"><div class="scroll"><table><tr><th>Year ending</th><th class="amt">Money in</th><th class="amt">Donations and grants received</th><th class="amt">Money out</th><th class="amt">Officers' pay</th><th class="amt">Other salaries</th><th class="amt">Outside fundraisers' fees</th><th class="amt">Assets at year end</th><th>Return</th></tr>
+        ${limitRows(years.map(y => `<tr><td>${esc(fy(y.tax_prd))}${y.formtype ? `<br><small class="msg">Form ${FORM[y.formtype] || ""}</small>` : ""}</td><td class="amt">${opt(y.totrevenue)}</td><td class="amt">${opt(y.totcntrbgfts)}</td><td class="amt">${opt(y.totfuncexpns)}</td><td class="amt">${opt(y.compnsatncurrofcr)}</td><td class="amt">${opt(y.othrsalwages)}</td><td class="amt">${opt(y.profndraising)}</td><td class="amt">${opt(y.totassetsend)}</td><td>${y.pdf_url ? `<a href="${esc(y.pdf_url)}" target="_blank" rel="noopener">PDF</a>` : ""}</td></tr>`), 4)}
+        </table></div>${showAllBtn(years.length, 4, "years")}</div>`;
     } else {
       html += `<p>No yearly figures are available for this group. ${(d.pdfOnly || []).length ? "Some of its returns are available as PDFs only (see below)." : "It may be too small to file a full 990, or too new to have filed one."}</p>`;
     }
     if ((d.pdfOnly || []).length) html += `<p class="note">Returns without figures above, as PDFs: ${d.pdfOnly.slice(0, 12).map(f => f.pdf_url ? `<a href="${esc(f.pdf_url)}" target="_blank" rel="noopener">${esc(fy(f.tax_prd))}${f.formtype_str ? ` (${esc(f.formtype_str)})` : ""}</a>` : "").filter(Boolean).join(" · ")}.</p>`;
+    html += `<div id="npoGifts"><h3>Money given to PACs and campaigns</h3><p class="msg">Loading gifts reported to the FEC…</p></div>`;
     if (contractors.length) html += `<h3>Top paid contractors (from the app's 990 data)</h3><div class="scroll"><table><tr><th>Year</th><th>Contractor</th><th>What for</th><th class="amt">Paid that year</th></tr>
       ${contractors.slice(0, 25).map(r => `<tr><td><small class="msg">${esc(yearEnding(r.end))}</small></td><td>${vendorLink(r.name)}${r.city ? `<br><small class="msg">${esc(r.city)}, ${esc(r.st || "")}</small>` : ""}</td><td><small class="msg">${esc(r.what || "")}</small></td><td class="amt">${money(r.amt)}</td></tr>`).join("")}
       </table></div>`;
@@ -787,8 +788,42 @@ async function showNonprofit(ein, name) {
       ${contractors.length ? "Top contractors are the five highest-paid contractors over $100,000 that groups reporting political activity list each year." : ""}
       Click <a href="${esc(ppLink)}" target="_blank" rel="noopener">ProPublica's page</a> for staff pay, full returns and more.</p></div>`;
     $("results").innerHTML = html;
+    npoGifts(o.name || name, ppLink);
   } catch (err) { showError($("results"), err); }
 }
+// Gifts the nonprofit made to FEC committees (super PACs, PACs, parties, campaigns), from the committees' own reports
+// of money received. The last three cycles, the 100 largest gifts each (3 FEC lookups). Gifts to other nonprofits
+// are on the 990's Schedule I, which this data doesn't include.
+async function npoGifts(name, ppLink) {
+  const el = () => $("npoGifts");
+  const key = vendorMatchKey(name);
+  try {
+    const cycles = [latestCycle, latestCycle - 2, latestCycle - 4];
+    const loads = await Promise.all(cycles.map(cy => fec("/schedules/schedule_a/", { contributor_name: name, two_year_transaction_period: cy, sort: "-contribution_receipt_amount", per_page: 100 })));
+    if (!el()) return;   // another page was opened meanwhile
+    const rows = loads.flatMap((d, i) => (d.results || [])
+      .filter(r => r.memo_code !== "X" && mk(r.contributor_name).includes(key))   // memo lines repeat a gift already counted
+      .map(r => ({ ...r, cy: cycles[i] })));
+    const partial = loads.some(d => (d.pagination?.count || 0) > 100);
+    if (!rows.length) {
+      el().innerHTML = `<h3>Money given to PACs and campaigns</h3><p class="msg">No gifts to FEC-registered committees found in ${cycles[2] - 1}–${cycles[0]}.</p>${npoGiftNote(ppLink)}`;
+      return;
+    }
+    const groups = sumBy(rows, r => `${r.cy}|${r.committee_id}`, r => r.contribution_receipt_amount);
+    const byCycle = cycles.map(cy => ({ cy, total: rows.filter(r => r.cy === cy).reduce((a, r) => a + (r.contribution_receipt_amount || 0), 0) })).filter(x => x.total);
+    const total = byCycle.reduce((a, x) => a + x.total, 0);
+    el().innerHTML = `<h3>Money given to PACs and campaigns</h3>
+      <p class="msg">${money(total)}${partial ? " or more" : ""} to FEC-registered committees: ${byCycle.map(x => `${money(x.total)} in ${x.cy - 1}–${x.cy}`).join(" · ")}.</p>
+      <div class="limited"><div class="scroll"><table><tr><th>Cycle</th><th>Given to</th><th>Name as filed</th><th class="amt">Gifts</th><th class="amt">Total</th></tr>
+      ${limitRows(groups.map(g => `<tr><td><small class="msg">${g.sample.cy - 1}–${g.sample.cy}</small></td><td>${groupLink(g.sample.committee_id, g.sample.committee?.name || g.sample.committee_id)}</td><td><small class="msg">${esc(g.sample.contributor_name || "")}</small></td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 10)}
+      </table></div>${showAllBtn(groups.length, 10, "recipients")}</div>
+      ${npoGiftNote(ppLink, partial)}`;
+  } catch (err) {
+    if (el()) el().innerHTML = `<h3>Money given to PACs and campaigns</h3><p class="err">${esc(err.message)}</p>`;
+  }
+}
+const npoGiftNote = (ppLink, partial) => `<p class="note">${srcBadge("fec")} From the receiving committees' FEC reports, matched by the giver's name, for the last three election cycles${partial ? " (the 100 largest gifts in each)" : ""}.
+  This covers super PACs, PACs, parties and campaigns only. Grants to other nonprofits, often most of what a group like this gives away, are listed on Schedule I of its 990: open a return's PDF above, or <a href="${esc(ppLink)}" target="_blank" rel="noopener">ProPublica's page</a>.</p>`;
 
 // ---------- Candidate ----------
 async function showCandidate(id, name) {
