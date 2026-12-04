@@ -93,6 +93,12 @@ if (SIGN_IN) {
   .tabs span { display: inline-block; padding: 8px 14px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
   .tabs input:checked + span { background: var(--accent); border-color: var(--accent); color: #fff; }
   .tabs .ico { font-style: normal; margin-right: 6px; }
+  /* Purpose search: topic buttons above the search box */
+  #purposeNote { margin: 0 0 12px; }
+  .pchips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pchips button { padding: 5px 12px; border-radius: 99px; border: 1px solid var(--line); background: none; color: inherit; font: inherit; font-size: 14px; font-weight: 400; cursor: pointer; }
+  .pchips button:hover { border-color: var(--accent); }
+  .pchips button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
   [hidden] { display: none !important; }
   .who { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 0 4px; }
   .who label { white-space: nowrap; cursor: pointer; }
@@ -257,6 +263,11 @@ if (SIGN_IN) {
         <label><input type="radio" name="mode" value="dems28"><span>2028 Presidential: Democrats</span></label>
       </div>
     </div>
+    <div id="purposeNote" hidden>
+      <p class="msg" style="margin:0 0 8px">Pick a topic to find vendors by what they were paid for, or type your own words in the box below, separated by commas.</p>
+      <div class="pchips" id="purposeGroups" role="group" aria-label="Topics"><span class="msg">Loading topics…</span></div>
+      <p class="msg" id="purposeWords" style="margin:8px 0 0; font-size:13px" hidden></p>
+    </div>
     <form id="searchForm" role="search" autocomplete="off">
       <input type="text" id="q" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
       <span id="who" class="who" hidden>
@@ -278,9 +289,6 @@ if (SIGN_IN) {
     <p class="note" id="candNote" style="margin:8px 0 0">Searches all federal candidates <span class="src fec">FEC</span> and state and local candidates in the 18 states with state data <span class="src state">State</span>
       (2023–2024 and 2025–2026 cycles only). State candidates are found by their <b>campaign committee's name</b>, which doesn't always include the candidate's name
       (for example “Friends of Jane Doe” or “Georgians First”). Try the last name only, or the committee's name if you know it.</p>
-    <div class="note" id="purposeNote" style="margin:8px 0 0" hidden>
-      <p style="margin:0 0 6px">Finds vendors by what the payments were for, as written on the reports. Separate words with commas. Each word also finds its usual endings: <i>canvass</i> finds canvassing and canvassers.</p>
-      <p style="margin:0"><b>Or pick a group of words:</b> <span id="purposeGroups">loading…</span></p></div>
     <p class="note" id="groupNote" style="margin:8px 0 0" hidden>Searches every group that reports to the FEC <span class="src fec">FEC</span> (PACs, super PACs and party committees)
       and 527 political groups that report to the IRS instead <span class="src irs">IRS</span> (2019–2020 cycle onward), such as the Democratic and Republican Governors Associations,
       plus nonprofits that file a yearly IRS Form 990 <span class="src npo">990</span> (charities, advocacy groups, unions and trade groups), from ProPublica's Nonprofit Explorer.</p>
@@ -356,13 +364,13 @@ const placeholders = {
   candidate: "Candidate name, e.g. Sherrod Brown",
   group: "Group name, e.g. Senate Leadership Fund",
   vendor: "Vendor or person, e.g. Main Street Media (commas for other spellings)",
-  purpose: "What it was for, e.g. canvassing, door knocking",
+  purpose: "Or type your own words, e.g. door knocking, lit drop",
 };
 const mode = () => document.querySelector('input[name=mode]:checked').value;
 function setMode(m) {
   document.querySelector(`input[name=mode][value=${m}]`).checked = true;
   const top = m === "top", pur = m === "purpose", noQ = top || m === "dems28";
-  $("q").hidden = noQ; $("q").required = !noQ; $("side").hidden = !(top || pur); $("who").hidden = !(top || pur || m === "vendor");
+  $("q").hidden = noQ; $("q").required = !noQ && !pur; $("side").hidden = !(top || pur); $("who").hidden = !(top || pur || m === "vendor");
   $("purposeNote").hidden = !pur;
   if (pur) loadPurposeGroups();
   $("q").placeholder = placeholders[m] || "";
@@ -374,7 +382,7 @@ function setMode(m) {
 $("tabs").addEventListener("change", () => {
   setMode(mode());
   const had = $("results").childElementCount || $("picks").childElementCount;
-  $("q").value = ""; $("picks").innerHTML = ""; $("results").innerHTML = "";
+  $("q").value = ""; $("picks").innerHTML = ""; $("results").innerHTML = ""; pickTopic(null);
   try { if (had && location.search) history.pushState({ n: pageNo() + 1 }, "", location.pathname); } catch (err) { /* opened as a file */ }
   if (mode() === "dems28") showDems28();
 });
@@ -535,7 +543,7 @@ $("searchForm").addEventListener("submit", async e => {
   $("results").innerHTML = "";
   if (mode() === "vendor") { $("picks").innerHTML = ""; return showVendor(q); }
   if (mode() === "top") { $("picks").innerHTML = ""; return showTop(); }
-  if (mode() === "purpose") { $("picks").innerHTML = ""; return showPurpose(q); }
+  if (mode() === "purpose") { $("picks").innerHTML = ""; return q ? showPurpose(q) : showPurpose(null, pickedTopic); }
   if (mode() === "dems28") { $("picks").innerHTML = ""; return showDems28(); }
   $("picks").innerHTML = `<p class="msg">Searching…</p>`;
   try {
@@ -2514,31 +2522,45 @@ function loadPurposeGroups() {
   purposeGroups = fetch("purpose-groups.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null).then(j => j?.groups || {}).catch(() => ({}));
   purposeGroups.then(g => {
     const names = Object.keys(g);
-    $("purposeGroups").innerHTML = names.length ? names.map(n => `<button type="button" class="link" data-pgroup="${esc(n)}">${esc(n)}</button>`).join(" · ") : "none available right now.";
+    $("purposeGroups").innerHTML = names.length ? names.map(n => `<button type="button" data-pgroup="${esc(n)}" aria-pressed="false">${esc(n)}</button>`).join("") : `<span class="msg">No topics available right now.</span>`;
+    pickTopic(pickedTopic);
   });
   return purposeGroups;
 }
-document.addEventListener("click", async e => {
+// The picked topic is highlighted, and the words it searches for are listed under the buttons
+let pickedTopic = null;
+function pickTopic(name) {
+  pickedTopic = name || null;
+  for (const b of document.querySelectorAll("[data-pgroup]")) b.setAttribute("aria-pressed", String(b.dataset.pgroup === pickedTopic));
+  purposeGroups?.then(g => {
+    const words = pickedTopic && g[pickedTopic];
+    $("purposeWords").hidden = !words;
+    if (words) $("purposeWords").textContent = `Searches for: ${words.join(", ")}`;
+  });
+}
+document.addEventListener("click", e => {
   const b = e.target.closest("[data-pgroup]");
   if (!b) return;
-  const words = (await loadPurposeGroups())[b.dataset.pgroup];
-  if (!words) return;
-  $("q").value = words.join(", ");
+  $("q").value = "";
   $("results").innerHTML = "";
-  showPurpose($("q").value);
+  showPurpose(null, b.dataset.pgroup);
 });
-async function showPurpose(q) {
-  const match = purposeMatcher(q);
-  if (!match) return;
-  const norm = x => purposeTerms(x).join(",");
+// Typing your own words un-picks the topic
+$("q").addEventListener("input", () => { if (mode() === "purpose" && pickedTopic) pickTopic(null); });
+// Search by a topic (name) or by typed words (q)
+async function showPurpose(q, name) {
   const groups = await loadPurposeGroups();
-  const title = Object.keys(groups).find(n => norm(groups[n].join(",")) === norm(q)) || purposeTerms(q).map(t => t.toLowerCase()).join(", ");
-  return showTop({ q, match, title });
+  if (name && !groups[name]) name = null;
+  if (name) q = groups[name].join(", ");
+  const match = purposeMatcher(q);
+  if (!match) { $("q").focus(); return; }
+  pickTopic(name);
+  return showTop({ q, match, topic: name, title: name || purposeTerms(q).map(t => t.toLowerCase()).join(", ") });
 }
 
 // opts (Purpose search only): { q: the words searched, match: test for a purpose text, title }
 async function showTop(opts = {}) {
-  if (opts.match) remember("purpose", { q: opts.q }); else remember("top");
+  if (opts.match) remember("purpose", opts.topic ? { topic: opts.topic } : { q: opts.q }); else remember("top");
   const cycle = $("cycle").value, who = getWho();
   // Every payment size, using the ready-made FEC file (2020 on). Older cycles are looked up live from the FEC,
   // which is only practical for payments of $100,000 or more.
@@ -3082,6 +3104,7 @@ function restore() {
     else if (view === "group" && p.get("ein")) { $("q").value = name || ""; showIrsGroup(p.get("ein"), name || p.get("ein")); }
     else if (view === "group" && id) { $("q").value = name; showGroup(id, name); }
     else if (view === "vendor" && p.get("q")) { $("q").value = p.get("q"); showVendor(p.get("q")); }
+    else if (view === "purpose" && p.get("topic")) { $("q").value = ""; showPurpose(null, p.get("topic")); }
     else if (view === "purpose" && p.get("q")) { $("q").value = p.get("q"); showPurpose(p.get("q")); }
     else if (view === "top") showTop();
     else if (view === "dems28") showDems28();
@@ -3140,7 +3163,7 @@ new MutationObserver(() => { clearTimeout(guideTimer); guideTimer = setTimeout(u
 document.addEventListener("click", e => {
   if (!e.target.closest("[data-newsearch]")) return;
   if (mode() === "top" || mode() === "dems28") setMode("candidate");
-  $("q").value = ""; $("picks").innerHTML = ""; $("results").innerHTML = "";
+  $("q").value = ""; $("picks").innerHTML = ""; $("results").innerHTML = ""; pickTopic(null);
   try { if (location.search) history.pushState({ n: pageNo() + 1 }, "", location.pathname); } catch (err) { /* opened as a file */ }
   window.scrollTo({ top: 0, behavior: "smooth" });
   $("q").focus({ preventScroll: true });
