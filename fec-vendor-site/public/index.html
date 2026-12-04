@@ -291,6 +291,7 @@ if (SIGN_IN) {
       </span>
       <select id="side" hidden>
         <option value="dem" selected>Democratic side only</option>
+        <option value="rep">Republican side only</option>
         <option value="all">Both parties</option>
       </select>
       <select id="cycle"></select>
@@ -2601,7 +2602,7 @@ async function showTop(opts = {}) {
   // The default view (all payments, every box ticked) is built ahead of time: show that if it's up to date
   if (!opts.match && !min && Object.values(who).every(Boolean) && $("source").value === "auto") {
     const board = await getBoard(cycle);
-    const view = board?.views[$("side").value === "dem" ? "dem" : "all"];
+    const view = board?.views[$("side").value];   // "all", "dem" or "rep"; an older board without one is added up live
     if (view) { showBoard(view); return; }
   }
   const pre = await getTopFile(cycle);
@@ -2891,12 +2892,13 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     const { ie, other, ec = [], cc = [] } = data;
     const camp = data.camp || { rows: [], total: 0 };
     const party = data.party || { b: { rows: [], total: 0 }, f: [] };
-    const dem = side === "dem";
+    // The side picked: "dem", "rep", or null for both parties
+    const want = side === "dem" || side === "rep" ? side : null, oneSide = !!want;
     const sumAmt = rows => rows.reduce((a, r) => a + (r.disbursement_amount ?? r.expenditure_amount ?? 0), 0);
     const fake = [...ie.rows, ...other.rows, ...camp.rows, ...party.b.rows].filter(r => !isRegistered(r));
     const fakeSum = sumAmt(fake);
     // Campaigns and party committees: their side is simply their party
-    const partySide = r => !dem || r.committee?.party === "DEM";
+    const partySide = r => !oneSide || r.committee?.party === (want === "dem" ? "DEM" : "REP");
 
     // ----- Candidate campaigns -----
     const campReal = who.camp ? camp.rows.filter(r => isRegistered(r) && partySide(r)) : [];
@@ -2917,7 +2919,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     const fam = buildFamilies([...ieReal.map(r => r.committee), ...bReal.map(r => r.committee), ...bReal.map(r => r.recipient_committee)]);
     const leansFam = familyLeans(ieReal, bReal.filter(isTransfer), fam);
     const leans = new Map([...ieReal, ...bReal].map(r => [r.committee_id, leansFam.get(fam.root(r.committee_id))]).filter(([, l]) => l));
-    const keepGroup = id => !dem || (KNOWN_SIDE[id] ? KNOWN_SIDE[id] === "dem" : (l => l && l.dem > l.rep)(leansFam.get(fam.root(id))));
+    const keepGroup = id => !oneSide || (KNOWN_SIDE[id] ? KNOWN_SIDE[id] === want : (l => l && (want === "dem" ? l.dem > l.rep : l.rep > l.dem))(leansFam.get(fam.root(id))));
     // A family's label: its biggest members' names, e.g. "SMP / WINSENATE"
     const memberSpend = new Map();
     const famLabel = root => { const ns = [...fam.members(root)].sort((a, b) => (memberSpend.get(b) || 0) - (memberSpend.get(a) || 0)).map(fam.name).filter(Boolean); return ns.slice(0, 3).join(" / ") + (ns.length > 3 ? ` + ${ns.length - 3} more` : ""); };
@@ -2929,12 +2931,12 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
       ...applyMemos(otherRows, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, pur: r.disbursement_description, gid: r.committee_id, gname: r.committee?.name, date: r.disbursement_date })),
       ...ecBig.map(r => ({ name: r.payee_name, amt: r.amount, gid: r.committee_id, gname: r.committee_name, date: r.disbursement_date })),
     ].filter(p => keepGroup(p.gid)).map(p => ({ ...p, kind: "outside" }));
-    const unknownSum = dem && who.outside ? sumAmt(otherRows.filter(r => !leansFam.get(fam.root(r.committee_id)))) : 0;
+    const unknownSum = oneSide && who.outside ? sumAmt(otherRows.filter(r => !leansFam.get(fam.root(r.committee_id)))) : 0;
     // Issue ads from organizations whose side can't be told (they file no for/against spending)
-    const ecUnknown = dem && who.outside ? ecBig.filter(r => !leans.has(r.committee_id)) : [];
+    const ecUnknown = oneSide && who.outside ? ecBig.filter(r => !leans.has(r.committee_id)) : [];
     const ecUnknownSum = ecUnknown.reduce((a, r) => a + (r.amount || 0), 0);
     // Member communications: each one says for/against a candidate, so classify each payment
-    const ccRows = dem ? cc.filter(r => ccSide(r) === "dem") : cc;
+    const ccRows = oneSide ? cc.filter(r => ccSide(r) === want) : cc;
     const ccOrgs = sumBy(ccRows, r => r.committee_id, r => r.transaction_amount);
 
     const payments = [
@@ -2949,10 +2951,10 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     const irsBig = who.irs && data.irs ? data.irs.rows.filter(p => p.amt >= min) : [];
     const irsVendorRows = irsBig.filter(p => !irsSkip(p));
     const irsTransferSum = irsBig.filter(p => irsIsTransfer(p) || irsSelf(p)).reduce((a, p) => a + p.amt, 0);
-    const irsUnknown = dem ? irsVendorRows.filter(p => !p.side) : [];
+    const irsUnknown = oneSide ? irsVendorRows.filter(p => !p.side) : [];
     const irsUnknownSum = irsUnknown.reduce((a, p) => a + p.amt, 0);
     const irsUnknownTop = sumBy(irsUnknown, p => p.org, p => p.amt).slice(0, 5);
-    const { keep: irsKeep, dup: irsDup } = irsOverlap(irsVendorRows.filter(p => !dem || p.side === "dem")
+    const { keep: irsKeep, dup: irsDup } = irsOverlap(irsVendorRows.filter(p => !oneSide || p.side === want)
       .map(p => ({ name: p.name, amt: p.amt, pur: p.purpose, gid: "irs:" + p.ein, gname: p.org, kind: "irs", src: "irs", date: p.date })), payments);
     for (const p of irsKeep) payments.push(p);   // (one at a time: with every payment size there can be over a million)
 
@@ -2962,28 +2964,28 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     const npoUnknown = npoBig.filter(p => !p.side);
     const npoUnknownSum = npoUnknown.reduce((a, p) => a + p.amt, 0);
     const npoUnknownTop = sumBy(npoUnknown, p => p.org, p => p.amt).slice(0, 5);
-    const { keep: npoKeep, cut: npoCut } = npoOverlap(npoBig.filter(p => dem ? p.side === "dem" : !!p.side)
+    const { keep: npoKeep, cut: npoCut } = npoOverlap(npoBig.filter(p => oneSide ? p.side === want : !!p.side)
       .map(p => ({ name: p.name, amt: p.amt, pur: p.what, gid: "npo:" + p.ein, gname: p.org, kind: "npo", src: "npo", date: p.end })), payments.filter(p => p.src === "fec"));
     for (const p of npoKeep) payments.push(p);
 
     // ----- State races (see STATES) -----
     const stBig = who.state && data.state ? data.state.rows.filter(p => p.amt >= min && !stSkip(p)) : [];
-    const stUnknown = dem ? stBig.filter(p => !p.side) : [];
+    const stUnknown = oneSide ? stBig.filter(p => !p.side) : [];
     const stUnknownSum = stUnknown.reduce((a, p) => a + p.amt, 0);
     const stUnknownTop = sumBy(stUnknown, p => `${p.org} (${p.st})`, p => p.amt).slice(0, 5);
-    const { keep: stKeep, dup: stDup } = irsOverlap(stBig.filter(p => !dem || p.side === "dem")
+    const { keep: stKeep, dup: stDup } = irsOverlap(stBig.filter(p => !oneSide || p.side === want)
       .map(p => ({ name: p.name, amt: p.amt, pur: p.purpose, gid: `st:${p.st}:${p.id}`, gname: `${p.org} (${p.st})`, kind: "state", src: "state", date: p.date })), payments.filter(p => p.src === "fec" || p.src === "irs"));
     for (const p of stKeep) payments.push(p);
 
     // Credit outside-group payments to their group family, so a group's PAC and its ad-running arm count together
     for (const p of payments) memberSpend.set(p.gid, (memberSpend.get(p.gid) || 0) + p.amt);
     for (const p of payments) { if (p.kind !== "outside") continue; const r = fam.root(p.gid); if (fam.members(r).length > 1) { p.gid = r; p.gname = famLabel(r); } }
-    return { allPayments: payments, ie, other, ec, cc, camp, party, dem, sumAmt, fake, fakeSum, partySide, campReal, campVendor, campTransferSum, partyB, partyVendor, partyTransferSum, partyF, partyIE, ieReal, bReal, conduitSum, fam, leansFam, leans, keepGroup, memberSpend, famLabel, transferSum, otherRows, ecBig, outsidePay, unknownSum, ecUnknown, ecUnknownSum, ccRows, ccOrgs, irsBig, irsVendorRows, irsTransferSum, irsUnknown, irsUnknownSum, irsUnknownTop, irsKeep, irsDup, npoBig, npoUnknown, npoUnknownSum, npoUnknownTop, npoKeep, npoCut, stBig, stUnknown, stUnknownSum, stUnknownTop, stKeep, stDup };
+    return { allPayments: payments, ie, other, ec, cc, camp, party, want, oneSide, sumAmt, fake, fakeSum, partySide, campReal, campVendor, campTransferSum, partyB, partyVendor, partyTransferSum, partyF, partyIE, ieReal, bReal, conduitSum, fam, leansFam, leans, keepGroup, memberSpend, famLabel, transferSum, otherRows, ecBig, outsidePay, unknownSum, ecUnknown, ecUnknownSum, ccRows, ccOrgs, irsBig, irsVendorRows, irsTransferSum, irsUnknown, irsUnknownSum, irsUnknownTop, irsKeep, irsDup, npoBig, npoUnknown, npoUnknownSum, npoUnknownTop, npoKeep, npoCut, stBig, stUnknown, stUnknownSum, stUnknownTop, stKeep, stDup };
   };
   const prepKey = [cycle, min, side, JSON.stringify(who), useNotices(cycle)].join("|");
   const P = opts.match && prepCache.key === prepKey ? prepCache.val : prep();
   if (opts.match) { prepCache.key = prepKey; prepCache.val = P; }
-  const { ie, other, ec, cc, camp, party, dem, sumAmt, fake, fakeSum, partySide, campReal, campVendor, campTransferSum, partyB, partyVendor, partyTransferSum, partyF, partyIE, ieReal, bReal, conduitSum, fam, leansFam, leans, keepGroup, memberSpend, famLabel, transferSum, otherRows, ecBig, outsidePay, unknownSum, ecUnknown, ecUnknownSum, ccRows, ccOrgs, irsBig, irsVendorRows, irsTransferSum, irsUnknown, irsUnknownSum, irsUnknownTop, irsKeep, irsDup, npoBig, npoUnknown, npoUnknownSum, npoUnknownTop, npoKeep, npoCut, stBig, stUnknown, stUnknownSum, stUnknownTop, stKeep, stDup } = P;
+  const { ie, other, ec, cc, camp, party, want, oneSide, sumAmt, fake, fakeSum, partySide, campReal, campVendor, campTransferSum, partyB, partyVendor, partyTransferSum, partyF, partyIE, ieReal, bReal, conduitSum, fam, leansFam, leans, keepGroup, memberSpend, famLabel, transferSum, otherRows, ecBig, outsidePay, unknownSum, ecUnknown, ecUnknownSum, ccRows, ccOrgs, irsBig, irsVendorRows, irsTransferSum, irsUnknown, irsUnknownSum, irsUnknownTop, irsKeep, irsDup, npoBig, npoUnknown, npoUnknownSum, npoUnknownTop, npoKeep, npoCut, stBig, stUnknown, stUnknownSum, stUnknownTop, stKeep, stDup } = P;
   // Purpose search: keep only payments whose purpose matches (copies of FEC payments were already left out above, using every payment)
   const payments = opts.match ? P.allPayments.filter(p => opts.match(p.pur)) : P.allPayments;
   const vendors = new Map(), groups = new Map();
@@ -3018,7 +3020,10 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
 
   const shortName = { camp: "campaigns", outside: "outside groups", party: "party committees", irs: "527s", npo: "nonprofits", state: "state reports" };
   const fecAsOf = data.fecAsOf && (who.camp || who.outside || who.party) ? ` · FEC data as of ${esc(data.fecAsOf)}; recent reports the FEC hasn't processed yet aren't included` : "";
-  let html = `<div class="card">${printBar()}<h2>${opts.match ? `Purpose: ${esc(opts.title)}${dem ? " (Democratic side)" : ""}` : `Top vendors${dem ? ": Democratic side" : ""}`}</h2>${printStamp([...new Set(kinds.map(k => KIND[k].src))])}
+  // Words for the side picked, used in headings and notes
+  const sw = { dem: { adj: "Democratic", pl: "Democrats", one: "a Democrat", other: "Republicans", parties: "DNC, DSCC and DCCC" },
+               rep: { adj: "Republican", pl: "Republicans", one: "a Republican", other: "Democrats", parties: "RNC, NRSC and NRCC" } }[want] || {};
+  let html = `<div class="card">${printBar()}<h2>${opts.match ? `Purpose: ${esc(opts.title)}${oneSide ? ` (${sw.adj} side)` : ""}` : `Top vendors${oneSide ? `: ${sw.adj} side` : ""}`}</h2>${printStamp([...new Set(kinds.map(k => KIND[k].src))])}
     ${opts.match ? `<p class="msg" style="margin:0 0 4px">${topicNames.length ? `<label class="ptopic no-print">Topic:<select data-ptopic>${opts.topic ? "" : `<option selected disabled>Your own words</option>`}${topicNames.map(n => `<option${n === opts.topic ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label> · ` : ""}Searches for: ${esc(purposeTerms(opts.q).map(t => t.toLowerCase()).join(", "))}</p>` : ""}
     <p class="msg" style="margin:0">${cycleLabel(cycle)} · ${esc(listJoin(kinds.map(k => shortName[k])))} · ${min ? `payments of ${money(min)}+` : "all payments"}${fecAsOf}</p>`;
   if (!vList.length) { $("results").innerHTML = html + `<p>No payments found.</p></div>`; return; }
@@ -3054,9 +3059,9 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     <div class="scroll"><table><tr><th></th><th>Committee</th><th class="amt">Vendors</th><th class="amt">Paid to vendors</th></tr>
     ${gList.slice(0, opts.match ? 50 : 15).map((g, i) => `<tr${opts.match ? ` class="gprow" data-rank="${i + 1}"${i >= 15 ? " hidden" : ""}` : ""}><td class="rank">${i + 1}</td><td>${payerLink(g.id, g.name, showSrc)}${multi ? `<br><small class="msg">${KIND[g.kind].one}</small>` : ""}</td><td class="amt">${g.vendors.size}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
     </table></div>
-    ${!who.outside || opts.match ? "" : `<h3>Organizations messaging their members${dem ? " for Democrats" : ""}</h3>
+    ${!who.outside || opts.match ? "" : `<h3>Organizations messaging their members${oneSide ? ` for ${sw.pl}` : ""}</h3>
     <p class="note">Communication costs: what corporations, unions and membership groups spent messaging their own members or employees
-    ${dem ? "to support Democrats or oppose Republicans in general elections" : "about candidates"}. All amounts, ${cycle - 1}–${cycle}.
+    ${oneSide ? `to support ${sw.pl} or oppose ${sw.other} in general elections` : "about candidates"}. All amounts, ${cycle - 1}–${cycle}.
     These reports don't name a vendor, so they aren't in the vendor rankings above.</p>
     ${ccOrgs.length ? `<div class="scroll"><table><tr><th></th><th>Organization</th><th>Example candidate</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${ccOrgs.slice(0, 15).map((o, i) => `<tr><td class="rank">${i + 1}</td><td>${groupLink(o.sample.committee_id, o.sample.committee_name)}</td>
@@ -3070,14 +3075,14 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     ${useNotices(cycle) ? "" : "For this cycle ad spending comes from regular reports, which list no purpose, so an ad payment is searched only when it matches a 24/48-hour report (about two-thirds of the money)."}
     FEC payments under ${money(25000)} are kept as totals per committee and vendor with their 3 most common purposes; any others are counted under the most common one.</p>` : ""}
     ${multi ? `<p class="note"><b>Nothing is counted twice.</b> Only final payments to vendors and people are counted. Money moving between committees, such as a PAC giving to a campaign or a party sending money to a state party, is left out, so it is only counted when it is finally spent.</p>` : ""}
-    ${who.camp ? `<p class="note"><b>Candidate campaigns:</b> payments by House, Senate and presidential campaign committees${dem ? " of Democratic candidates" : ""}.
+    ${who.camp ? `<p class="note"><b>Candidate campaigns:</b> payments by House, Senate and presidential campaign committees${oneSide ? ` of ${sw.adj} candidates` : ""}.
     Left out: money sent to other committees (such as parties or joint fundraising funds), donor refunds, and loan repayments, which usually go back to the candidate${campTransferSum > 0 ? ` (${money(campTransferSum)} left out this way)` : ""}.</p>` : ""}
-    ${who.party ? `<p class="note"><b>Party committees:</b> national, state and local party committees${dem ? " of the Democratic Party" : ""}, such as the ${dem ? "DNC, DSCC and DCCC" : "DNC, RNC, DSCC, NRSC, DCCC and NRCC"} and state parties.
+    ${who.party ? `<p class="note"><b>Party committees:</b> national, state and local party committees${oneSide ? ` of the ${sw.adj} Party` : ""}, such as the ${oneSide ? sw.parties : "DNC, RNC, DSCC, NRSC, DCCC and NRCC"} and state parties.
     Includes their regular spending, coordinated spending they make on a candidate's behalf, and any independent expenditures they file.
     Left out: transfers to other party committees and candidates, loan and credit-line repayments, and payments between a party's own accounts${partyTransferSum > 0 ? ` (${money(partyTransferSum)} left out this way)` : ""}.
     Only party money raised under federal limits is shown; separate national party accounts for buildings, legal costs and conventions are not included.</p>` : ""}
-    ${dem && who.outside ? `<p class="note"><b>Which groups count as Democratic-aligned:</b> each ad & outreach payment says which candidate it is about and whether it supports or opposes them.
-    A group is included if more of its money went to supporting Democrats or opposing Republicans than the reverse. Attacks only count toward a side in general elections, since attacks in a primary or runoff usually come from the same party.
+    ${oneSide && who.outside ? `<p class="note"><b>Which groups count as ${sw.adj}-aligned:</b> each ad & outreach payment says which candidate it is about and whether it supports or opposes them.
+    A group is included if more of its money went to supporting ${sw.pl} or opposing ${sw.other} than the reverse. Attacks only count toward a side in general elections, since attacks in a primary or runoff usually come from the same party.
     A PAC that runs no ads of its own is judged by where it sends money: to Democratic or Republican candidates and parties, or to groups already known to lean one way.
     All of that group's vendor payments are then counted, including consultants and staff.
     ${unknownSum > 0 ? `Groups whose side still can't be told were left out (${money(unknownSum)} in vendor payments).` : ""}</p>` : ""}
@@ -3088,16 +3093,16 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     Vendor rankings also include issue ads that mention a candidate (electioneering communications).
     ${ecUnknown.length ? `${ecUnknown.length} issue-ad payment${ecUnknown.length === 1 ? "" : "s"} totaling ${money(ecUnknownSum)} were left out because the organization behind them files no for/against spending, so its side can't be told.` : ""}
     Donations and transfers to other committees are left out, since they are not vendors${transferSum > 0 ? ` (${money(transferSum)} left out this way)` : ""}.</p>`}
-    ${who.irs ? irsNote(data.irs, `${dem ? `IRS reports don't say which candidates a group backs, so a 527 group counts as Democratic when its name makes that clear (for example "Democratic", DGA, DLCC, DAGA, EMILY's List, AFSCME, SEIU),
-      or when most of the money it got from other 527 groups came from Democratic ones (for example, the DGA funds "Protect Our Wisconsin").
+    ${who.irs ? irsNote(data.irs, `${oneSide ? `IRS reports don't say which candidates a group backs, so a 527 group counts as ${sw.adj} when its name makes that clear (for example ${want === "dem" ? `"Democratic", DGA, DLCC, DAGA, EMILY's List, AFSCME, SEIU` : `"Republican", GOP, RGA, RSLC, RAGA`}),
+      or when most of the money it got from other 527 groups came from ${sw.adj} ones${want === "dem" ? ` (for example, the DGA funds "Protect Our Wisconsin")` : ""}.
       ${irsUnknownSum > 0 ? `527 groups whose side can't be told were left out (${money(irsUnknownSum)}; biggest: ${irsUnknownTop.map(o => esc(o.key)).join(", ")}).` : ""}` : ""}
       ${irsTransferSum > 0 ? `${money(irsTransferSum)} in IRS gifts and transfers were left out.` : ""}
       ${irsDup.length ? `<b>${irsDup.length} IRS payment${irsDup.length === 1 ? "" : "s"} (${money(irsDup.reduce((a, p) => a + p.amt, 0))}) ${irsDup.length === 1 ? "was" : "were"} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days).` : "No IRS payment looked like a copy of an FEC payment (same vendor, same amount, within 3 days)."}`) : ""}
-    ${who.state ? stateNote(data.state, cycle, `${dem ? `A state committee counts as Democratic when the state lists its candidate as a Democrat, when its name makes that clear, or, failing that, by where its money goes and comes from: gifts to and from Democratic or Republican committees, party filing fees, and (in Michigan and Ohio) ads for or against candidates.
+    ${who.state ? stateNote(data.state, cycle, `${oneSide ? `A state committee counts as ${sw.adj} when the state lists its candidate as ${sw.one}, when its name makes that clear, or, failing that, by where its money goes and comes from: gifts to and from Democratic or Republican committees, party filing fees, and (in Michigan and Ohio) ads for or against candidates.
       ${stUnknownSum > 0 ? `State committees whose side can't be told were left out (${money(stUnknownSum)}; biggest: ${stUnknownTop.map(o => esc(o.key)).join(", ")}).` : ""}` : ""}
       ${stDup.length ? `<b>${stDup.length} state payment${stDup.length === 1 ? "" : "s"} (${money(stDup.reduce((a, p) => a + p.amt, 0))}) ${stDup.length === 1 ? "was" : "were"} left out as copies</b> of FEC or IRS payments (same vendor, same amount, within 3 days).` : ""}`) : ""}
     ${who.npo ? npoNote(data.npo, `A nonprofit's side is judged from its name, plus a short list of well-known groups (for example Majority Forward, Sixteen Thirty Fund, America Votes, AFL-CIO; or Americans for Prosperity, One Nation).
-      ${dem ? "Only Democratic-aligned nonprofits are counted." : "Only nonprofits known to lean one way are counted, since many others are business or professional groups."}
+      ${oneSide ? `Only ${sw.adj}-aligned nonprofits are counted.` : "Only nonprofits known to lean one way are counted, since many others are business or professional groups."}
       ${npoUnknownSum > 0 ? `Nonprofits whose side can't be told were left out (${money(npoUnknownSum)}; biggest: ${npoUnknownTop.map(o => esc(o.key)).join(", ")}).` : ""}
       ${npoCut > 0 ? `${money(npoCut)} was subtracted from 990 figures because the same group already reported paying that vendor to the FEC.` : ""}
       ${min ? `The ${money(min)} minimum applies to each yearly total.` : ""}`) : ""}
