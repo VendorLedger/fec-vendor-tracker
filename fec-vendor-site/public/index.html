@@ -96,6 +96,7 @@ if (SIGN_IN) {
   [hidden] { display: none !important; }
   .who { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 0 4px; }
   .who label { white-space: nowrap; cursor: pointer; }
+  .topn[aria-pressed="true"] { font-weight: 700; text-decoration: none; color: inherit; cursor: default; }
   .bar { height: 8px; border-radius: 4px; background: var(--accent); margin-top: 4px; min-width: 2px; }
   .rank { color: var(--muted); font-variant-numeric: tabular-nums; width: 28px; }
   .headline { font-size: 18px; line-height: 1.5; margin: 14px 0; }
@@ -1652,6 +1653,19 @@ document.addEventListener("click", async e => {
 
 // "Who paid them" on Top vendors: every committee that paid one vendor, from the payments already loaded
 let topWho = null;
+// Top 25 / 50 / 100: all 100 rows are on the page, and the rest are just hidden
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-topn]");
+  if (!b) return;
+  const n = Number(b.dataset.topn), card = b.closest(".card");
+  card.querySelectorAll("[data-topn]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  card.querySelectorAll("tr.toprow").forEach(tr => {
+    const hide = Number(tr.dataset.rank) > n;
+    tr.hidden = hide;
+    const detail = tr.nextElementSibling;
+    if (hide && detail?.classList.contains("d28row")) { detail.hidden = true; const w = tr.querySelector("[data-tvw]"); if (w) w.textContent = "Who paid them"; }
+  });
+});
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-tvw]");
   if (!b || !topWho) return;
@@ -1693,7 +1707,7 @@ const printStamp = (srcs = ["fec"]) => `<p class="print-only note">Printed ${new
 const limitRows = (rowsHtml, limit) => rowsHtml.map((r, i) => i < limit ? r : r.replace(/^<tr/, '<tr class="more"')).join("");
 const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary showall" data-showall>Show all ${n.toLocaleString()} ${what}</button>` : "";
 // The sections a one-page summary keeps (by heading), and how many rows of each list
-const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top 25 vendors|Who paid vendors the most)/;
+const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most)/;
 const SUMMARY_ROWS = [10, 5];   // the page's first list keeps 10 rows, later lists 5
 const SUMMARY_ROWS_FOR = [[/^Who paid them/, 50], [/^Vendors and people paid/, 10], [/^Recent years/, 4]];   // lists that keep more rows than that
 function printSummary() {
@@ -2887,14 +2901,15 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
       <div class="total n"><div>Payments counted</div><div class="num">${payments.reduce((a, p) => a + (p.n ?? 1), 0).toLocaleString()}</div></div>
     </div>
     ${complete ? "" : `<p class="err">Partial results: loaded ${loadedN.toLocaleString()} of ${totalN.toLocaleString()} payments. ${hasOwnKey() ? "The FEC limits how many can be looked up at once." : "Add your own API key for the full list."}</p>`}
-    <h3>Top 25 vendors</h3>
-    <p class="note">Click a vendor to see every payment to them, or click <b>Who paid them</b> for a summary of every committee that paid that vendor.</p>
+    <h3>Top vendors</h3>
+    <p class="note">Show: ${[25, 50, 100].map(n => `<button type="button" class="link topn" data-topn="${n}" aria-pressed="${n === 25}">Top ${n}</button>`).join(" · ")}.
+      Click a vendor to see every payment to them, or click <b>Who paid them</b> for a summary of every committee that paid that vendor.</p>
     <div class="scroll"><table><tr><th></th><th>Vendor</th><th class="no-print">Who paid them</th>${multi ? kinds.map(k => `<th class="amt bykind">${KIND[k].col}${showSrc ? `<br>${srcBadge(KIND[k].src)}` : ""}</th>`).join("") : ""}<th class="amt">Received</th></tr>
-    ${(topWho = { list: vList.slice(0, 25), showSrc, multi, min }, "")}
-    ${vList.slice(0, 25).map((v, i) => {
-      return `<tr><td class="rank">${i + 1}</td>
-        <td>${vendorLink(v.name)}<div class="bar" style="width:${(v.total / max) * 100}%"></div>
-          ${showSrc ? `${srcs.filter(s => s === "fec" ? v.total - v.by.irs - v.by.npo - v.by.state : v.by[s]).map(srcBadge).join(" ")}` : ""}</td>
+    ${(topWho = { list: vList.slice(0, 100), showSrc, multi, min }, "")}
+    ${vList.slice(0, 100).map((v, i) => {
+      return `<tr class="toprow" data-rank="${i + 1}"${i >= 25 ? " hidden" : ""}><td class="rank">${i + 1}</td>
+        <td>${vendorLink(v.name)}
+          ${showSrc ? `<br>${srcs.filter(s => s === "fec" ? v.total - v.by.irs - v.by.npo - v.by.state : v.by[s]).map(srcBadge).join(" ")}` : ""}</td>
         <td class="no-print"><button class="secondary" data-tvw="${i}">Who paid them</button><br><small class="msg">${v.groups.size.toLocaleString()} ${v.groups.size === 1 ? "committee" : "committees"}</small></td>
         ${multi ? kinds.map(k => `<td class="amt msg bykind">${v.by[k] ? money(v.by[k]) : "–"}</td>`).join("") : ""}
         <td class="amt"><b>${money(v.total)}</b></td></tr>
