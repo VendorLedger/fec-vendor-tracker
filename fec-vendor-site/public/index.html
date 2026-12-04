@@ -1765,8 +1765,8 @@ async function showVendor(q) {
   loading(`payments to "${q}"`);
   try {
     const spenderTypes = [...(who.outside ? OUTSIDE_TYPES : []), ...(who.camp ? ["H", "S", "P"] : []), ...(who.party ? ["X", "Y"] : [])];
-    const spellings = spellingVariants(q);
     const none = { rows: [], total: 0 };
+    const spellings = spenderTypes.length ? await splitSpellings(q, spellingVariants(q), cycle) : spellingVariants(q);
     // If the FEC part fails (for example the hourly lookup limit), still show IRS and 990 results, with a warning
     let fecErr = null;
     const soft = (promise, empty = none) => promise.catch(e => { fecErr = fecErr || e; return empty; });
@@ -2047,6 +2047,18 @@ function spellingVariants(q) {
     }
   }
   return [...out.values()].slice(0, 6);
+}
+// "NGPVAN" typed without its space misses "NGP VAN", which the FEC treats as a different name (and which is how
+// the DNC and most others write it). For a one-word name of 5 to 10 letters, try it split in two at each point
+// (one quick lookup each), and add every split the FEC has at least as many payers for as the name as typed.
+async function splitSpellings(q, spellings, cycle) {
+  const w = q.trim();
+  if (!/^[A-Za-z0-9]{5,10}$/.test(w) || spellings.some(sp => /\s/.test(sp))) return spellings;
+  const count = sp => fec("/schedules/schedule_b/by_recipient/", { recipient_name: sp, cycle, per_page: 1 }).then(d => d.pagination?.count || 0).catch(() => 0);
+  const splits = [];
+  for (let i = 2; i <= w.length - 2; i++) splits.push(`${w.slice(0, i)} ${w.slice(i)}`);
+  const [base, ...counts] = await Promise.all([count(w), ...splits.map(count)]);
+  return [...spellings, ...splits.filter((sp, i) => counts[i] > 0 && counts[i] >= base)].slice(0, 6);
 }
 // The FEC's own totals of regular spending (Schedule B) for each payer and vendor name: one lookup gives up to 100
 // payers, biggest first, each with the total and number of all its payments to that name, small ones and refunds included.
