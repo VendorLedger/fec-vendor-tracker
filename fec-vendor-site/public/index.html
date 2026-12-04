@@ -994,9 +994,17 @@ async function campaignSpending(id, cycle) {
     const cms = [...new Map(found.map(c => [c.committee_id, c])).values()]
       .sort((a, b) => (a.designation === "P" ? 0 : 1) - (b.designation === "P" ? 0 : 1));   // main campaign first
     if (!cms.length) return el.innerHTML = `<h3>The campaign's own spending</h3><p class="msg">No campaign committee found for this cycle.</p>`;
-    const loads = await Promise.all(cms.slice(0, 3).map(c => fecAll("/schedules/schedule_b/", { committee_id: c.committee_id, two_year_transaction_period: cycle, sort: "-disbursement_amount" })));
-    let shown = 0, total = 0, all = [];
-    loads.forEach((l, i) => { shown += l.rows.length; total += l.total; all = all.concat(applyMemos(l.rows, "disbursement_amount", "recipient_name").map(r => ({ ...r, _cm: cms[i] }))); });
+    // Current cycle: also reports the FEC hasn't finished processing yet (see rawLoad), such as the big post-election report
+    const [loads, raws] = await Promise.all([
+      Promise.all(cms.slice(0, 3).map(c => fecAll("/schedules/schedule_b/", { committee_id: c.committee_id, two_year_transaction_period: cycle, sort: "-disbursement_amount" }))),
+      Promise.all(cms.slice(0, 3).map(c => rawLoad(c.committee_id, cycle))),
+    ]);
+    let shown = 0, total = 0, all = [], rawReports = [];
+    loads.forEach((l, i) => {
+      const extra = rawExtra(raws[i], l.rows, cycle);
+      shown += l.rows.length + extra.rows.length; total += l.total + (extra.rows.length ? raws[i].total : 0); rawReports = rawReports.concat(extra.reports);
+      all = all.concat(applyMemos([...l.rows, ...extra.rows], "disbursement_amount", "recipient_name").map(r => ({ ...r, _cm: cms[i] })));
+    });
     const pays = all.filter(r => conduitOk(r) && !isTransfer(r) && !isSelfPayment(r));
     const vendors = sumBy(pays, r => vendorKey(r.recipient_name), r => r.disbursement_amount);
     const paid = pays.reduce((a, r) => a + (r.disbursement_amount || 0), 0);
@@ -1005,6 +1013,7 @@ async function campaignSpending(id, cycle) {
         paid <b>${money(paid)}</b> to ${vendors.length.toLocaleString()} vendors and people in ${cycle - 1}–${cycle}.</p>
       ${renamed ? `<p class="note">The FEC no longer lists ${cms.length > 1 ? "these" : "this"} as a campaign committee, usually because the campaign was turned into a PAC after the race, so it appears under its newer name.</p>` : ""}
       ${loadedNote(shown, total)}
+      ${rawSummary(pays.filter(r => r.raw), rawReports, raws.some(r => r?.failed))}
       ${vendors.length ? `<div class="scroll"><table><tr><th>Vendor or person</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
         ${vendors.slice(0, 25).map(v => `<tr><td>${vendorLink(v.sample.recipient_name)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
         </table></div>
@@ -1065,13 +1074,17 @@ const rawLoad = (id, cycle) => Number(cycle) !== latestCycle ? Promise.resolve(n
 function rawExtra(raw, processedRows, cycle) {
   if (!raw || raw.failed) return { rows: [], reports: [], partial: false };
   const done = new Set(processedRows.map(r => String(r.file_number)));
-  const reports = raw.filings.filter(f => /^F3X/.test(f.form_type || "") && !f.amended_by && f.most_recent !== false
+  const reports = raw.filings.filter(f => /^F3[XP]?[NAT]$/.test(f.form_type || "") && !f.amended_by && f.most_recent !== false
     && !(f.amendment_chain || [f.file_number]).some(n => done.has(String(n))));
   const ok = new Set(reports.map(f => String(f.file_number)));
   const rows = raw.rows.filter(r => ok.has(String(r.file_number)) && String(r.disbursement_date || "") >= `${cycle - 1}-01-01`)
     .map(r => ({ ...r, raw: true }));
   return { rows, reports: reports.filter(f => rows.some(r => String(r.file_number) === String(f.file_number))), partial: raw.rows.length < raw.total };
 }
+const rawDay = d => new Date(String(d).slice(0, 10) + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+const rawSummary = (rows, reports, failed) => rows.length
+  ? `<p class="note">Includes <b>${money(rows.reduce((a, r) => a + (r.disbursement_amount || 0), 0))}</b> from ${plural(reports.length, "report", "reports")} the FEC hasn't finished processing yet (filed ${listJoin([...new Set(reports.map(f => f.receipt_date).sort().map(rawDay))])}). These figures may change a little once it does.</p>`
+  : failed ? `<p class="note">Couldn't check for reports the FEC hasn't finished processing yet, so the most recent payments may be missing. Try again in a moment.</p>` : "";
 const rawNote = r => r.raw ? `<br><small class="msg">not yet processed by the FEC</small>` : "";
 
 async function showGroup(id, name) {
@@ -1111,10 +1124,7 @@ async function showGroup(id, name) {
     const giftRows = sumBy(giftItems, r => r.recipient_committee_id || r.recipient_name, r => r.disbursement_amount);
     const restRows = sumBy(restItems, r => r.recipient_name, r => r.disbursement_amount);
     const partialOther = other.rows.length < other.total || extra.partial;
-    const rawSum = otherItems.filter(r => r.raw).reduce((a, r) => a + (r.disbursement_amount || 0), 0);
-    const day = d => new Date(String(d).slice(0, 10) + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-    const rawMsg = extra.rows.length ? `<p class="note">Includes <b>${money(rawSum)}</b> from ${plural(extra.reports.length, "report", "reports")} the FEC hasn't finished processing yet (filed ${listJoin(extra.reports.map(f => day(f.receipt_date)).reverse())}). These figures may change a little once it does.</p>`
-      : raw?.failed ? `<p class="note">Couldn't check for reports the FEC hasn't finished processing yet, so the most recent payments may be missing. Try again in a moment.</p>` : "";
+    const rawMsg = rawSummary(otherItems.filter(r => r.raw), extra.reports, raw?.failed);
     const topV = vendorRows[0], topG = giftRows[0], topIe = ieVendors[0];
     const summary = lede([
       `In ${cyc(cycle)}, ${esc(name)}`,
@@ -2553,7 +2563,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const byKind = k => vList.reduce((a, v) => a + v.by[k], 0);
 
   const shortName = { camp: "campaigns", outside: "outside groups", party: "party committees", irs: "527s", npo: "nonprofits", state: "state races" };
-  const fecAsOf = data.fecAsOf && (who.camp || who.outside || who.party) ? ` · FEC data as of ${esc(data.fecAsOf)}` : "";
+  const fecAsOf = data.fecAsOf && (who.camp || who.outside || who.party) ? ` · FEC data as of ${esc(data.fecAsOf)}; recent reports the FEC hasn't processed yet aren't included` : "";
   let html = `<div class="card">${printBar()}<h2>Top vendors${dem ? ": Democratic side" : ""}</h2>${printStamp([...new Set(kinds.map(k => KIND[k].src))])}
     <p class="msg" style="margin:0">${cycleLabel(cycle)} · ${esc(listJoin(kinds.map(k => shortName[k])))} · payments of ${money(min)}+${fecAsOf}</p>`;
   if (!vList.length) { $("results").innerHTML = html + `<p>No payments found.</p></div>`; return; }
