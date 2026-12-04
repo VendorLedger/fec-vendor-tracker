@@ -22,11 +22,11 @@ if (SIGN_IN) {
     if (key) el.dataset.clerkPublishableKey = key;
     document.head.appendChild(el);
   }
-  // Requests for FEC answers and data files wait until the person is signed in, then carry their sign-in token
+  // Requests for FEC and nonprofit answers and data files wait until the person is signed in, then carry their sign-in token
   const plainFetch = window.fetch.bind(window);
   window.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === "string" ? input : input.url, location.href);
-    if (url.origin !== location.origin || !/^\/(api\/fec|irs-data)\//.test(url.pathname)) return plainFetch(input, init);
+    if (url.origin !== location.origin || !/^\/(api\/fec|api\/npo|irs-data)\//.test(url.pathname)) return plainFetch(input, init);
     await signedInReady;
     const token = await window.Clerk?.session?.getToken().catch(() => null);
     const headers = new Headers(init.headers || (typeof input === "string" ? undefined : input.headers));
@@ -249,7 +249,8 @@ if (SIGN_IN) {
       (2023–2024 and 2025–2026 cycles only). State candidates are found by their <b>campaign committee's name</b>, which doesn't always include the candidate's name
       (for example “Friends of Jane Doe” or “Georgians First”). Try the last name only, or the committee's name if you know it.</p>
     <p class="note" id="groupNote" style="margin:8px 0 0" hidden>Searches every group that reports to the FEC <span class="src fec">FEC</span> (PACs, super PACs and party committees)
-      and 527 political groups that report to the IRS instead <span class="src irs">IRS</span> (2019–2020 cycle onward), such as the Democratic and Republican Governors Associations.</p>
+      and 527 political groups that report to the IRS instead <span class="src irs">IRS</span> (2019–2020 cycle onward), such as the Democratic and Republican Governors Associations,
+      plus nonprofits that file a yearly IRS Form 990 <span class="src npo">990</span> (charities, advocacy groups, unions and trade groups), from ProPublica's Nonprofit Explorer.</p>
     <details class="key">
       <summary id="keySummary">API key (optional)</summary>
       <span id="keyShared" hidden>This site has a key built in, so you don't need one. If the site gets busy and reaches its hourly lookup limit, you can paste your own free key here to keep going.<br></span>
@@ -499,25 +500,32 @@ $("searchForm").addEventListener("submit", async e => {
       // FEC committees, plus 527 groups that report to the IRS (from the app's own 527 file, loaded at the same time)
       const token = ++candSearchNo, cycle = $("cycle").value;
       const irsP = findIrsGroups(q, cycle).catch(() => undefined);
+      const npoP = findNonprofits(q).catch(() => undefined);
       let list = [], fecErr = null;
       try { list = (await fec("/names/committees/", { q })).results.slice(0, 8); } catch (err) { fecErr = err; }
       if (token !== candSearchNo) return;
       $("picks").innerHTML = (list.length ? `<p class="msg" style="margin:12px 0 0">Groups that report to the FEC ${srcBadge("fec")}:</p>` + list.map(c =>
         `<button class="pick" data-group="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)} <small>· ${esc(c.id)}</small></button>`).join("")
         : `<p class="msg" style="margin:12px 0 0">${fecErr ? "The FEC didn't answer, so FEC groups can't be shown right now." : "No FEC groups found."}</p>`)
-        + `<div id="irspicks"><p class="msg">Looking in 527 groups…</p></div>`;
+        + `<div id="irspicks"><p class="msg">Looking in 527 groups…</p></div><div id="npopicks"><p class="msg">Looking in nonprofits…</p></div>`;
       const irs = await irsP;
       if (token !== candSearchNo || !$("irspicks")) return;
       $("irspicks").innerHTML = irsPicks(irs, q, cycle);
+      const npo = await npoP;
+      if (token !== candSearchNo || !$("npopicks")) return;
+      $("npopicks").innerHTML = npoPicks(npo, q);
+      // Found nowhere: explain the usual reasons, since many groups don't report to the FEC or the IRS as political groups
+      if (!list.length && !fecErr && !(irs || []).length && Array.isArray(npo) && !npo.length) $("npopicks").innerHTML += notFoundHelp(q);
     }
   } catch (err) { showError($("picks"), err); }
 });
 
 // Any clickable name anywhere on the page
 document.addEventListener("click", e => {
-  const b = e.target.closest("[data-cand],[data-group],[data-vendor],[data-stcand],[data-irsgroup]");
+  const b = e.target.closest("[data-cand],[data-group],[data-vendor],[data-stcand],[data-irsgroup],[data-npo]");
   if (!b) return;
   window.scrollTo({ top: 0, behavior: "smooth" });
+  if (b.dataset.npo) { setMode("group"); $("q").value = b.dataset.name; return showNonprofit(b.dataset.npo, b.dataset.name); }
   if (b.dataset.irsgroup) { setMode("group"); $("q").value = b.dataset.name; return showIrsGroup(b.dataset.irsgroup, b.dataset.name); }
   if (b.dataset.stcand) { const [st, ...rest] = b.dataset.stcand.split("|"); return showStateCandidate(st, rest.join("|"), b.dataset.name); }
   if (b.dataset.cand) return showCandidate(b.dataset.cand, b.dataset.name);
@@ -689,6 +697,95 @@ async function showIrsGroup(ein, name) {
         ${lean ? `The side is judged from the group's name or, when that doesn't tell, from which side's groups fund it; the IRS reports don't say.` : `The IRS reports don't say which side a group is on, and this group's name and funders don't make it clear.`}
         Click a vendor to see everyone who paid them.</p>
     </div>`;
+    $("results").innerHTML = html;
+  } catch (err) { showError($("results"), err); }
+}
+
+// ---------- Nonprofits (Form 990 summaries) ----------
+// Nonprofits are found by name through ProPublica's free Nonprofit Explorer (via this site's middleman,
+// netlify/functions/npo.mjs). Their page shows what kind of group it is, where it does and doesn't report,
+// and its yearly 990 figures. ProPublica's terms ask that the data is credited to them.
+const NPO_KIND = {
+  3: ["501(c)(3)", "charity or foundation"],
+  4: ["501(c)(4)", "social welfare or advocacy group"],
+  5: ["501(c)(5)", "labor union or farm group"],
+  6: ["501(c)(6)", "trade group, business league or chamber of commerce"],
+  7: ["501(c)(7)", "social or recreational club"],
+  8: ["501(c)(8)", "fraternal society"],
+  19: ["501(c)(19)", "veterans' group"],
+};
+const npoKind = n => NPO_KIND[n] || [n ? `501(c)(${n})` : "Tax-exempt group", "tax-exempt group"];
+async function findNonprofits(q) {
+  const res = await fetch(`/api/npo/search?q=${encodeURIComponent(q)}`);
+  if (!res.ok) throw new Error("nonprofit search failed");
+  return (await res.json()).organizations || [];
+}
+function npoPicks(list, q) {
+  if (list === undefined) return `<p class="msg">The nonprofit search (ProPublica) didn't answer, so nonprofits can't be shown right now.</p>`;
+  if (!list.length) return `<p class="msg">No nonprofits found named “${esc(q)}”.</p>`;
+  return `<p class="msg" style="margin:12px 0 0">Nonprofits that file a yearly IRS Form 990 ${srcBadge("npo")}:</p>`
+    + list.slice(0, 8).map(o => `<button class="pick" data-npo="${esc(String(o.ein))}" data-name="${esc(o.name)}">${esc(o.name)}${o.sub_name && o.sub_name !== o.name ? ` <small>(${esc(o.sub_name)})</small>` : ""} <small>· ${esc(npoKind(o.subseccd)[0])} ${esc(npoKind(o.subseccd)[1])}${o.city ? ` · ${esc(o.city)}, ${esc(o.state || "")}` : ""}</small></button>`).join("");
+}
+const notFoundHelp = q => `<div class="hint"><b>Not found anywhere.</b> “${esc(q)}” doesn't match a group that reports to the FEC, a 527 group or a nonprofit. Some common reasons:
+  <ul style="margin:6px 0 0;padding-left:20px">
+    <li>It's a company or consultant, not a political group. Try the <b>Vendor or person paid</b> tab.</li>
+    <li>It's a brand or campaign name used by a group with a different legal name (for example a project run under another nonprofit's name). Try one distinctive word, or search the news for who's behind it.</li>
+    <li>It only takes part in state or local races in a state this app doesn't cover yet. Check that state's campaign finance website.</li>
+    <li>It's very new, or too small to file a full 990 (small nonprofits file only a postcard with no money details).</li>
+  </ul></div>`;
+// Where each kind of group reports, in plain words
+function npoWhere(code) {
+  if (code === 3) return `Charities can't take part in election campaigns at all, so they don't report to the FEC or file as 527 political groups. Their money shows up only on this yearly 990. Some charities have a sister 501(c)(4) group or a PAC with a similar name: search a shorter version of the name to check.`;
+  if ([4, 5, 6].includes(code)) return `Groups like this can spend some money on elections, as long as that isn't their main purpose. They don't file as 527 political groups.
+    They report to the FEC only when they run ads that name candidates or give money to super PACs (those show up as the super PAC's donor), or through a separate PAC they set up${code === 5 ? " (most unions have one)" : code === 6 ? " (many business groups have one)" : ""}.
+    Otherwise their political spending shows only on this yearly 990, which doesn't name donors. Search the Group tab for a PAC with a similar name to check.`;
+  return `This kind of tax-exempt group rarely takes part in elections. It files a yearly 990 with the IRS, which is summarized below.`;
+}
+const fy = t => { const s = String(t || ""); return s.length === 6 ? new Date(`${s.slice(0, 4)}-${s.slice(4)}-15T12:00:00`).toLocaleString("en-US", { month: "short", year: "numeric" }) : s; };
+const FORM = { 0: "990", 1: "990-EZ", 2: "990-PF" };
+async function showNonprofit(ein, name) {
+  ein = String(ein).replace(/\D/g, "").padStart(9, "0");   // ProPublica drops leading zeros (041234567 comes as 41234567)
+  remember("group", { npo: ein, name });
+  loading(`the yearly returns of ${name}`);
+  try {
+    const res = await fetch(`/api/npo/org/${encodeURIComponent(ein)}`);
+    if (!res.ok) throw new Error(res.status === 404 ? "ProPublica has no record of this nonprofit." : "The nonprofit data (ProPublica) didn't answer. Try again in a moment.");
+    const d = await res.json(), o = d.organization || {};
+    const [code, what] = npoKind(o.subsection_code);
+    const years = (d.years || []).sort((a, b) => b.tax_prd - a.tax_prd);
+    const latest = years[0];
+    const ppLink = `https://projects.propublica.org/nonprofits/organizations/${encodeURIComponent(ein)}`;
+    const opt = n => n == null ? `<small class="msg">–</small>` : money(n);
+    // The app's own 990 data for this group, if any: its top contractors (only groups that reported political activity)
+    const own = await Promise.all([2020, 2022, 2024, 2026].map(c => get990(c).catch(() => null)));
+    const contractors = own.flatMap(x => (x?.rows || []).filter(r => String(r.ein).replace(/\D/g, "").padStart(9, "0") === ein)).sort((a, b) => (b.end || "").localeCompare(a.end || "") || b.amt - a.amt);
+    let html = `<div class="card">${printBar()}<h2>${esc(o.name || name)} ${srcBadge("npo")}</h2>${printStamp(["npo"])}
+      <p class="msg" style="margin:0">${esc(code)} ${esc(what)} · EIN ${esc(ein.replace(/^(\d\d)/, "$1-"))}${o.city ? ` · ${esc(o.city)}, ${esc(o.state || "")}` : ""}${o.ruling_date ? ` · tax-exempt since ${esc(String(o.ruling_date).slice(0, 4))}` : ""}</p>
+      <div class="hint"><b>Where this group reports.</b> ${npoWhere(o.subsection_code)}</div>`;
+    if (latest) {
+      const spent = latest.totfuncexpns, raised = latest.totrevenue;
+      html += `<h3>Latest return: year ending ${esc(fy(latest.tax_prd))}</h3>
+        <div class="totals">
+          <div class="total npo"><div>Money in</div><div class="num">${opt(raised)}</div></div>
+          <div class="total npo"><div>Money out</div><div class="num">${opt(spent)}</div></div>
+          <div class="total n"><div>Donations and grants received</div><div class="num">${opt(latest.totcntrbgfts)}</div></div>
+          <div class="total n"><div>Assets at year end</div><div class="num">${opt(latest.totassetsend)}</div></div>
+        </div>
+        <h3>Year by year</h3><div class="limited"><div class="scroll"><table><tr><th>Year ending</th><th class="amt">Money in</th><th class="amt">Donations and grants received</th><th class="amt">Money out</th><th class="amt">Officers' pay</th><th class="amt">Other salaries</th><th class="amt">Outside fundraisers' fees</th><th class="amt">Assets at year end</th><th>Return</th></tr>
+        ${limitRows(years.map(y => `<tr><td>${esc(fy(y.tax_prd))}${y.formtype ? `<br><small class="msg">Form ${FORM[y.formtype] || ""}</small>` : ""}</td><td class="amt">${opt(y.totrevenue)}</td><td class="amt">${opt(y.totcntrbgfts)}</td><td class="amt">${opt(y.totfuncexpns)}</td><td class="amt">${opt(y.compnsatncurrofcr)}</td><td class="amt">${opt(y.othrsalwages)}</td><td class="amt">${opt(y.profndraising)}</td><td class="amt">${opt(y.totassetsend)}</td><td>${y.pdf_url ? `<a href="${esc(y.pdf_url)}" target="_blank" rel="noopener">PDF</a>` : ""}</td></tr>`), 15)}
+        </table></div>${showAllBtn(years.length, 15, "years")}</div>`;
+    } else {
+      html += `<p>No yearly figures are available for this group. ${(d.pdfOnly || []).length ? "Some of its returns are available as PDFs only (see below)." : "It may be too small to file a full 990, or too new to have filed one."}</p>`;
+    }
+    if ((d.pdfOnly || []).length) html += `<p class="note">Returns without figures above, as PDFs: ${d.pdfOnly.slice(0, 12).map(f => f.pdf_url ? `<a href="${esc(f.pdf_url)}" target="_blank" rel="noopener">${esc(fy(f.tax_prd))}${f.formtype_str ? ` (${esc(f.formtype_str)})` : ""}</a>` : "").filter(Boolean).join(" · ")}.</p>`;
+    if (contractors.length) html += `<h3>Top paid contractors (from the app's 990 data)</h3><div class="scroll"><table><tr><th>Year</th><th>Contractor</th><th>What for</th><th class="amt">Paid that year</th></tr>
+      ${contractors.slice(0, 25).map(r => `<tr><td><small class="msg">${esc(yearEnding(r.end))}</small></td><td>${vendorLink(r.name)}${r.city ? `<br><small class="msg">${esc(r.city)}, ${esc(r.st || "")}</small>` : ""}</td><td><small class="msg">${esc(r.what || "")}</small></td><td class="amt">${money(r.amt)}</td></tr>`).join("")}
+      </table></div>`;
+    html += `<p class="note">${srcBadge("npo")} Yearly figures from the group's IRS Form 990, via <a href="${esc(ppLink)}" target="_blank" rel="noopener">ProPublica's Nonprofit Explorer</a> (data: ProPublica, from IRS filings).
+      Returns are made public a year or more after the group's year ends, so the latest year here is usually one or two years back.
+      "Money in" is total revenue; "money out" is total spending. 990s don't list donors, individual payments or dates, and don't separate election spending from other spending.
+      ${contractors.length ? "Top contractors are the five highest-paid contractors over $100,000 that groups reporting political activity list each year." : ""}
+      Click <a href="${esc(ppLink)}" target="_blank" rel="noopener">ProPublica's page</a> for staff pay, full returns and more.</p></div>`;
     $("results").innerHTML = html;
   } catch (err) { showError($("results"), err); }
 }
@@ -2422,6 +2519,7 @@ function restore() {
     const id = p.get("id"), name = p.get("name") || p.get("id");
     if (view === "candidate" && p.get("st") && p.get("sid")) { $("q").value = name || ""; showStateCandidate(p.get("st"), p.get("sid"), name || p.get("sid")); }
     else if (view === "candidate" && id) { $("q").value = name; showCandidate(id, name); }
+    else if (view === "group" && p.get("npo")) { $("q").value = name || ""; showNonprofit(p.get("npo"), name || p.get("npo")); }
     else if (view === "group" && p.get("ein")) { $("q").value = name || ""; showIrsGroup(p.get("ein"), name || p.get("ein")); }
     else if (view === "group" && id) { $("q").value = name; showGroup(id, name); }
     else if (view === "vendor" && p.get("q")) { $("q").value = p.get("q"); showVendor(p.get("q")); }
