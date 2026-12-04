@@ -256,7 +256,7 @@ if (SIGN_IN) {
         <label><input type="checkbox" id="whoParty" checked> Party committees</label>
         <label title="Political groups that report to the IRS on Form 8872 instead of the FEC, mostly for state and local races"><input type="checkbox" id="whoIrs" checked> 527 groups <span class="src irs">IRS</span></label>
         <label title="Nonprofits that did political activity (such as 501(c)(4) groups and unions): their top paid contractors from IRS Form 990"><input type="checkbox" id="whoNpo" checked> Nonprofits <span class="src npo">990</span></label>
-        <label title="Candidates, parties and PACs in state and local races in Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Massachusetts, Michigan, Minnesota, Nevada, North Carolina, Ohio, Pennsylvania, Texas, Virginia and Washington, from each state's own campaign finance reports (2023–2026)"><input type="checkbox" id="whoState" checked> State races <span class="src state">State</span></label>
+        <label title="Candidates, parties and PACs in state and local races in Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Massachusetts, Michigan, Minnesota, Nevada, North Carolina, Ohio, Pennsylvania, Texas, Virginia and Washington, from each state's own campaign finance reports (2023–2026)"><input type="checkbox" id="whoState" checked> State reports <span class="src state">State</span></label>
       </span>
       <select id="side" hidden>
         <option value="dem" selected>Democratic side only</option>
@@ -1759,7 +1759,7 @@ async function showVendor(q) {
   remember("vendor", { q });
   const cycle = $("cycle").value, who = getWho();
   if (!who.camp && !who.outside && !who.party && !who.irs && !who.npo && !who.state) {
-    $("results").innerHTML = `<div class="card"><p class="err">Tick at least one box: campaigns, outside groups, party committees, 527 groups, nonprofits or state races.</p></div>`;
+    $("results").innerHTML = `<div class="card"><p class="err">Tick at least one box: campaigns, outside groups, party committees, 527 groups, nonprofits or state reports.</p></div>`;
     return;
   }
   loading(`payments to "${q}"`);
@@ -1860,7 +1860,7 @@ async function showVendor(q) {
       let html = `<div class="card" data-vsearch="${searchNo}">${printBar()}<h2>Payments to "${esc(q)}"</h2>${printStamp(srcs)}
         <p class="msg" style="margin:0"><b>${cycle - 1}–${cycle} election cycle.</b> Payments made by ${listJoin(paidBy)}.
           ${who.outside ? `FEC outside groups' ad spending is counted from their ${useNotices(cycle) ? "24- and 48-hour reports" : "regular reports"}.` : ""}</p>
-        ${who.state ? `<p class="msg" style="margin:4px 0 0">State races included: ${listJoin(STATES.map(s => STATE_NAME[s]))}${STATE_CYCLES.includes(Number(cycle)) ? "" : ` (state data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only, so none for this cycle)`}.</p>` : ""}
+        ${who.state ? `<p class="msg" style="margin:4px 0 0">State reports included: ${listJoin(STATES.map(s => STATE_NAME[s]))}${STATE_CYCLES.includes(Number(cycle)) ? "" : ` (state data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only, so none for this cycle)`}.</p>` : ""}
         ${fecPending() ? `<p class="msg" style="margin:8px 0"><b>⏳ Still loading FEC results</b> (${listJoin(["camp", "outside", "party"].filter(k => who[k]).map(k => KIND[k].plural))} in federal races). The ${listJoin([who.irs && "527 group", who.npo && "nonprofit", who.state && "state"].filter(Boolean))} results are below now; the totals will update by themselves when the FEC answers, usually within a few seconds.</p>` : ""}
         ${fecErr ? `<p class="err"><b>FEC results are missing:</b> ${esc(fecErr.message)} The IRS, 990 and state results below are complete.</p>` : ""}
         <p class="note">Searched these spellings: ${spellings.map(x => `“${esc(x)}”`).join(", ")}. To add another, separate spellings with commas, e.g. <i>TargetSmart, Target Smart</i>.</p>${hint}`;
@@ -2333,7 +2333,7 @@ async function showTop() {
   remember("top");
   const cycle = $("cycle").value, min = Number($("minAmt").value), who = getWho();
   if (!who.camp && !who.outside && !who.party && !who.irs && !who.npo && !who.state) {
-    $("results").innerHTML = `<div class="card"><p class="err">Tick at least one box: campaigns, outside groups, party committees, 527 groups, nonprofits or state races.</p></div>`;
+    $("results").innerHTML = `<div class="card"><p class="err">Tick at least one box: campaigns, outside groups, party committees, 527 groups, nonprofits or state reports.</p></div>`;
     return;
   }
   const cacheKey = `${cycle}|${min}|${useNotices(cycle)}`;
@@ -2561,7 +2561,7 @@ const KIND = {
   party: { plural: "party committees", one: "party committee", col: "From parties", src: "fec" },
   irs: { plural: "527 groups (IRS)", one: "527 group", col: "From 527 groups", src: "irs" },
   npo: { plural: "nonprofits (990)", one: "nonprofit", col: "From nonprofits", src: "npo" },
-  state: { plural: "state races (17 states)", one: "state committee", col: "From state races", src: "state" },
+  state: { plural: "state reports (17 states)", one: "state committee", col: "From state reports", src: "state" },
 };
 // Kind label with its source badge, e.g. "527 group IRS"
 const kindLabel = (k, showSrc) => `${KIND[k].one}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}`;
@@ -2687,7 +2687,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const multi = kinds.length > 1;
   const byKind = k => vList.reduce((a, v) => a + v.by[k], 0);
 
-  const shortName = { camp: "campaigns", outside: "outside groups", party: "party committees", irs: "527s", npo: "nonprofits", state: "state races" };
+  const shortName = { camp: "campaigns", outside: "outside groups", party: "party committees", irs: "527s", npo: "nonprofits", state: "state reports" };
   const fecAsOf = data.fecAsOf && (who.camp || who.outside || who.party) ? ` · FEC data as of ${esc(data.fecAsOf)}; recent reports the FEC hasn't processed yet aren't included` : "";
   let html = `<div class="card">${printBar()}<h2>Top vendors${dem ? ": Democratic side" : ""}</h2>${printStamp([...new Set(kinds.map(k => KIND[k].src))])}
     <p class="msg" style="margin:0">${cycleLabel(cycle)} · ${esc(listJoin(kinds.map(k => shortName[k])))} · payments of ${money(min)}+${fecAsOf}</p>`;
