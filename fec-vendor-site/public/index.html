@@ -191,7 +191,7 @@ if (SIGN_IN) {
     body.print-summary #results table:not(.sum-keep), body.print-summary #results .note:not(.print-only):not(.sum-note),
     body.print-summary #results .err, body.print-summary #results .signs, body.print-summary #results .flowbar,
     body.print-summary #results .flowkey, body.print-summary #results details,
-    body.print-summary #results tr.sum-cut, body.print-summary #results tr.d28row { display: none !important; }
+    body.print-summary #results .sum-cut, body.print-summary #results tr.d28row { display: none !important; }
     body.print-summary #results .totals { margin-bottom: 6px; }
     body.print-summary #results h3.sum-keep { margin-top: 12px; }
     body.print-summary #results .bar, body.print-summary #results .bar ~ * { display: none !important; }
@@ -1475,16 +1475,24 @@ const printStamp = (srcs = ["fec"]) => `<p class="print-only note">Printed ${new
 const limitRows = (rowsHtml, limit) => rowsHtml.map((r, i) => i < limit ? r : r.replace(/^<tr/, '<tr class="more"')).join("");
 const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary showall" data-showall>Show all ${n.toLocaleString()} ${what}</button>` : "";
 // The sections a one-page summary keeps (by heading), and how many rows of each list
-const SUMMARY_KEEP = /^(Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top 25 vendors|Who paid vendors the most)/;
+const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top 25 vendors|Who paid vendors the most)/;
 const SUMMARY_ROWS = [10, 5];   // the page's first list keeps 10 rows, later lists 5
-const SUMMARY_ROWS_FOR = [[/^Who paid them/, 50]];   // lists that keep more rows than that
+const SUMMARY_ROWS_FOR = [[/^Who paid them/, 50], [/^Vendors and people paid/, 10], [/^Recent years/, 4]];   // lists that keep more rows than that
 function printSummary() {
   const root = $("results"), added = [];
   let keep = true;   // a table before any heading (like the 2028 list) is the page's main table
   let kept = 0, heading = "";
   for (const el of root.querySelectorAll("h3, h4, table")) {
     if (el.closest("tr.d28row") || el.classList.contains("csv-only")) continue;   // opened detail panels, CSV-only lists
-    if (el.tagName !== "TABLE") { heading = el.textContent.trim(); keep = SUMMARY_KEEP.test(heading); if (keep) el.classList.add("sum-keep"); continue; }
+    if (el.tagName !== "TABLE") {
+      heading = el.textContent.trim(); keep = SUMMARY_KEEP.test(heading);
+      if (keep) el.classList.add("sum-keep");
+      // Everything else in a left-out section (e.g. its "None reported" line), but never totals or a part with its own headings
+      else for (let x = el.nextElementSibling; x && !/^H[34]$/.test(x.tagName); x = x.nextElementSibling) {
+        if (!x.classList.contains("totals") && !x.querySelector("h3, h4, .totals")) x.classList.add("sum-cut");
+      }
+      continue;
+    }
     if (!keep) continue;
     el.classList.add("sum-keep");
     const max = SUMMARY_ROWS_FOR.find(([re]) => re.test(heading))?.[1] ?? SUMMARY_ROWS[Math.min(kept, SUMMARY_ROWS.length - 1)];
