@@ -306,7 +306,8 @@ const $ = id => document.getElementById(id);
 const money = n => (n < 0 ? "−$" : "$") + Math.abs(Math.round(n || 0)).toLocaleString("en-US");
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 // The plain-English summary sentence at the top of each result page
-const lede = parts => { const t = parts.filter(Boolean).join(" "); return t ? `<p class="lede">${t}</p>` : ""; };
+// Summary sentences were removed from every page (the totals and tables below say it more clearly), so this adds nothing.
+const lede = () => "";
 const cyc = c => `${c - 1}–${c}`;
 const purposeOf = d => { const t = String(d || "").replace(/^\s*NON[- ]?CONTRIBUTION( ACCOUNT)?\s*:?/i, "").trim().toLowerCase(); return t ? `, ${esc(t.length > 40 ? t.slice(0, 38) + "…" : t)}` : ""; };
 const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
