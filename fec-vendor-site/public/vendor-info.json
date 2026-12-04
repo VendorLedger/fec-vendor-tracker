@@ -1,0 +1,11 @@
+{
+  "_how_to_use": [
+    "Vendors you have checked by hand. Their website and principals show in the 'Look up this vendor' box on vendor pages.",
+    "Add one entry per vendor inside \"vendors\" below, using the vendor's name as it appears in the app (capitals, spaces, 'LLC' and 'Inc' don't matter).",
+    "Every field is optional. Put a comma between entries, but not after the last one.",
+    "Example entry (copy it inside the braces after \"vendors\": and change the details):",
+    "\"Example Strategies LLC\": { \"website\": \"examplestrategies.com\", \"principals\": [\"Jane Doe, founder\", \"John Roe, partner\"], \"note\": \"Washington, DC media firm\", \"checked\": \"2026-12-04\", \"source\": \"firm website team page; DC business registry\" }"
+  ],
+  "vendors": {
+  }
+}
