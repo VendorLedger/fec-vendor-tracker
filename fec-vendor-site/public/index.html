@@ -1777,9 +1777,13 @@ async function showVendor(q) {
     let fecData = null;
     const fecP = Promise.all([
       who.outside || who.party ? soft(fecAllSpellings("/schedules/schedule_e/", { cycle, ...ieParams(cycle) }, "payee_name", spellings)) : none,
-      spenderTypes.length ? soft(fecAllSpellings("/schedules/schedule_b/", { two_year_transaction_period: cycle, spender_committee_type: spenderTypes, sort: "-disbursement_amount" }, "recipient_name", spellings)) : none,
+      // Regular spending: the largest payments one by one (1 lookup per spelling), plus the FEC's own totals for each
+      // payer, which cover every smaller payment and refund (see vendorTotals and fillFromTotals)
+      spenderTypes.length ? soft(fecAllSpellings("/schedules/schedule_b/", { two_year_transaction_period: cycle, spender_committee_type: spenderTypes, sort: "-disbursement_amount" }, "recipient_name", spellings, 1)) : none,
       who.party ? soft(fecAllSpellings("/schedules/schedule_f/", { cycle, sort: "-expenditure_amount" }, "payee_name", spellings)) : none,
-    ]).then(async ([ie, other, sf]) => {
+      spenderTypes.length ? vendorTotals(spellings, cycle).catch(() => null) : null,
+    ]).then(async ([ie, other, sf, totals]) => {
+      if (spenderTypes.length) other = await fillFromTotals(other, totals, spenderTypes).catch(() => other);
       const ecRows = who.outside ? (await soft(getElectioneering(cycle), [])).filter(r => keys.some(k => vendorMatchKey(r.payee_name).includes(k))) : [];
       return (fecData = { ie, other, sf, ecRows });
     });
@@ -1883,12 +1887,12 @@ async function showVendor(q) {
       if (!fecPending()) {
         const by = sumBy(active, p => p.gid, p => p.amt), top = by[0];
         html = html.replace(`<div class="totals">`, lede([
-          `In ${cyc(cycle)}, “${esc(q)}” was paid ${ie.rows.length + other.rows.length + sf.rows.length < ie.total + other.total + sf.total ? "at least " : ""}${money(total)} by ${plural(by.length, "campaign or group", "campaigns and groups")}${top ? `, the most by ${esc(top.sample.gname || top.key)} (${money(top.total)})` : ""}.`,
+          `In ${cyc(cycle)}, “${esc(q)}” was paid ${ie.rows.length + (other.complete ? 0 : other.rows.length) + sf.rows.length < ie.total + (other.complete ? 0 : other.total) + sf.total ? "at least " : ""}${money(total)} by ${plural(by.length, "campaign or group", "campaigns and groups")}${top ? `, the most by ${esc(top.sample.gname || top.key)} (${money(top.total)})` : ""}.`,
           new Set(active.map(p => p.name)).size > 1 ? `That counts ${plural(new Set(active.map(p => p.name)).size, "spelling", "spellings")} of the name: untick any that aren't the same company below.` : "",
         ]) + `<div class="totals">`);
       }
       // Every spelling of the name that turned up, so look-alike vendors that don't belong are easy to spot
-      const spelled = sumBy(pay, p => p.name, p => p.amt);
+      const spelled = sumBy(pay, p => p.name, p => p.amt, p => p.r?._n ?? 1);
       const offSum = pay.filter(p => excluded.has(p.name)).reduce((a, p) => a + (p.amt || 0), 0);
       html += `<h3>Spellings found</h3><p class="note">Untick any spelling that's a different company or person. Everything on this page, including the totals above, counts only the ticked spellings.</p>
         ${spelled.length > 1 ? `<p class="no-print" style="margin:6px 0"><button type="button" class="secondary showall" data-spellall="1">Tick all</button> <button type="button" class="secondary showall" data-spellall="0">Untick all</button></p>` : ""}
@@ -1901,11 +1905,11 @@ async function showVendor(q) {
         $("results").innerHTML = html + `<p>No spellings are ticked, so nothing is counted. Tick at least one above.</p></div>`;
         return;
       }
-      const payers = sumBy(active, p => p.gid, p => p.amt);
+      const payers = sumBy(active, p => p.gid, p => p.amt, p => p.r?._n ?? 1);
       // What each payer's payments were for: the purposes they wrote, biggest first (the two largest are shown)
       const purposes = new Map();
       for (const p of active) {
-        const d = String(p.why ?? p.desc ?? "").trim();   // "why" is the purpose without the city, where the city is added to desc
+        const d = p.r?._filler ? "" : String(p.why ?? p.desc ?? "").trim();   // "why" is the purpose without the city, where the city is added to desc
         if (!d) continue;
         const m = purposes.get(p.gid) || new Map(), k = d.toUpperCase().replace(/\s+/g, " ");   // same words in different capitals count once
         const e = m.get(k) || { text: d, total: 0 };
@@ -1932,8 +1936,9 @@ async function showVendor(q) {
           <td><small class="msg">${esc(p.how)}${p.src === "irs" ? "<br>IRS Form 8872" : p.src === "npo" ? "<br>IRS Form 990" : p.src === "state" ? `<br>${esc(p.sub.split(" ")[0])} state report` : ""}${p.cand ? `<br>${p.so ? (p.so === "O" ? "Against " : "For ") : "About "}${esc(p.cand)}` : ""}</small></td>
           <td class="amt">${money(p.amt)}${p.amt < 0 ? `<br><small class="msg">refund or correction</small>` : ""}${p.trimmed ? `<br><small class="msg">${money(p.trimmed)} less, already counted from FEC reports</small>` : ""}${p.staff && !p.amt && p.rel ? `<br><small class="msg">paid ${money(p.rel)} by related organizations instead (not added, since it may already appear above)</small>` : ""}<br><small>${sourceLink(p.r.pdf_url)}</small></td></tr>`), 75)}
         </table></div>${showAllBtn(active.length, 75, "payments")}</div>`;
-      const loaded = ie.rows.length + other.rows.length + sf.rows.length, all = ie.total + other.total + sf.total;
-      html += `<p class="note">${loaded < all ? `Based on the ${loaded.toLocaleString()} largest of ${all.toLocaleString()} payment records.${hasOwnKey() ? "" : " Add your own API key to load more."} ` : ""}
+      const loaded = ie.rows.length + (other.complete ? 0 : other.loadedN ?? other.rows.length) + sf.rows.length, all = ie.total + (other.complete ? 0 : other.total) + sf.total;
+      html += `<p class="note">${other.filled ? `Regular spending uses the FEC's own totals for each payer, so it counts every payment, including small ones and refunds: those the page didn't load one by one are shown as one "smaller payments" line per payer. ` : ""}
+        ${loaded < all ? `${other.complete ? "Ad spending is" : "Totals are"} based on the ${loaded.toLocaleString()} largest of ${all.toLocaleString()} payment records.${hasOwnKey() ? "" : " Add your own API key to load more."} ` : ""}
         ${active.length > 75 ? `The screen shows the 75 largest payments until you click "Show all"; printing always includes all ${active.length.toLocaleString()}. ` : ""}
         Left out: transfers between committees, loan repayments, refunds to donors, investment losses, payments between a committee's own accounts, and the donations ActBlue and WinRed pass along (their own staff and vendor costs are included)${fake ? `, plus ${fake} report${fake === 1 ? "" : "s"} from filers with no FEC registration record` : ""}.
         Negative amounts are refunds or corrections.</p>
@@ -2042,9 +2047,74 @@ function spellingVariants(q) {
   }
   return [...out.values()].slice(0, 6);
 }
+// The FEC's own totals of regular spending (Schedule B) for each payer and vendor name: one lookup gives up to 100
+// payers, biggest first, each with the total and number of all its payments to that name, small ones and refunds included.
+// (The FEC keeps no such totals for ad spending, so ads are still added up from individual payments.)
+async function vendorTotals(spellings, cycle) {
+  const maxPages = hasOwnKey() ? 5 : 2, found = new Map();
+  let partial = false;
+  await Promise.all(spellings.map(async sp => {
+    for (let page = 1; page <= maxPages; page++) {
+      const d = await fec("/schedules/schedule_b/by_recipient/", { recipient_name: sp, cycle, sort: "-total", per_page: 100, page });
+      for (const a of d.results || []) found.set(`${a.committee_id}|${a.recipient_name}`, a);
+      if (page >= (d.pagination?.pages || 1)) return;
+    }
+    partial = true;   // more payers than were loaded
+  }));
+  return { rows: [...found.values()], partial };
+}
+// Tops up the individual payments with the FEC's totals: for each payer and name, whatever the loaded payments don't
+// cover becomes one extra line ("smaller payments"). If the loaded ones add up to more than the total (because
+// refunds weren't loaded), the extra line is negative. Payers that are ActBlue or WinRed, names that are committees,
+// and names whose loaded payments are mostly transfers are left as they are, since their totals mix in non-vendor money.
+async function fillFromTotals(other, totals, spenderTypes) {
+  if (!totals?.rows.length) return other;
+  const up = n => String(n || "").toUpperCase().trim();
+  const pair = new Map(), byName = new Map(), cmte = new Map();
+  const add = (m, k, r) => {
+    const e = m.get(k) || { amt: 0, n: 0, memo: 0, memoN: 0, xfer: 0, all: 0, isCmte: false };
+    const a = r.disbursement_amount || 0;
+    if (r.memo_code === "X") { e.memo += a; e.memoN++; } else { e.amt += a; e.n++; }
+    e.all += Math.abs(a);
+    if (isTransfer(r) || isSelfPayment(r)) e.xfer += Math.abs(a);
+    if (r.recipient_committee_id) e.isCmte = true;
+    m.set(k, e);
+  };
+  for (const r of other.rows) {
+    add(pair, `${r.committee_id}|${up(r.recipient_name)}`, r);
+    add(byName, up(r.recipient_name), r);
+    if (r.committee) cmte.set(r.committee_id, r.committee);
+  }
+  const notVendor = e => e && (e.isCmte || e.xfer > e.all / 2);
+  const wanted = totals.rows.filter(a => !CONDUITS[a.committee_id] && !notVendor(byName.get(up(a.recipient_name))) && !notVendor(pair.get(`${a.committee_id}|${up(a.recipient_name)}`)));
+  // Names and kinds of payers that weren't among the loaded payments (up to 300, one lookup per 100)
+  const unknown = [...new Set(wanted.map(a => a.committee_id).filter(id => !cmte.has(id)))].slice(0, hasOwnKey() ? 1000 : 300);
+  let partial = totals.partial;
+  for (let i = 0; i < unknown.length; i += 100) {
+    const d = await fec("/committees/", { committee_id: unknown.slice(i, i + 100), per_page: 100 }).catch(() => null);
+    if (!d) { partial = true; continue; }
+    for (const c of d.results || []) cmte.set(c.committee_id, c);
+  }
+  const fill = [];
+  for (const a of wanted) {
+    const committee = cmte.get(a.committee_id);
+    if (!committee) { partial = true; continue; }
+    if (!spenderTypes.includes(committee.committee_type)) continue;
+    const got = pair.get(`${a.committee_id}|${up(a.recipient_name)}`) || { amt: 0, n: 0, memo: 0, memoN: 0 };
+    const base = { committee_id: a.committee_id, committee, recipient_name: a.recipient_name, _filler: true, line_number: "", disbursement_date: "" };
+    if (isSelfPayment(base)) continue;
+    const diff = (a.total || 0) - got.amt, n = Math.max((a.count || 0) - got.n, 0);
+    if (Math.abs(diff) > 1) fill.push({ ...base, sub_id: `fill:${a.committee_id}|${a.recipient_name}`, disbursement_amount: diff, _n: n,
+      disbursement_description: diff < 0 ? "Smaller payments and corrections, net (FEC total)" : `${!n ? "Other payments" : n === 1 ? "1 smaller payment" : `${n.toLocaleString()} smaller payments`} (FEC total)` });
+    const mdiff = (a.memo_total || 0) - got.memo, mn = Math.max((a.memo_count || 0) - got.memoN, 0);
+    if (mdiff > 1) fill.push({ ...base, sub_id: `fillmemo:${a.committee_id}|${a.recipient_name}`, memo_code: "X", disbursement_amount: mdiff, _n: mn,
+      disbursement_description: `${!mn ? "Other payments" : mn === 1 ? "1 smaller payment" : `${mn.toLocaleString()} smaller payments`} made through another vendor (FEC total)` });
+  }
+  return { rows: [...other.rows, ...fill], total: other.total, loadedN: other.rows.length, filled: fill.length > 0, complete: !partial };
+}
 // Runs the same FEC lookup for each spelling and merges the results, skipping records found twice.
-async function fecAllSpellings(path, params, nameField, spellings) {
-  const results = await Promise.all(spellings.map(sp => fecAll(path, { ...params, [nameField]: sp }, 4)));
+async function fecAllSpellings(path, params, nameField, spellings, pages = 4) {
+  const results = await Promise.all(spellings.map(sp => fecAll(path, { ...params, [nameField]: sp }, pages)));
   const seen = new Set(), rows = [];
   for (const res of results) for (const r of res.rows) {
     const id = r.sub_id ?? `${r.committee_id}|${r.file_number}|${r.transaction_id}`;
