@@ -256,12 +256,6 @@ if (SIGN_IN) {
     </div>
     <form id="searchForm" role="search" autocomplete="off">
       <input type="text" id="q" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
-      <select id="minAmt" hidden>
-        <option value="0" selected>All payments (FEC ones under $25,000 as totals)</option>
-        <option value="1000000">Payments of $1 million or more (fast)</option>
-        <option value="100000">Payments of $100,000 or more</option>
-        <option value="25000">Payments of $25,000 or more (slow)</option>
-      </select>
       <span id="who" class="who" hidden>
         <label><input type="checkbox" id="whoCamp" checked> Campaigns</label>
         <label><input type="checkbox" id="whoOutside" checked> Outside groups</label>
@@ -361,7 +355,7 @@ const mode = () => document.querySelector('input[name=mode]:checked').value;
 function setMode(m) {
   document.querySelector(`input[name=mode][value=${m}]`).checked = true;
   const top = m === "top", noQ = top || m === "dems28";
-  $("q").hidden = noQ; $("q").required = !noQ; $("minAmt").hidden = !top; $("side").hidden = !top; $("who").hidden = !(top || m === "vendor");
+  $("q").hidden = noQ; $("q").required = !noQ; $("side").hidden = !top; $("who").hidden = !(top || m === "vendor");
   $("q").placeholder = placeholders[m] || "";
   $("candNote").hidden = m !== "candidate";
   $("groupNote").hidden = m !== "group";
@@ -2480,7 +2474,9 @@ const irsNote = (info, extra = "") => `<p class="note">${srcBadge("irs")} <b>527
 async function showTop() {
   remember("top");
   const cycle = $("cycle").value, who = getWho();
-  let min = Number($("minAmt").value);
+  // Every payment size, using the ready-made FEC file (2020 on). Older cycles are looked up live from the FEC,
+  // which is only practical for payments of $100,000 or more.
+  let min = 0;
   if (!who.camp && !who.outside && !who.party && !who.irs && !who.npo && !who.state) {
     $("results").innerHTML = `<div class="card"><p class="err">Tick at least one box: campaigns, outside groups, party committees, 527 groups, nonprofits or state reports.</p></div>`;
     return;
@@ -2494,7 +2490,7 @@ async function showTop() {
     if (view) { showBoard(view); return; }
   }
   const pre = await getTopFile(cycle);
-  if (!min && !pre?.s) min = 25000;
+  if (!pre?.s) min = 100000;
   const cacheKey = `${cycle}|${min}|${useNotices(cycle)}`;
   $("results").innerHTML = `<div class="card"><h2>Top vendors</h2>
     <p class="msg" id="topStatus">Loading payments…</p><div class="progress"><div id="topBar" style="width:2%"></div></div>
@@ -2890,7 +2886,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
       <div class="total n"><div>Committees paying vendors</div><div class="num">${gList.length.toLocaleString()}</div></div>
       <div class="total n"><div>Payments counted</div><div class="num">${payments.reduce((a, p) => a + (p.n ?? 1), 0).toLocaleString()}</div></div>
     </div>
-    ${complete ? "" : `<p class="err">Partial results: loaded ${loadedN.toLocaleString()} of ${totalN.toLocaleString()} payments. ${hasOwnKey() ? "Try a higher payment size." : "Add your own API key for the full list."}</p>`}
+    ${complete ? "" : `<p class="err">Partial results: loaded ${loadedN.toLocaleString()} of ${totalN.toLocaleString()} payments. ${hasOwnKey() ? "The FEC limits how many can be looked up at once." : "Add your own API key for the full list."}</p>`}
     <h3>Top 25 vendors</h3>
     <p class="note">Click a vendor to see every payment to them, or click <b>Who paid them</b> for a summary of every committee that paid that vendor.</p>
     <div class="scroll"><table><tr><th></th><th>Vendor</th><th class="no-print">Who paid them</th>${multi ? kinds.map(k => `<th class="amt bykind">${KIND[k].col}${showSrc ? `<br>${srcBadge(KIND[k].src)}` : ""}</th>`).join("") : ""}<th class="amt">Received</th></tr>
@@ -2954,10 +2950,10 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
       ${dem ? "Only Democratic-aligned nonprofits are counted." : "Only nonprofits known to lean one way are counted, since many others are business or professional groups."}
       ${npoUnknownSum > 0 ? `Nonprofits whose side can't be told were left out (${money(npoUnknownSum)}; biggest: ${npoUnknownTop.map(o => esc(o.key)).join(", ")}).` : ""}
       ${npoCut > 0 ? `${money(npoCut)} was subtracted from 990 figures because the same group already reported paying that vendor to the FEC.` : ""}
-      The payment-size filter applies to each yearly total.`) : ""}
+      ${min ? `The ${money(min)} minimum applies to each yearly total.` : ""}`) : ""}
     <p class="note">${fake.length ? `Left out ${fake.length} report${fake.length === 1 ? "" : "s"} totaling ${money(fakeSum)} from filers with no FEC registration record. These are usually bogus filings, such as billion-dollar payments to "Warren Buffet".` : ""}
     Payments through credit cards or consultants are credited to the final vendor when the filing lists it.
-    ${min ? `Only payments of ${money(min)} or more are included, so true totals are higher.`
+    ${min ? `For this cycle only payments of ${money(min)} or more are included (smaller ones are counted from 2019–2020 on), so true totals are higher.`
       : `FEC payments under ${money(25000)} are counted as one total per committee and vendor, leaving out vendors with less than ${money(5000)} of them. FEC ad spending (independent expenditures) under ${money(25000)} isn't included.`}
     A payment to a vendor is money the vendor <i>received</i>, not profit: ad-buying firms pass most of it on to TV stations and websites and keep a commission.</p>
     </div>`;
@@ -2978,7 +2974,7 @@ function remember(view, extra = {}) {
     const w = getWho();
     p.set("who", Object.keys(WHO_BOX).filter(k => w[k]).join(","));
   }
-  if (view === "top") { p.set("min", $("minAmt").value); p.set("side", $("side").value); }
+  if (view === "top") p.set("side", $("side").value);
   const url = `${location.pathname}?${p}`;
   if (url === location.pathname + location.search) return;
   try { if (restoring) history.replaceState(history.state, "", url); else history.pushState({ n: pageNo() + 1 }, "", url); } catch (e) { /* opened as a file: links can't change */ }
@@ -2993,7 +2989,6 @@ function restore() {
     setIf("cycle", p.get("cycle"));
     setIf("source", p.get("reports") || "auto");
     if (p.has("who")) { const w = p.get("who").split(","); for (const [k, id] of Object.entries(WHO_BOX)) $(id).checked = w.includes(k); }
-    setIf("minAmt", p.get("min"));
     setIf("side", p.get("side"));
     updateSourceSummary();
     setMode(view);
