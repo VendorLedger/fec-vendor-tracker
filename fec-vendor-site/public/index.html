@@ -375,8 +375,9 @@ async function fec(path, params) {
 }
 
 // Loads itemized records page by page (largest first). Practice key: 1 page; own key: up to 5.
-async function fecAll(path, params) {
-  const maxPages = hasOwnKey() ? 5 : 1;
+// Vendor searches pass sharedPages: 4, since one vendor's payments are often spread over hundreds of small records.
+async function fecAll(path, params, sharedPages = 1) {
+  const maxPages = hasOwnKey() ? 5 : sharedPages;
   let rows = [], extra = {}, total = 0;
   for (let i = 0; i < maxPages; i++) {
     const data = await fec(path, { ...params, ...extra, per_page: 100 });
@@ -1765,7 +1766,7 @@ async function showVendor(q) {
       if (!fecPending()) {
         const by = sumBy(active, p => p.gid, p => p.amt), top = by[0];
         html = html.replace(`<div class="totals">`, lede([
-          `In ${cyc(cycle)}, “${esc(q)}” was paid ${money(total)} by ${plural(by.length, "campaign or group", "campaigns and groups")}${top ? `, the most by ${esc(top.sample.gname || top.key)} (${money(top.total)})` : ""}.`,
+          `In ${cyc(cycle)}, “${esc(q)}” was paid ${ie.rows.length + other.rows.length + sf.rows.length < ie.total + other.total + sf.total ? "at least " : ""}${money(total)} by ${plural(by.length, "campaign or group", "campaigns and groups")}${top ? `, the most by ${esc(top.sample.gname || top.key)} (${money(top.total)})` : ""}.`,
           new Set(active.map(p => p.name)).size > 1 ? `That counts ${plural(new Set(active.map(p => p.name)).size, "spelling", "spellings")} of the name: untick any that aren't the same company below.` : "",
         ]) + `<div class="totals">`);
       }
@@ -1926,7 +1927,7 @@ function spellingVariants(q) {
 }
 // Runs the same FEC lookup for each spelling and merges the results, skipping records found twice.
 async function fecAllSpellings(path, params, nameField, spellings) {
-  const results = await Promise.all(spellings.map(sp => fecAll(path, { ...params, [nameField]: sp })));
+  const results = await Promise.all(spellings.map(sp => fecAll(path, { ...params, [nameField]: sp }, 4)));
   const seen = new Set(), rows = [];
   for (const res of results) for (const r of res.rows) {
     const id = r.sub_id ?? `${r.committee_id}|${r.file_number}|${r.transaction_id}`;
