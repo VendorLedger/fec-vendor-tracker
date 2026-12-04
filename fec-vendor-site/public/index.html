@@ -88,6 +88,9 @@ if (SIGN_IN) {
   .tabs input { display: none; }
   .tabs span { display: inline-block; padding: 8px 14px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
   .tabs input:checked + span { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .tabs .ico { font-style: normal; margin-right: 6px; }
+  /* The two ready-made lists are shaded, so they stand apart from the three searches */
+  .tabs input[value="top"]:not(:checked) + span, .tabs input[value="dems28"]:not(:checked) + span { background: #eceff3; }
   [hidden] { display: none !important; }
   .who { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 0 4px; }
   .who label { white-space: nowrap; cursor: pointer; }
@@ -239,11 +242,11 @@ if (SIGN_IN) {
 
   <div class="card">
     <div class="tabs" id="tabs">
-      <label><input type="radio" name="mode" value="candidate" checked><span>Candidate</span></label>
-      <label><input type="radio" name="mode" value="group"><span>Group (PAC)</span></label>
-      <label><input type="radio" name="mode" value="vendor"><span>Vendor or person paid</span></label>
-      <label><input type="radio" name="mode" value="top"><span>★ Top vendors</span></label>
-      <label><input type="radio" name="mode" value="dems28"><span>2028 Presidential: Democrats</span></label>
+      <label><input type="radio" name="mode" value="candidate" checked><span><i class="ico" aria-hidden="true">👤</i>Candidate</span></label>
+      <label><input type="radio" name="mode" value="group"><span><i class="ico" aria-hidden="true">🏛️</i>Group (PAC)</span></label>
+      <label><input type="radio" name="mode" value="vendor"><span><i class="ico" aria-hidden="true">💼</i>Vendor or person paid</span></label>
+      <label><input type="radio" name="mode" value="top"><span><i class="ico" aria-hidden="true">★</i>Top vendors</span></label>
+      <label><input type="radio" name="mode" value="dems28"><span><i class="ico" aria-hidden="true">🗳️</i>2028 Presidential: Democrats</span></label>
     </div>
     <form id="searchForm" role="search" autocomplete="off">
       <input type="text" id="q" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
