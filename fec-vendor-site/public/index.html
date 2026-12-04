@@ -150,6 +150,9 @@ if (SIGN_IN) {
   .err { color: var(--oppose); }
   details.key { margin-top: 10px; color: var(--muted); font-size: 14px; }
   details.key input { width: 100%; margin-top: 6px; }
+  details.key .adv { margin-top: 10px; }
+  .examples { margin: 14px 0 0; font-size: 14px; line-height: 1.8; }
+  .lede { font-size: 17px; line-height: 1.5; margin: 12px 0 4px; color: var(--ink); }
   h2 { font-size: 20px; margin: 0 0 2px; }
   h3 { font-size: 17px; margin: 24px 0 2px; }
   a { color: var(--accent); }
@@ -260,24 +263,30 @@ if (SIGN_IN) {
     <p class="note" id="groupNote" style="margin:8px 0 0" hidden>Searches every group that reports to the FEC <span class="src fec">FEC</span> (PACs, super PACs and party committees)
       and 527 political groups that report to the IRS instead <span class="src irs">IRS</span> (2019–2020 cycle onward), such as the Democratic and Republican Governors Associations,
       plus nonprofits that file a yearly IRS Form 990 <span class="src npo">990</span> (charities, advocacy groups, unions and trade groups), from ProPublica's Nonprofit Explorer.</p>
-    <details class="key">
-      <summary id="keySummary">API key (optional)</summary>
-      <span id="keyShared" hidden>This site has a key built in, so you don't need one. If the site gets busy and reaches its hourly lookup limit, you can paste your own free key here to keep going.<br></span>
-      <span id="keyNone">Without your own key,</span> the app uses a shared practice key that allows only a small number of lookups per hour, and shows fewer records.
-      Get a free key at <a href="https://api.data.gov/signup/" target="_blank">api.data.gov/signup</a> and paste it here:
-      <input type="text" id="apiKey" placeholder="Paste your API key" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
-    </details>
-    <details class="key">
-      <summary>Report type: <span id="sourceSummary"></span></summary>
-      Outside groups report each big expense twice: first in a <b>24- or 48-hour report</b> filed right away, then weeks later in their <b>regular report</b>.
-      The app uses one or the other so nothing is counted twice. This only applies to FEC reports: 527 groups (IRS), nonprofits (990) and state reports don't have these quick reports, so their numbers don't change.
-      <select id="source" style="display:block;margin-top:6px">
-        <option value="auto" selected>Automatic: 24/48-hour reports for the current cycle, regular reports for past cycles</option>
-        <option value="regular">Regular reports only (complete, final record)</option>
-        <option value="notice">24- and 48-hour reports only (fastest, covers recent spending)</option>
-      </select>
+    <!-- Settings most people never need, folded away: which FEC reports to count, and an optional API key -->
+    <details class="key" id="advanced">
+      <summary>Advanced options</summary>
+      <div class="adv"><b>Report type</b> (now: <span id="sourceSummary"></span>).
+        Outside groups report each big expense twice: first in a <b>24- or 48-hour report</b> filed right away, then weeks later in their <b>regular report</b>.
+        The app uses one or the other so nothing is counted twice. This only applies to FEC reports: 527 groups (IRS), nonprofits (990) and state reports don't have these quick reports, so their numbers don't change.
+        <select id="source" style="display:block;margin-top:6px">
+          <option value="auto" selected>Automatic: 24/48-hour reports for the current cycle, regular reports for past cycles</option>
+          <option value="regular">Regular reports only (complete, final record)</option>
+          <option value="notice">24- and 48-hour reports only (fastest, covers recent spending)</option>
+        </select></div>
+      <div class="adv"><b id="keySummary">Your own FEC API key (optional)</b><br>
+        <span id="keyShared" hidden>This site has a key built in, so you don't need one. If the site gets busy and reaches its hourly lookup limit, you can paste your own free key here to keep going.<br></span>
+        <span id="keyNone">Without your own key,</span> the app uses a shared practice key that allows only a small number of lookups per hour, and shows fewer records.
+        Get a free key at <a href="https://api.data.gov/signup/" target="_blank">api.data.gov/signup</a> and paste it here:
+        <input type="text" id="apiKey" placeholder="Paste your API key" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></div>
     </details>
     <div id="picks"></div>
+    <!-- Shown only on the empty start page: one click opens a real example (2023–2024 cycle) -->
+    <p id="examples" class="examples no-print"><b>Try an example:</b>
+      <button class="link" data-group="C00484642" data-name="SMP" data-vcycle="2024">SMP</button> <small class="msg">(Senate Democrats' super PAC)</small> ·
+      <button class="link" data-vendor="Bully Pulpit Interactive" data-vcycle="2024">Bully Pulpit Interactive</button> <small class="msg">(ad firm)</small> ·
+      <button class="link" data-cand="S6OH00163" data-name="BROWN, SHERROD" data-vcycle="2024">Sherrod Brown</button> <small class="msg">(Senate candidate)</small> ·
+      <button class="link" data-npo="264486735" data-name="Sixteen Thirty Fund">Sixteen Thirty Fund</button> <small class="msg">(nonprofit)</small></p>
   </div>
 
   <div id="results"></div>
@@ -291,6 +300,11 @@ const API = "https://api.open.fec.gov/v1";
 const $ = id => document.getElementById(id);
 const money = n => (n < 0 ? "−$" : "$") + Math.abs(Math.round(n || 0)).toLocaleString("en-US");
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// The plain-English summary sentence at the top of each result page
+const lede = parts => { const t = parts.filter(Boolean).join(" "); return t ? `<p class="lede">${t}</p>` : ""; };
+const cyc = c => `${c - 1}–${c}`;
+const purposeOf = d => { const t = String(d || "").trim().toLowerCase(); return t ? `, ${esc(t.length > 40 ? t.slice(0, 38) + "…" : t)}` : ""; };
+const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 const officeName = { P: "President", S: "Senate", H: "House" };
 // FEC codes for PACs, super PACs and other non-party, non-campaign groups
 const OUTSIDE_TYPES = ["O", "U", "V", "W", "N", "Q", "I"];
@@ -311,7 +325,7 @@ const sharedKey = /^https?:$/.test(location.protocol)
 let hasShared = false;
 sharedKey.then(v => {
   hasShared = v;
-  if (v) { $("keySummary").textContent = "API key (not needed on this site)"; $("keyShared").hidden = false; $("keyNone").hidden = true; }
+  if (v) { $("keySummary").textContent = "Your own FEC API key (not needed on this site)"; $("keyShared").hidden = false; $("keyNone").hidden = true; }
 });
 const typedKey = () => $("apiKey").value.trim();
 const hasOwnKey = () => !!typedKey() || hasShared;
@@ -347,10 +361,10 @@ async function fec(path, params) {
     const j = await res.clone().json().catch(() => null);
     if (typeof j?.error === "string") throw new Error(j.error);   // "please sign in" or this person's hourly share is used up
   }
-  if (res.status === 429 && viaSite) throw new Error("This site has reached its hourly lookup limit with the FEC. Try again in a little while, or paste your own free API key in the API key box below the search.");
+  if (res.status === 429 && viaSite) throw new Error("This site has reached its hourly lookup limit with the FEC. Try again in a little while, or paste your own free API key under “Advanced options” below the search.");
   if (res.status === 429) throw new Error(hasOwnKey()
     ? "Hit the FEC's hourly limit for your API key (1,000 lookups an hour). Wait up to an hour and try again. Searches using only the 527 groups (IRS) or Nonprofits (990) boxes still work, since that data doesn't come from the FEC."
-    : "Hit the hourly lookup limit for the practice key. Wait a while, or add your own free API key above.");
+    : "Hit the hourly lookup limit for the practice key. Wait a while, or add your own free API key under “Advanced options” above.");
   if (!res.ok) throw new Error(`The FEC site returned an error (${res.status}). Try again in a moment.`);
   return res.json();
 }
@@ -533,13 +547,14 @@ $("searchForm").addEventListener("submit", async e => {
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-cand],[data-group],[data-vendor],[data-stcand],[data-irsgroup],[data-npo]");
   if (!b) return;
+  if (b.dataset.vcycle) { setIf("cycle", b.dataset.vcycle); updateSourceSummary(); }   // examples and "did you mean" links can pick the cycle
   window.scrollTo({ top: 0, behavior: "smooth" });
   if (b.dataset.npo) { setMode("group"); $("q").value = b.dataset.name; return showNonprofit(b.dataset.npo, b.dataset.name); }
   if (b.dataset.irsgroup) { setMode("group"); $("q").value = b.dataset.name; return showIrsGroup(b.dataset.irsgroup, b.dataset.name); }
   if (b.dataset.stcand) { const [st, ...rest] = b.dataset.stcand.split("|"); return showStateCandidate(st, rest.join("|"), b.dataset.name); }
   if (b.dataset.cand) return showCandidate(b.dataset.cand, b.dataset.name);
   if (b.dataset.group) { setMode("group"); $("q").value = b.dataset.name; return showGroup(b.dataset.group, b.dataset.name); }
-  if (b.dataset.vendor) { if (b.dataset.vcycle) setIf("cycle", b.dataset.vcycle); setMode("vendor"); $("q").value = b.dataset.vendor; $("picks").innerHTML = ""; return showVendor(b.dataset.vendor); }
+  if (b.dataset.vendor) { setMode("vendor"); $("q").value = b.dataset.vendor; $("picks").innerHTML = ""; return showVendor(b.dataset.vendor); }
 });
 
 const cycleLabel = c => `${c - 1}–${c} election cycle · FEC outside groups' ad spending from ${useNotices(c) ? "24- and 48-hour reports" : "regular reports"}`;
@@ -681,6 +696,11 @@ async function showIrsGroup(ein, name) {
     const purposes = sumBy(pays.filter(p => (p.purpose || "").trim()), p => p.purpose.trim().toUpperCase().replace(/\s+/g, " "), p => p.amt);
     const to = sumBy(gifts, p => vendorKey(p.name), p => p.amt);
     const where = p => [p.city, p.st].filter(Boolean).join(", ");
+    html += lede([
+      `In ${cyc(cycle)}, ${esc(org)}`,
+      vendors.length ? `paid ${money(paid)} to ${plural(vendors.length, "vendor or person", "vendors and people")}, the most to ${esc(vendors[0].sample.name)} (${money(vendors[0].total)}${purposeOf(vendors[0].sample.purpose)}).` : "reported no payments to vendors.",
+      to.length ? `It gave ${money(gave)} to candidates and other groups, the most to ${esc(to[0].sample.name)} (${money(to[0].total)}).` : "",
+    ]);
     html += `<div class="totals">
         <div class="total irs"><div>Paid to vendors and people</div><div class="num">${money(paid)}</div></div>
         <div class="total n"><div>Given to candidates and other groups</div><div class="num">${money(gave)}</div></div>
@@ -780,6 +800,12 @@ async function showNonprofit(ein, name) {
       <div class="hint"><b>Where this group reports.</b> ${npoWhere(o.subsection_code)}</div>`;
     if (latest) {
       const spent = latest.totfuncexpns, raised = latest.totrevenue;
+      const share = raised > 0 && latest.totcntrbgfts != null ? latest.totcntrbgfts / raised : null;
+      html += lede([
+        `In its latest public return (year ending ${esc(fy(latest.tax_prd))}), ${esc(o.name || name)} took in ${money(raised)}${share == null ? "" : share >= 0.9 ? ", almost all of it donations and grants" : share >= 0.5 ? `, ${Math.round(share * 100)}% of it donations and grants` : ""},`,
+        `and spent ${money(spent)}.`,
+        latest.totassetsend != null ? `It ended the year with ${money(latest.totassetsend)} in assets.` : "",
+      ]);
       html += `<h3>Latest return: year ending ${esc(fy(latest.tax_prd))}</h3>
         <div class="totals">
           <div class="total npo"><div>Money in</div><div class="num">${opt(raised)}</div></div>
@@ -916,6 +942,14 @@ function candidateFromFile(d, id, name, cycle) {
   const hasCoord = tot("coord") > 0;
   const amt = n => n ? money(n) : `<span class="msg">–</span>`;
   const n = k => { const c = rows.filter(r => r[k]).length; return `${c.toLocaleString()} ${c === 1 ? "group" : "groups"}`; };
+  const who = esc(c ? candName(c[0]) : name);
+  const biggest = rows[0];
+  html += lede([
+    `In ${cyc(cycle)},`,
+    tot("forAds") || tot("against") ? `outside groups spent ${money(tot("forAds"))} on ads supporting ${who} and ${money(tot("against"))} on ads opposing ${who}.` : `no outside group reported ads about ${who}.`,
+    tot("gifts") ? `${n("gifts").replace(/^1 group$/, "One group")} gave ${money(tot("gifts"))} directly to the campaign.` : "",
+    biggest ? `The biggest spender was ${esc(biggest.group)} (${money(biggest.gifts + biggest.forAds + biggest.against + biggest.coord)}).` : "",
+  ]);
   html += `<div class="totals">
       <div class="total n"><div>Given to the campaign by ${n("gifts")}</div><div class="num">${money(tot("gifts"))}</div></div>
       <div class="total s"><div>Ads to <b>support</b> (${n("forAds")})</div><div class="num">${money(tot("forAds"))}</div></div>
@@ -928,7 +962,7 @@ function candidateFromFile(d, id, name, cycle) {
     </table></div>
     ${rows.length > 15 ? `<p class="msg no-print" style="margin-top:4px">Scroll the table to see all ${rows.length.toLocaleString()} groups.</p>` : ""}
     <p class="note">Counts every gift from a PAC, party or other committee to this candidate's campaign, every ad or outreach a group reported as for or against them
-      (from ${notice ? "24- and 48-hour reports" : "regular reports"}, set by "Report type" above)${hasCoord ? " and party spending coordinated with the campaign" : ""}.
+      (from ${notice ? "24- and 48-hour reports" : "regular reports"}, set under "Advanced options" above)${hasCoord ? " and party spending coordinated with the campaign" : ""}.
       Gifts from individual people aren't included. Shown as filed, from the FEC's bulk data files.</p>
     <div id="ccamp"></div>
     <h3>Vendors paid for outside ads about this candidate</h3>
@@ -1055,7 +1089,16 @@ async function showGroup(id, name) {
     const giftRows = sumBy(giftItems, r => r.recipient_committee_id || r.recipient_name, r => r.disbursement_amount);
     const restRows = sumBy(restItems, r => r.recipient_name, r => r.disbursement_amount);
     const partialOther = other.rows.length < other.total;
+    const topV = vendorRows[0], topG = giftRows[0], topIe = ieVendors[0];
+    const summary = lede([
+      `In ${cyc(cycle)}, ${esc(name)}`,
+      vendorItems.length ? `paid ${money(sum(vendorItems))} to ${plural(vendorRows.length, "vendor or person", "vendors and people")}, the most to ${esc(topV.key)} (${money(topV.total)}${purposeOf(topV.sample.disbursement_description)}).` : "reported no payments to vendors.",
+      ieSum ? `It spent ${money(ieSum)} on ads and outreach about candidates${topIe ? `, mostly through ${esc(topIe.key)}` : ""}.` : giftItems.length ? "It reported no ads of its own about candidates." : "",
+      giftItems.length ? `It sent ${money(sum(giftItems))} to other groups, the most to ${esc(topG.sample.recipient_name || topG.key)} (${money(topG.total)}).` : "",
+      partialOther ? "These figures count only the largest payments, so the real totals are higher." : "",
+    ]);
     let html = `<div class="card">${printBar()}<h2>${esc(name)}</h2>${printStamp()}<p class="msg" style="margin:0">${cycleLabel(cycle)} · FEC ID ${esc(id)}</p>
+      ${summary}
       <div class="totals">
         <div class="total n"><div>Spent on ads & outreach about candidates</div><div class="num">${money(ieSum)}</div></div>
         <div class="total n"><div>Paid to vendors and people</div><div class="num">${money(sum(vendorItems))}</div></div>
@@ -1675,6 +1718,13 @@ async function showVendor(q) {
           ${kinds.map(k => `<div class="total ${k === "irs" || k === "npo" || k === "state" ? k : "n"}"><div>${KIND[k].col}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}</div><div class="num">${money(byKind(k))}</div></div>`).join("")}
         </div>
         ${showSrc ? `<p class="note">By where it was reported: ${srcs.map(x => `${srcBadge(x)} <b>${money(bySrc(x))}</b> ${srcWord[x]}`).join(" · ")}.</p>` : ""}`;
+      if (!fecPending()) {
+        const by = sumBy(active, p => p.gid, p => p.amt), top = by[0];
+        html = html.replace(`<div class="totals">`, lede([
+          `In ${cyc(cycle)}, “${esc(q)}” was paid ${money(total)} by ${plural(by.length, "campaign or group", "campaigns and groups")}${top ? `, the most by ${esc(top.sample.gname || top.key)} (${money(top.total)})` : ""}.`,
+          new Set(active.map(p => p.name)).size > 1 ? `That counts ${plural(new Set(active.map(p => p.name)).size, "spelling", "spellings")} of the name: untick any that aren't the same company below.` : "",
+        ]) + `<div class="totals">`);
+      }
       // Every spelling of the name that turned up, so look-alike vendors that don't belong are easy to spot
       const spelled = sumBy(pay, p => p.name, p => p.amt);
       const offSum = pay.filter(p => excluded.has(p.name)).reduce((a, p) => a + (p.amt || 0), 0);
@@ -2130,7 +2180,7 @@ async function showTop() {
   const pre = await getTopFile(cycle);
   $("results").innerHTML = `<div class="card"><h2>Top vendors</h2>
     <p class="msg" id="topStatus">Loading payments…</p><div class="progress"><div id="topBar" style="width:2%"></div></div>
-    ${pre || hasOwnKey() ? "" : `<p class="err">You're using the practice key, so only a small sample will load. Add your own free API key above for the full leaderboard.</p>`}</div>`;
+    ${pre || hasOwnKey() ? "" : `<p class="err">You're using the practice key, so only a small sample will load. Add your own free API key under "Advanced options" above for the full leaderboard.</p>`}</div>`;
   try {
     const status = (label, n, t) => {
       $("topStatus").textContent = `Loading ${label}: ${n.toLocaleString()} of ${t.toLocaleString()} payments…`;
@@ -2631,6 +2681,10 @@ const showToTop = () => { $("toTop").hidden = !($("results").childElementCount &
 window.addEventListener("scroll", showToTop, { passive: true });
 // The New search button next to Search shows only while there are results to clear
 new MutationObserver(() => { $("newSearch").hidden = !$("results").childElementCount; showToTop(); }).observe($("results"), { childList: true });
+// The example searches show only on the empty start page
+const showExamples = () => { $("examples").hidden = !!($("results").childElementCount || $("picks").childElementCount); };
+for (const id of ["results", "picks"]) new MutationObserver(showExamples).observe($(id), { childList: true });
+showExamples();
 
 // ---------- Copy link and Download CSV ----------
 document.addEventListener("click", async e => {
