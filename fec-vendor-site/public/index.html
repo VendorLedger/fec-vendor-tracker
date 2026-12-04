@@ -474,6 +474,10 @@ const sumBy = (rows, key, amt, cnt) => {
 // Each memo points to its parent with back_reference_transaction_id.
 // Here we show the memo lines instead of the parent, so nothing is counted twice.
 // If the memo lines add up to less than the parent, the rest stays as a "not broken down" line.
+// In-kind gifts from a party or group are the other way round: the payment names the vendor (e.g. DSCC pays OTG
+// for canvassing) and its memo lines name the campaigns helped, so the vendor is kept and the campaign noted (_for).
+const inKindMemo = (m, p) => p && /^(29|30B)$/.test(p.line_number || "") && !["H", "S", "P"].includes(p.committee?.committee_type)
+  && /IN[- ]?KIND/i.test(`${p.disbursement_description || ""} ${m.disbursement_description || ""}`);
 function applyMemos(rows, amt, name) {
   const key = (r, tid) => `${r.committee_id}|${r.file_number}|${tid}`;
   const parents = new Map(rows.filter(r => r.memo_code !== "X").map(r => [key(r, r.transaction_id), r]));
@@ -482,11 +486,13 @@ function applyMemos(rows, amt, name) {
     if (r.memo_code !== "X" || !r.back_reference_transaction_id) continue;
     const k = key(r, r.back_reference_transaction_id);
     const parent = parents.get(k);
-    if (parent) r._via = parent[name];
+    if (parent && amt === "disbursement_amount" && inKindMemo(r, parent)) r._gift = parent;
+    else if (parent) r._via = parent[name];
     memoTotals.set(k, (memoTotals.get(k) || 0) + (r[amt] || 0));
   }
   const out = [];
   for (const r of rows) {
+    if (r._gift) { const { _gift: p, ...m } = r; out.push({ ...m, [name]: p[name], _for: m[name] }); continue; }
     if (r.memo_code === "X") { out.push(r); continue; }
     const k = key(r, r.transaction_id);
     if (!memoTotals.has(k)) { out.push(r); continue; }
@@ -495,7 +501,7 @@ function applyMemos(rows, amt, name) {
   }
   return out.sort((a, b) => (b[amt] || 0) - (a[amt] || 0));
 }
-const memoNote = r => r._via ? `<br><small class="msg">paid through ${esc(r._via)}</small>`
+const memoNote = r => r._for ? `<br><small class="msg">in-kind help for ${esc(r._for)}</small>` : r._via ? `<br><small class="msg">paid through ${esc(r._via)}</small>`
   : r._remainder ? `<br><small class="msg">part of this payment not broken down by vendor</small>`
   : r.memo_code === "X" ? `<br><small class="msg">paid through another vendor</small>` : "";
 
@@ -2775,7 +2781,8 @@ function fromTopFile(t, min, split = false) {
     committee_id: r[0], committee: cmte(r[0]), recipient_name: r[1], disbursement_amount: r[2], disbursement_date: r[3],
     line_number: r[4], disbursement_description: r[5], disbursement_purpose_category: r[6], memo_code: r[7] || null,
     transaction_id: r[8], back_reference_transaction_id: r[9] || null, file_number: r[10],
-    recipient_committee_id: r[11] || null, recipient_committee: cmte(r[11]) }));
+    recipient_committee_id: r[11] || null, recipient_committee: cmte(r[11]),
+    _st: r[7] === "X" ? t.ik?.[`${r[0]}|${r[10]}|${r[8]}`] : undefined }));
   const small = (r, i, amt, n, desc) => b.push({ committee_id: r[0], committee: cmte(r[0]), recipient_name: r[1], disbursement_amount: amt, _n: n, _filler: true,
     disbursement_description: desc, disbursement_purpose_category: r[5], memo_code: null, transaction_id: `s${i}`, file_number: "",
     line_number: CONDUITS[r[0]] ? "21B" : "", disbursement_date: "" });
@@ -2962,7 +2969,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     const ecBig = ec.filter(r => (r.disbursement_amount || 0) >= min);
     const outsidePay = !who.outside ? [] : [
       ...applyMemos(ieReal, "expenditure_amount", "payee_name").map(r => ({ name: r.payee_name, amt: r.expenditure_amount, pur: r.expenditure_description, gid: r.committee_id, gname: r.committee?.name, date: r.expenditure_date || r.dissemination_date, st: candSt(r.candidate_id) })),
-      ...applyMemos(otherRows, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, pur: r.disbursement_description, gid: r.committee_id, gname: r.committee?.name, date: r.disbursement_date })),
+      ...applyMemos(otherRows, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, pur: r.disbursement_description, gid: r.committee_id, gname: r.committee?.name, date: r.disbursement_date, st: r._st || null })),
       ...ecBig.map(r => ({ name: r.payee_name, amt: r.amount, gid: r.committee_id, gname: r.committee_name, date: r.disbursement_date })),
     ].filter(p => keepGroup(p.gid)).map(p => ({ ...p, kind: "outside" }));
     const unknownSum = oneSide && who.outside ? sumAmt(otherRows.filter(r => !leansFam.get(fam.root(r.committee_id)))) : 0;
@@ -2976,7 +2983,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     const payments = [
       ...outsidePay,
       ...applyMemos(campVendor, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, pur: r.disbursement_description, gid: r.committee_id, gname: r.committee?.name, kind: "camp", date: r.disbursement_date, st: cmSt(r.committee_id) })),
-      ...applyMemos(partyVendor, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, pur: r.disbursement_description, gid: r.committee_id, gname: r.committee?.name, kind: "party", date: r.disbursement_date, st: cmSt(r.committee_id) })),
+      ...applyMemos(partyVendor, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, pur: r.disbursement_description, gid: r.committee_id, gname: r.committee?.name, kind: "party", date: r.disbursement_date, st: r._st || cmSt(r.committee_id) })),
       ...applyMemos(partyF, "expenditure_amount", "payee_name").map(r => ({ name: r.payee_name, amt: r.expenditure_amount, gid: r.committee_id, gname: r.committee?.name || r.committee_name, kind: "party", date: r.expenditure_date, st: candSt(r.candidate_id) || cmSt(r.committee_id) })),
       ...applyMemos(partyIE, "expenditure_amount", "payee_name").map(r => ({ name: r.payee_name, amt: r.expenditure_amount, pur: r.expenditure_description, gid: r.committee_id, gname: r.committee?.name, kind: "party", date: r.expenditure_date || r.dissemination_date, st: candSt(r.candidate_id) || cmSt(r.committee_id) })),
     ].filter(p => p.name).map(p => ({ ...p, src: "fec" }));
@@ -3109,7 +3116,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
       : `<p class="msg">None reported this cycle.</p>`}`}
     <h3>About these numbers</h3>
     ${opts.state ? `<p class="note"><b>What counts as spending in ${esc(stName)}:</b> payments by ${esc(stName)}'s House and Senate campaigns and its state and local party committees,
-    plus ads and outreach for or against ${esc(stName)}'s House and Senate candidates by outside groups and national parties (their independent expenditures and coordinated spending) <span class="src fec">FEC</span>${who.state ? `,
+    plus ads and outreach for or against ${esc(stName)}'s House and Senate candidates by outside groups and national parties (their independent expenditures and coordinated spending, and in-kind help such as canvassing paid for a campaign there) <span class="src fec">FEC</span>${who.state ? `,
     and every payment by candidates, parties and PACs in ${esc(stName)}'s state and local races <span class="src state">State</span>` : ""}.
     ${who.state ? "" : `${esc(stName)} isn't one of the 20 states with state data yet, so its governor, legislature and local races aren't included. `}
     Not included: presidential campaigns, and national parties' and outside groups' everyday costs (staff, rent, fundraising), which can't be tied to one state;
