@@ -2487,6 +2487,12 @@ async function showTop() {
   }
   const maxPages = hasOwnKey() ? 200 : 3;
   // Ready-made FEC data for recent cycles, built from the FEC's bulk files: no FEC lookups needed
+  // The default view (all payments, every box ticked) is built ahead of time: show that if it's up to date
+  if (!min && Object.values(who).every(Boolean) && $("source").value === "auto") {
+    const board = await getBoard(cycle);
+    const view = board?.views[$("side").value === "dem" ? "dem" : "all"];
+    if (view) { showBoard(view); return; }
+  }
   const pre = await getTopFile(cycle);
   if (!min && !pre?.s) min = 25000;
   const cacheKey = `${cycle}|${min}|${useNotices(cycle)}`;
@@ -2569,6 +2575,31 @@ async function showTop() {
     }
     renderTop({ ...data, camp, party, irs, npo, state }, cycle, min, $("side").value, who);
   } catch (err) { showError($("results"), err); }
+}
+
+// ---------- Ready-made Top vendors leaderboard ----------
+// tools/build_top_board.py runs this page's own Top vendors code on the data files and saves the finished default view
+// (all payments, every box ticked) as irs-data/top_board_<cycle>.json.gz, with the size of each data file it used.
+// It's used only while every one of those files on the site is still the same size; otherwise the page adds everything up itself.
+const boards = {};
+function getBoard(cycle) {
+  if (!(cycle in boards)) boards[cycle] = (async () => {
+    if (Number(cycle) < 2020) return null;
+    const b = await loadGz(`irs-data/top_board_${cycle}.json.gz`).catch(() => null);
+    if (!b?.files) return null;
+    const same = await Promise.all(Object.entries(b.files).map(([name, size]) =>
+      fetch(`irs-data/${name}`, { method: "HEAD", cache: "no-cache" }).then(r => r.ok && Number(r.headers.get("content-length")) === size).catch(() => false)));
+    return same.every(Boolean) ? b : null;
+  })();
+  return boards[cycle];
+}
+// The hidden download table (25,000 vendors) is slow to put on the page, so it's only added when someone downloads the CSV
+let boardCsv = null;
+function showBoard(view) {
+  const c = view.csv;
+  boardCsv = !c ? null : () => `<table class="csv-only">${c.head}${c.rows.map((r, i) => `<tr><td>${i + 1}</td><td>${r[0]}</td><td>${r[1]}</td><td>${c.clients[r[2]]}</td>${r.slice(3).map(a => `<td>${typeof a === "number" ? money(a) : a}</td>`).join("")}</tr>`).join("")}</table>`;
+  topWho = { ...view.who, list: view.who.list.map(v => ({ ...v, groups: new Map(v.groups.map(([id, name, total, count, kind]) => [id, { name, total, count, kind }])) })) };
+  $("results").innerHTML = view.html.replace("<!--CSV-->", `<span id="boardCsv"></span>`).replace(/Printed [^·<]*·/, `Printed ${new Date().toLocaleString()} ·`);
 }
 
 // ---------- Ready-made Top vendors data ----------
@@ -3102,6 +3133,8 @@ function resultsCsv() {
 }
 document.addEventListener("click", e => {
   if (!e.target.closest("[data-csv]")) return;
+  const spot = $("boardCsv");
+  if (spot && boardCsv) spot.outerHTML = boardCsv();
   const h2 = $("results").querySelector("h2");
   const slug = (h2 ? h2.textContent : "results").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
   const a = document.createElement("a");
