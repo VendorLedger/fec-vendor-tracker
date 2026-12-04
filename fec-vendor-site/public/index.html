@@ -2894,8 +2894,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     ${vList.slice(0, 25).map((v, i) => {
       return `<tr><td class="rank">${i + 1}</td>
         <td>${vendorLink(v.name)}<div class="bar" style="width:${(v.total / max) * 100}%"></div>
-          <small class="msg">${v.count.toLocaleString()} payment${v.count === 1 ? "" : "s"} · ${pct(v.total)} of all</small>
-          ${showSrc ? `<br>${srcs.filter(s => s === "fec" ? v.total - v.by.irs - v.by.npo - v.by.state : v.by[s]).map(srcBadge).join(" ")}` : ""}</td>
+          ${showSrc ? `${srcs.filter(s => s === "fec" ? v.total - v.by.irs - v.by.npo - v.by.state : v.by[s]).map(srcBadge).join(" ")}` : ""}</td>
         <td class="no-print"><button class="secondary" data-tvw="${i}">Who paid them</button><br><small class="msg">${v.groups.size.toLocaleString()} ${v.groups.size === 1 ? "committee" : "committees"}</small></td>
         ${multi ? kinds.map(k => `<td class="amt msg bykind">${v.by[k] ? money(v.by[k]) : "–"}</td>`).join("") : ""}
         <td class="amt"><b>${money(v.total)}</b></td></tr>
