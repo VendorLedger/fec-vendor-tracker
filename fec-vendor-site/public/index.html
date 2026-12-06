@@ -3076,10 +3076,10 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     <div class="totals">
       <div class="total n"><div>Paid to ${vList.length.toLocaleString()} vendors</div><div class="num">${money(grand)}</div></div>
       <div class="total n"><div>Biggest vendor: ${esc(vList[0].name)}</div><div class="num">${money(vList[0].total)}</div></div>
-      <div class="total n"><div>Committees paying vendors${filtered ? ` <button type="button" class="link no-print" data-jump="whoPaidH" style="font-size:13px">See which ↓</button>` : ""}</div><div class="num">${gList.length.toLocaleString()}</div></div>
+      <div class="total n"><div>Committees paying vendors <button type="button" class="link no-print" data-jump="whoPaidH" style="font-size:13px">See which ↓</button></div><div class="num">${gList.length.toLocaleString()}</div></div>
       <div class="total n"><div>Payments counted</div><div class="num">${payments.reduce((a, p) => a + (p.n ?? 1), 0).toLocaleString()}</div></div>
     </div>
-    ${filtered && gList.length ? `<div class="pcallout no-print"><b>${opts.state ? `Top spenders in ${esc(stName)}:` : "Who paid for it the most:"}</b> ${[15, 25, 50].map(n => `<button type="button" class="link" data-gtopn="${n}">Top ${n}</button>`).join(" · ")}</div>` : ""}
+    ${gList.length ? `<div class="pcallout no-print"><b>${opts.state ? `Top spenders in ${esc(stName)}:` : opts.match ? "Who paid for it the most:" : "Top spenders:"}</b> ${[15, 25, 50, 100].map(n => `<button type="button" class="link" data-gtopn="${n}">Top ${n}</button>`).join(" · ")}</div>` : ""}
     ${complete ? "" : `<p class="err">Partial results: loaded ${loadedN.toLocaleString()} of ${totalN.toLocaleString()} payments. ${hasOwnKey() ? "The FEC limits how many can be looked up at once." : "Add your own API key for the full list."}</p>`}
     <h3>Top vendors</h3>
     <p class="note">Show: ${[25, 50, 100].map(n => `<button type="button" class="link topn" data-topn="${n}" aria-pressed="${n === 25}">Top ${n}</button>`).join(" · ")}.
@@ -3099,11 +3099,11 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     <h3 class="csv-only">${vList.length > CSV_MAX ? `Top ${CSV_MAX.toLocaleString()} of ${vList.length.toLocaleString()}` : `All ${vList.length.toLocaleString()}`} vendors</h3>
     <table class="csv-only"><tr><th>Rank</th><th>Vendor</th><th>Payments</th><th>Biggest client</th>${multi ? kinds.map(k => `<th>${KIND[k].col}</th>`).join("") : ""}<th>Received</th></tr>
     ${vList.slice(0, CSV_MAX).map((v, i) => `<tr><td>${i + 1}</td><td>${esc(v.name)}</td><td>${v.count}</td><td>${esc([...v.groups.values()].sort((a, b) => b.total - a.total)[0]?.name || "")}</td>${multi ? kinds.map(k => `<td>${money(v.by[k])}</td>`).join("") : ""}<td>${money(v.total)}</td></tr>`).join("")}</table>
-    <h3${filtered ? ` id="whoPaidH"` : ""}>${opts.state ? `Top spenders in ${esc(stName)}` : "Who paid vendors the most"}</h3>
-    ${opts.state ? `<p class="note">Ranked by what each committee paid vendors for races in ${esc(stName)}. Money a committee gave to other committees isn't counted here, so each dollar is counted once, when it's spent.</p>` : ""}
-    ${filtered ? `<p class="note no-print">Show: ${[15, 25, 50].map(n => `<button type="button" class="link topn" data-gtopn="${n}" aria-pressed="${n === 15}">Top ${n}</button>`).join(" · ")}</p>` : ""}
+    <h3 id="whoPaidH">${opts.state ? `Top spenders in ${esc(stName)}` : opts.match ? "Who paid for it the most" : `Top spenders${oneSide ? `: ${sw.adj} side` : ""}`}</h3>
+    ${opts.match ? "" : `<p class="note">Candidates' campaigns, party committees and groups, ranked by what each paid vendors${opts.state ? ` for races in ${esc(stName)}` : ""}. Money a committee gave to other committees or candidates isn't counted here, so each dollar is counted once, when it's spent.${who.state && !opts.state ? " State committees are marked with their state." : ""}</p>`}
+    <p class="note no-print">Show: ${[15, 25, 50, 100].map(n => `<button type="button" class="link topn" data-gtopn="${n}" aria-pressed="${n === 15}">Top ${n}</button>`).join(" · ")}</p>
     <div class="scroll"><table><tr><th></th><th>Committee</th><th class="amt">Vendors</th><th class="amt">Paid to vendors</th></tr>
-    ${gList.slice(0, filtered ? 50 : 15).map((g, i) => `<tr${filtered ? ` class="gprow" data-rank="${i + 1}"${i >= 15 ? " hidden" : ""}` : ""}><td class="rank">${i + 1}</td><td>${payerLink(g.id, g.name, showSrc)}${multi ? `<br><small class="msg">${KIND[g.kind].one}</small>` : ""}</td><td class="amt">${g.vendors.size}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
+    ${gList.slice(0, 100).map((g, i) => `<tr class="gprow" data-rank="${i + 1}"${i >= 15 ? " hidden" : ""}><td class="rank">${i + 1}</td><td>${payerLink(g.id, g.name, showSrc)}${multi ? `<br><small class="msg">${KIND[g.kind].one}</small>` : ""}</td><td class="amt">${g.vendors.size}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
     </table></div>
     ${!who.outside || filtered ? "" : `<h3>Organizations messaging their members${oneSide ? ` for ${sw.pl}` : ""}</h3>
     <p class="note">Communication costs: what corporations, unions and membership groups spent messaging their own members or employees
