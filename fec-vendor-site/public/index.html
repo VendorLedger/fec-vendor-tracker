@@ -176,6 +176,8 @@ if (SIGN_IN) {
   details.key input { width: 100%; margin-top: 6px; }
   details.key .adv { margin-top: 10px; }
   .examples { margin: 14px 0 0; font-size: 14px; line-height: 1.8; }
+  .exq { margin: 4px 0 0; padding-left: 18px; columns: 2 300px; column-gap: 28px; }
+  .exq li { break-inside: avoid; margin: 2px 0; } .exq button.link { text-align: left; vertical-align: top; padding: 0; }
   .lede { font-size: 17px; line-height: 1.5; margin: 12px 0 4px; color: var(--ink); }
   h2 { font-size: 20px; margin: 0 0 2px; }
   h3 { font-size: 17px; margin: 24px 0 2px; }
@@ -334,12 +336,17 @@ if (SIGN_IN) {
         <input type="text" id="apiKey" placeholder="Paste your API key" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"></div>
     </details>
     <div id="picks"></div>
-    <!-- Shown only on the empty start page: one click opens a real example (2023–2024 cycle) -->
-    <p id="examples" class="examples no-print"><b>Try an example:</b>
-      <button class="link" data-group="C00484642" data-name="SMP" data-vcycle="2024">SMP</button> <small class="msg">(Senate Democrats' super PAC)</small> ·
-      <button class="link" data-vendor="Bully Pulpit Interactive" data-vcycle="2024">Bully Pulpit Interactive</button> <small class="msg">(ad firm)</small> ·
-      <button class="link" data-cand="S6OH00163" data-name="BROWN, SHERROD" data-vcycle="2024">Sherrod Brown</button> <small class="msg">(Senate candidate)</small> ·
-      <button class="link" data-npo="264486735" data-name="Sixteen Thirty Fund">Sixteen Thirty Fund</button> <small class="msg">(nonprofit)</small></p>
+    <!-- Shown only on the empty start page: example questions, each opening a real answer in one click -->
+    <div id="examples" class="examples no-print"><b>Not sure where to start? Try a question:</b>
+      <ul class="exq">
+        <li><button class="link" data-ex="top" data-vcycle="2026">Which firms were paid the most in 2025–2026?</button></li>
+        <li><button class="link" data-ex="spenders" data-vcycle="2026">Which campaigns and groups spent the most?</button></li>
+        <li><button class="link" data-ex="purpose" data-topic="List rental &amp; list buying" data-vcycle="2026">Who rents out donor lists, and who pays for them?</button></li>
+        <li><button class="link" data-group="C00484642" data-name="SMP" data-vcycle="2024">What did SMP, the Senate Democrats' super PAC, pay for in 2024?</button></li>
+        <li><button class="link" data-vendor="Bully Pulpit Interactive" data-vcycle="2024">Who hired the ad firm Bully Pulpit Interactive?</button></li>
+        <li><button class="link" data-cand="S6OH00163" data-name="BROWN, SHERROD" data-vcycle="2024">Where did Sherrod Brown's 2024 Senate campaign spend its money?</button></li>
+        <li><button class="link" data-npo="264486735" data-name="Sixteen Thirty Fund">Which contractors did the nonprofit Sixteen Thirty Fund pay?</button></li>
+      </ul></div>
   </div>
 
   <div id="results"></div>
@@ -2859,6 +2866,15 @@ function spendersFirst() {
   back.innerHTML = `Want the vendors instead? <button type="button" class="link" data-tovendors>Show Top vendors</button>`;
   h.after(back);
 }
+// Example questions on the start page that open a browse view (Top vendors, Top spenders or a Purpose topic)
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-ex]");
+  if (!b) return;
+  if (b.dataset.vcycle) { setIf("cycle", b.dataset.vcycle); updateSourceSummary(); }
+  setMode(b.dataset.ex);
+  if (b.dataset.ex === "purpose") return showPurpose(null, b.dataset.topic);
+  showTop(b.dataset.ex === "spenders" ? { spenders: true } : {});
+});
 document.addEventListener("click", e => {
   if (!e.target.closest("[data-tovendors]")) return;
   setMode("top");
