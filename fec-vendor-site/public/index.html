@@ -2014,12 +2014,12 @@ const printStamp = (srcs = ["fec"]) => `<p class="print-only note">Printed ${new
 const limitRows = (rowsHtml, limit) => rowsHtml.map((r, i) => i < limit ? r : r.replace(/^<tr/, '<tr class="more"')).join("");
 const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary showall" data-showall>Show all ${n.toLocaleString()} ${what}</button>` : "";
 // The sections a one-page summary keeps (by heading), and how many rows of each list
-const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most)/;
+const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most|Who paid for it the most)/;
 const SUMMARY_ROWS = [10, 5];   // the page's first list keeps 10 rows, later lists 5
 const SUMMARY_ROWS_FOR = [[/^Who paid them/, 50], [/^Vendors and people paid/, 10], [/^Recent years/, 4],
   [/^The campaign's own spending/, 20], [/^Groups that spent money for or against/, 20]];   // candidate page: top 20 of each   // lists that keep more rows than that
 function printSummary() {
-  const root = $("results"), added = [];
+  const root = $("results"), added = [], unhid = [];
   let keep = true;   // a table before any heading (like the 2028 list) is the page's main table
   let kept = 0, heading = "";
   for (const el of root.querySelectorAll("h3, h4, table")) {
@@ -2036,18 +2036,20 @@ function printSummary() {
     if (!keep) continue;
     el.classList.add("sum-keep");
     const purposePage = /^(Purpose:|Top vendors)/.test(root.querySelector(".card h2")?.textContent || "");   // Purpose and Top vendors pages: top 20 vendors
-    const max = (purposePage && heading === "Top vendors" ? 20 : null)
+    const max = (purposePage && /^(Top vendors|Who paid for it the most)$/.test(heading) ? 20 : null)
       ?? SUMMARY_ROWS_FOR.find(([re]) => re.test(heading))?.[1] ?? SUMMARY_ROWS[Math.min(kept, SUMMARY_ROWS.length - 1)];
     kept++;
     const rows = [...el.rows].filter(tr => !tr.querySelector("th") && !tr.classList.contains("d28row") && !tr.classList.contains("d28more"));
     rows.slice(max).forEach(tr => tr.classList.add("sum-cut"));
+    rows.slice(0, max).filter(tr => tr.hidden && tr.classList.contains("gprow")).forEach(tr => { tr.hidden = false; unhid.push(tr); });   // e.g. only the top 15 payers are on screen
+    const all = +el.dataset.total || rows.length;
     // A person's extra committee lines go with their first line
     let cut = false;
     for (const tr of el.rows) { if (tr.classList.contains("d28more")) { if (cut) tr.classList.add("sum-cut"); } else if (!tr.classList.contains("d28row")) cut = tr.classList.contains("sum-cut"); }
-    if (rows.length > max) {
+    if (all > max) {
       const more = document.createElement("p");
       more.className = "note sum-note";
-      more.textContent = `+ ${(rows.length - max).toLocaleString()} more not shown in this summary.`;
+      more.textContent = `+ ${(all - max).toLocaleString()} more not shown in this summary.`;
       (el.closest(".scroll") || el).after(more); added.push(more);
     }
   }
@@ -2061,6 +2063,7 @@ function printSummary() {
     document.body.classList.remove("print-summary");
     root.querySelectorAll(".sum-keep, .sum-cut").forEach(x => x.classList.remove("sum-keep", "sum-cut"));
     added.forEach(x => x.remove());
+    unhid.forEach(tr => tr.hidden = true);
     window.removeEventListener("afterprint", undo);
   };
   window.addEventListener("afterprint", undo);
@@ -3446,7 +3449,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     <h3 id="whoPaidH">${opts.state ? `Top spenders in ${esc(stName)}` : opts.match ? "Who paid for it the most" : `Top spenders${oneSide ? `: ${sw.adj} side` : ""}`}</h3>
     ${opts.match ? "" : `<p class="note">Candidates' campaigns, party committees and groups, ranked by what each paid vendors${opts.state ? ` for races in ${esc(stName)}` : ""}. Money a committee gave to other committees or candidates isn't counted here, so each dollar is counted once, when it's spent.${who.state && !opts.state ? " State committees are marked with their state." : ""}</p>`}
     <p class="note no-print">Show: ${[15, 25, 50, 100].map(n => `<button type="button" class="link topn" data-gtopn="${n}" aria-pressed="${n === 15}">Top ${n}</button>`).join(" · ")}</p>
-    <div class="scroll"><table><tr><th></th><th>Committee</th><th class="amt">Paid to vendors</th></tr>
+    <div class="scroll"><table data-total="${gList.length}"><tr><th></th><th>Committee</th><th class="amt">Paid to vendors</th></tr>
     ${gList.slice(0, 100).map((g, i) => `<tr class="gprow" data-rank="${i + 1}"${i >= 15 ? " hidden" : ""}><td class="rank">${i + 1}</td><td>${payerLink(g.id, g.name, showSrc)}${multi ? `<br><small class="msg">${KIND[g.kind].one}</small>` : ""}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
     </table></div>
     ${!who.outside || filtered ? "" : `<h3>Organizations messaging their members${oneSide ? ` for ${sw.pl}` : ""}</h3>
