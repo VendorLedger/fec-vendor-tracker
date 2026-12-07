@@ -606,6 +606,33 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-itemize]");
   if (b) showItemized(b);
 });
+// On a group's vendor list: a credit card or payroll company row can open its payments, each with "Show itemized"
+const eachPayBtn = (cid, cycle, v) => (PASS_THRU.test(v.key || "") || /CREDIT CARD|PAYROLL|REIMBURSE/i.test(v.sample?.disbursement_description || ""))
+  ? `<br><button type="button" class="link no-print" data-vpays="${esc([cid, cycle, v.sample?.recipient_name || v.key].join("|"))}">Show each payment</button>` : "";
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-vpays]");
+  if (b) showVendorPays(b);
+});
+async function showVendorPays(b) {
+  const tr = b.closest("tr");
+  const open = tr.nextElementSibling?.classList.contains("itemized") ? tr.nextElementSibling : null;
+  if (open) { open.remove(); b.textContent = "Show each payment"; return; }
+  const [cid, cycle, ...rest] = b.dataset.vpays.split("|");
+  const row = document.createElement("tr");
+  row.className = "itemized";
+  row.innerHTML = `<td colspan="${tr.cells.length}"><p class="msg">Loading the payments…</p></td>`;
+  tr.after(row);
+  b.textContent = "Hide payments";
+  try {
+    const data = await fec("/schedules/schedule_b/", { committee_id: cid, recipient_name: rest.join("|"), two_year_transaction_period: cycle, per_page: 100, sort: "-disbursement_amount" });
+    const pays = (data.results || []).filter(r => r.memo_code !== "X");
+    const n = data.pagination?.count || pays.length;
+    row.querySelector("td").innerHTML = pays.length ? `<div class="itembox"><p class="msg" style="margin:0 0 4px"><b>${pays.length < n ? `The ${pays.length} largest of ${n.toLocaleString()} payments` : `${plural(pays.length, "payment", "payments")}`}.</b> Click <b>Show itemized</b> to see what one paid for.</p>
+      <table><tr><th>Date</th><th>Purpose</th><th class="amt">Amount</th></tr>
+      ${pays.map(r => `<tr><td>${esc((r.disbursement_date || "").slice(0, 10))}</td><td><small class="msg">${esc(r.disbursement_description || "")}</small>${itemBtn(r)}</td><td class="amt">${money(r.disbursement_amount)}<br><small>${sourceLink(r)}</small></td></tr>`).join("")}
+      </table></div>` : `<p class="msg">No payments found.</p>`;
+  } catch (err) { showError(row.querySelector("td"), err); }
+}
 async function showItemized(b) {
   const tr = b.closest("tr");
   const open = tr.nextElementSibling?.classList.contains("itemized") ? tr.nextElementSibling : null;
@@ -1517,7 +1544,7 @@ async function showGroup(id, name) {
       ? (full ? (full.restVendor > 0 ? `<p class="note">The biggest are listed. Another <b>${money(full.restVendor)}</b> went in smaller amounts to ${full.restCount.toLocaleString()} more recipients.</p>` : "")
           + `<p class="note">Payroll companies and credit cards (such as Rippling or American Express) include pay passed on to staff and others. To look up one person, use the box below.</p>`
         : loadedNote(other.rows.length, other.total)) + findPaidBox(id, cycle) + `<div class="scroll"><table><tr><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
-         ${vendorRows.slice(0, 50).map(v => `<tr><td>${vendorLink(v.key)}${memoNote(v.sample)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
+         ${vendorRows.slice(0, 50).map(v => `<tr><td>${vendorLink(v.key)}${memoNote(v.sample)}${eachPayBtn(id, cycle, v)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
          </table></div>
          <details><summary class="msg" style="cursor:pointer;margin-top:10px">Show individual payments</summary>${otherTable(vendorItems.slice(0, 50))}</details>`
       : `<p class="msg">None reported this cycle.</p>`;
