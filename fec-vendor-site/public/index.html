@@ -157,6 +157,11 @@ if (SIGN_IN) {
   .race .totals { margin-top: 10px; }
   .total.coord { background: #eef1f6; color: #4a5f80; }
   .total .share { font-size: 13px; opacity: .85; }
+  /* Vendor page: bar colors for each kind of payer, and a matching dot on each tile */
+  .racebar .k-camp, .sw.k-camp { background: var(--accent); } .racebar .k-outside, .sw.k-outside { background: #5b7bb0; } .racebar .k-party, .sw.k-party { background: #8aa1c4; }
+  .racebar .k-irs, .sw.k-irs { background: #c98a1e; } .racebar .k-npo, .sw.k-npo { background: #7b4cc0; } .racebar .k-state, .sw.k-state { background: #2f8a5e; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; }
+  @media print { .sw { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
   @media print { .racetop, .racebar span { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
   .total { container-type: inline-size; }
   .total .num { font-size: 26px; font-size: clamp(15px, 11cqi, 26px); white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -2072,7 +2077,7 @@ async function showVendor(q) {
       let html = `<div class="card" data-vsearch="${searchNo}">${printBar()}<h2>Payments to "${esc(q)}"</h2>${printStamp(srcs)}
         <p class="msg" style="margin:0"><b>${cycle - 1}–${cycle} election cycle.</b> Payments made by ${listJoin(paidBy)}.
           ${who.outside ? `FEC outside groups' ad spending is counted from their ${useNotices(cycle) ? "24- and 48-hour reports" : "regular reports"}.` : ""}</p>
-        ${who.state ? `<p class="msg" style="margin:4px 0 0">State reports included: ${listJoin(STATES.map(s => STATE_NAME[s]))}${STATE_CYCLES.includes(Number(cycle)) ? "" : ` (state data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only, so none for this cycle)`}.</p>` : ""}
+        ${who.state ? `<p class="msg" style="margin:4px 0 0">State reports included: ${STATES.map(s => `<abbr title="${STATE_NAME[s]}${s === "GA" ? " (from January 2024)" : ""}">${s}</abbr>`).join(" ")}${STATE_CYCLES.includes(Number(cycle)) ? "" : ` (state data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only, so none for this cycle)`}.</p>` : ""}
         ${fecPending() ? `<p class="msg" style="margin:8px 0"><b>⏳ Still loading FEC results</b> (${listJoin(["camp", "outside", "party"].filter(k => who[k]).map(k => KIND[k].plural))} in federal races). The ${listJoin([who.irs && "527 group", who.npo && "nonprofit", who.state && "state"].filter(Boolean))} results are below now; the totals will update by themselves when the FEC answers, usually within a few seconds.</p>` : ""}
         ${fecErr ? `<p class="err"><b>FEC results are missing:</b> ${esc(fecErr.message)} The IRS, 990 and state results below are complete.</p>` : ""}
         <p class="note">Searched these spellings: ${spellings.map(x => `“${esc(x)}”`).join(", ")}. To add another, separate spellings with commas, e.g. <i>TargetSmart, Target Smart</i>.</p>${hint}`;
@@ -2087,17 +2092,20 @@ async function showVendor(q) {
       const bySrc = s => active.filter(p => p.src === s).reduce((a, p) => a + (p.amt || 0), 0);
       const partyTag = p => p ? ` <small class="msg">(${esc(p)})</small>` : "";
       html += `<p class="note">The FEC matches names loosely, so results can include similarly named vendors. Click a name to search for it exactly.</p>
-        <div class="totals">
-          <div class="total n"><div>Total received</div><div class="num">${money(total)}</div></div>
-          ${kinds.map(k => `<div class="total ${k === "irs" || k === "npo" || k === "state" ? k : "n"}"><div>${KIND[k].col}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}</div><div class="num">${money(byKind(k))}</div></div>`).join("")}
+        <div class="race">
+          <div class="racetop"><div>Total received by “${esc(q)}”</div><div class="num">${money(total)}</div></div>
+          <div class="racebar" aria-hidden="true">${total > 0 ? kinds.map(k => byKind(k) > 0 ? `<span class="k-${k}" style="width:${(100 * byKind(k) / total).toFixed(2)}%" title="${KIND[k].col}"></span>` : "").join("") : ""}</div>
+          <div class="totals">
+          ${kinds.map(k => `<div class="total ${k === "irs" || k === "npo" || k === "state" ? k : "n"}"><div><i class="sw k-${k}"></i>${KIND[k].col}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}</div><div class="num">${money(byKind(k))}</div>${total > 0 ? `<div class="share">${(() => { const x = 100 * byKind(k) / total; return x > 0 && x < 1 ? "under 1" : Math.round(x); })()}% of the total</div>` : ""}</div>`).join("")}
+          </div>
         </div>
         ${showSrc ? `<p class="note">Reported in: ${srcs.map(x => `${srcBadge(x)} <b>${money(bySrc(x))}</b>`).join(" · ")}</p>` : ""}`;
       if (!fecPending()) {
         const by = sumBy(active, p => p.gid, p => p.amt), top = by[0];
-        html = html.replace(`<div class="totals">`, lede([
+        html = html.replace(`<div class="race">`, lede([
           `In ${cyc(cycle)}, “${esc(q)}” was paid ${ie.rows.length + (other.complete ? 0 : other.rows.length) + sf.rows.length < ie.total + (other.complete ? 0 : other.total) + sf.total ? "at least " : ""}${money(total)} by ${plural(by.length, "campaign or group", "campaigns and groups")}${top ? `, the most by ${esc(top.sample.gname || top.key)} (${money(top.total)})` : ""}.`,
           new Set(active.map(p => p.name)).size > 1 ? `That counts ${plural(new Set(active.map(p => p.name)).size, "spelling", "spellings")} of the name: untick any that aren't the same company below.` : "",
-        ]) + `<div class="totals">`);
+        ]) + `<div class="race">`);
       }
       // Every spelling of the name that turned up, so look-alike vendors that don't belong are easy to spot
       html += historyHtml(hist, [...new Set(active.map(p => p.name))], cycle);
