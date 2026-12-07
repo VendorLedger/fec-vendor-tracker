@@ -146,6 +146,18 @@ if (SIGN_IN) {
   .total.s { background: var(--support-bg); color: var(--support); }
   .total.o { background: var(--oppose-bg); color: var(--oppose); }
   .total.n { background: var(--accent-bg); color: var(--accent); }
+  /* Candidate page: the race at a glance (total, a bar split into its parts, then the parts) */
+  .race { margin: 16px 0; }
+  .racetop { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; padding: 14px 16px; border-radius: 10px; background: var(--accent); color: #fff; }
+  .racetop .num { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .racetop .msg, .racetop small { color: #dfe6f1; }
+  .racebar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; margin: 10px 0 0; background: var(--line); }
+  .racebar span { display: block; height: 100%; }
+  .racebar .n { background: var(--accent); } .racebar .s { background: var(--support); } .racebar .o { background: var(--oppose); } .racebar .coord { background: #8aa1c4; }
+  .race .totals { margin-top: 10px; }
+  .total.coord { background: #eef1f6; color: #4a5f80; }
+  .total .share { font-size: 13px; opacity: .85; }
+  @media print { .racetop, .racebar span { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
   .total { container-type: inline-size; }
   .total .num { font-size: 26px; font-size: clamp(15px, 11cqi, 26px); white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
   .scroll { overflow-x: auto; }
@@ -1051,7 +1063,7 @@ function candidateFromFile(d, id, name, cycle) {
     try { history.replaceState(history.state, "", u.pathname + u.search); } catch (e) { /* opened as a file */ }
   }
   const sub = c ? [PARTY_SHORT[c[1]] ? partyWord(c[1]) : c[1], officeName[c[2]] || c[2], c[2] === "H" && c[3] ? `${c[3]}-${String(Number(c[4]) || "AL")}` : c[3]].filter(Boolean).join(" · ") : "";
-  let html = `<div class="card">${printBar()}<h2>${esc(c ? candName(c[0]) : name)}</h2>${printStamp()}<p class="msg" style="margin:0">${sub ? esc(sub) + " · " : ""}${cycleLabel(cycle)}</p>`;
+  let html = `<div class="card">${printBar()}<h2>${esc(c ? candName(c[0]) : name)}</h2>${printStamp()}<p class="msg" style="margin:0">${sub ? esc(sub) + " · " : ""}${cycle - 1}–${cycle} cycle</p>`;
   if (!rows.length) {
     $("results").innerHTML = html + raceTiles(esc(c ? candName(c[0]) : name), 0, 0, 0) + `<p>No groups reported giving to this candidate's campaign or running ads about them in this cycle.</p><div id="ccamp"></div></div>`;
     campaignSpending(id, cycle);
@@ -1093,20 +1105,25 @@ function candidateFromFile(d, id, name, cycle) {
 
 // The race at a glance: everything spent for or against a candidate. The campaign's own spending arrives later
 // (it's looked up live from the FEC), so its tile and the total fill in when campaignSpending finishes.
-const raceTiles = (who, sup, opp, coord) => `<div class="totals" id="raceTotals" data-outside="${sup + opp + coord}">
-    <div class="total n"><div>Total spent in this race for or against ${who}</div><div class="num" id="raceAll"><span class="msg">Loading…</span></div></div>
-    <div class="total n"><div>The campaign's own spending</div><div class="num" id="campPaid"><span class="msg">Loading…</span></div></div>
-    <div class="total s"><div>Outside ads to <b>support</b></div><div class="num">${money(sup)}</div></div>
-    <div class="total o"><div>Outside ads to <b>oppose</b></div><div class="num">${money(opp)}</div></div>
-    ${coord ? `<div class="total n"><div>Party spending coordinated with the campaign</div><div class="num">${money(coord)}</div></div>` : ""}
+const RACE_PARTS = [["camp", "Spent by the campaign", "n"], ["sup", "Outside ads supporting", "s"], ["opp", "Outside ads opposing", "o"], ["coord", "Party spending coordinated with the campaign", "n coord"]];
+const raceTiles = (who, sup, opp, coord) => `<div class="race" id="raceTotals" data-sup="${sup}" data-opp="${opp}" data-coord="${coord}">
+    <div class="racetop"><div>Total spent on this race for or against ${who}</div><div class="num" id="raceAll"><span class="msg">Loading…</span></div></div>
+    <div class="racebar" id="raceBar" aria-hidden="true"></div>
+    <div class="totals">${RACE_PARTS.filter(([k]) => k !== "coord" || coord).map(([k, label, cls]) => `<div class="total ${cls}"><div>${label}</div>
+      <div class="num" id="race-${k}">${k === "camp" ? `<span class="msg">Loading…</span>` : money({ sup, opp, coord }[k])}</div><div class="share" id="share-${k}"></div></div>`).join("")}</div>
   </div>`;
 // paid: what the campaign paid vendors and people (null if it couldn't be found); some: only the largest payments were loaded
 function setRaceTiles(paid, some, failed) {
   const box = $("raceTotals");
   if (!box) return;
-  const outside = Number(box.dataset.outside) || 0;
-  $("campPaid").innerHTML = paid == null ? `<span class="msg">${failed ? "Couldn't load" : "No campaign found"}</span>` : `${some ? `<small>at least</small> ` : ""}${money(paid)}`;
-  $("raceAll").innerHTML = `${some || paid == null ? `<small>at least</small> ` : ""}${money((paid || 0) + outside)}`;
+  const v = { camp: paid || 0, sup: Number(box.dataset.sup) || 0, opp: Number(box.dataset.opp) || 0, coord: Number(box.dataset.coord) || 0 };
+  const all = v.camp + v.sup + v.opp + v.coord;
+  const atLeast = some || paid == null ? `<small>at least</small> ` : "";
+  $("race-camp").innerHTML = paid == null ? `<span class="msg">${failed ? "Couldn't load" : "No campaign found"}</span>` : `${some ? `<small>at least</small> ` : ""}${money(paid)}`;
+  $("raceAll").innerHTML = atLeast + money(all);
+  // Each part's share of the total, as a number and as a piece of the bar
+  for (const [k] of RACE_PARTS) { const el = $(`share-${k}`); if (el) el.textContent = all && v[k] ? `${Math.round(v[k] / all * 100)}% of the total` : ""; }
+  $("raceBar").innerHTML = all ? RACE_PARTS.filter(([k]) => v[k] > 0).map(([k, label, cls]) => `<span class="${cls.split(" ").pop()}" style="width:${(v[k] / all * 100).toFixed(2)}%" title="${label}: ${money(v[k])}"></span>`).join("") : "";
 }
 
 // The candidate's own campaign committee(s): who the campaign itself paid
