@@ -272,6 +272,33 @@ if (SIGN_IN) {
     body.print-summary #results .totals { display: flex !important; flex-wrap: nowrap !important; gap: 8px; }
     body.print-summary #results .totals .total { flex: 1 1 0; min-width: 0; }
   }
+  /* Phones: less empty space at the edges, a compact toolbar, two summary tiles per row, smaller buttons */
+  @media (max-width: 600px) {
+    main { padding: 18px 10px 70px; }
+    .card { padding: 14px 12px; }
+    h1 { font-size: 23px; }
+    .tabs span { padding: 6px 11px; font-size: 14px; }
+    .tabs { gap: 6px; }
+    .toolbar { float: none; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 0 0 10px; }
+    .toolbar button { padding: 7px 6px; font-size: 13px; }
+    .toolbar .linkbox { grid-column: 1 / -1; }
+    .totals { grid-template-columns: 1fr 1fr; gap: 8px; }
+    .total { padding: 10px 11px; }
+    button[data-tvw] { white-space: normal; padding: 3px 6px; font-size: 12px; line-height: 1.2; }
+    td:has(> button[data-tvw]) small { font-size: 11px; }
+    td.amt small { white-space: normal; }   /* notes under an amount wrap instead of widening the table */
+    .who:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; font-size: 14px; }
+    .ph-hide { display: none; }   /* columns left out on phones (the same facts are shown nearby) */
+    #results .bykind { display: none; }   /* Top vendors' per-source columns: the tiles above already split it */
+    .total:has(.what) { grid-column: 1 / -1; }   /* a tile with a note keeps the full width */
+    .racetop { padding: 12px; }
+    .racetop .num { font-size: 26px; }
+    table { font-size: 14px; }
+    th, td { padding: 7px 4px; }
+    .jump { font-size: 14px; line-height: 1.8; }
+    h3 { font-size: 16px; margin-top: 20px; }
+    #toTop { right: 10px; bottom: 10px; padding: 8px 13px; }
+  }
 </style>
 </head>
 <body>
@@ -2334,9 +2361,9 @@ async function showVendor(q) {
         if (!list.length) return `<small class="msg">not given</small>`;
         return `<small title="${esc(list.slice(0, 10).join(" · "))}">${list.slice(0, 2).map(d => esc(short(d))).join("<br>")}</small>${list.length > 2 ? `<br><small class="msg">and ${list.length - 2} other purpose${list.length === 3 ? "" : "s"}</small>` : ""}`;
       };
-      html += `<h3>Who paid them</h3><div class="limited"><div class="scroll"><table><tr><th>Campaign, group or party</th><th>Kind</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      html += `<h3>Who paid them</h3><div class="limited"><div class="scroll"><table><tr><th>Campaign, group or party</th><th class="ph-hide">Kind</th><th>Purpose</th><th class="amt ph-hide">Payments</th><th class="amt">Total</th></tr>
         ${limitRows(payers.map(g => `<tr><td>${payerLink(g.key, g.sample.gname || g.key, showSrc)}${partyTag(g.sample.party)}</td>
-          <td><small class="msg">${kindLabel(g.sample.kind, showSrc)}</small></td><td>${purposeCell(g.key)}</td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}${relNote(active.filter(p => p.gid === g.key))}</td></tr>`), 30)}
+          <td class="ph-hide"><small class="msg">${kindLabel(g.sample.kind, showSrc)}</small></td><td>${purposeCell(g.key)}</td><td class="amt ph-hide">${g.count}</td><td class="amt">${money(g.total)}${relNote(active.filter(p => p.gid === g.key))}</td></tr>`), 30)}
         </table></div>${showAllBtn(payers.length, 30, "payers")}</div>`;
       html += vendorLookup(active);
       html += `<h3>Individual payments</h3>
