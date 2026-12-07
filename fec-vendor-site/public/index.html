@@ -792,28 +792,35 @@ function stateRace(data, st, id, camp, who) {
   if (!data.raceStates.has(st) || o(id)[1] !== "camp") return { top: "", lists: "" };   // candidates only
   const sum = a => a.reduce((t, x) => t + x.amt, 0);
   const sup = sum(ies.filter(x => x.so === "S")), opp = sum(ies.filter(x => x.so === "O"));
-  const parts = [["n", "Spent by the campaign", camp], ["s", "Outside ads & outreach supporting", sup], ["o", "Outside ads & outreach opposing", opp]];
-  const all = camp + sup + opp;
+  // Texas doesn't say whether outside spending was for or against the candidate ("X"): one tile for it instead
+  const unk = sum(ies.filter(x => x.so === "X"));
+  const parts = unk && !sup && !opp ? [["n", "Spent by the campaign", camp], ["coord", "Outside spending", unk]]
+    : [["n", "Spent by the campaign", camp], ["s", "Outside ads & outreach supporting", sup], ["o", "Outside ads & outreach opposing", opp], ...(unk ? [["coord", "Outside spending (for or against not stated)", unk]] : [])];
+  const all = camp + sup + opp + unk;
   const pct = v => all && v ? `${v / all < 0.01 ? "under 1" : Math.round(v / all * 100)}% of the total` : "";
   const byKind = k => sum(gifts.filter(g => o(g.from)[1] === k));
   const giftTiles = [["outside", "From PACs and groups"], ["party", "From parties"], ["camp", "From other candidates"]].filter(([k]) => byKind(k) > 0);
   const top = `<div class="race">
-      <div class="racetop"><div>Total spent on this race for or against ${esc(who)}</div><div class="num">${money(all)}</div></div>
+      <div class="racetop"><div>Total spent on this race ${unk && !sup && !opp ? "about" : "for or against"} ${esc(who)}</div><div class="num">${money(all)}</div></div>
       <div class="racebar" aria-hidden="true">${all ? parts.filter(p => p[2] > 0).map(([c, l, v]) => `<span class="${c}" style="width:${(v / all * 100).toFixed(2)}%" title="${l}: ${money(v)}"></span>`).join("") : ""}</div>
-      <div class="totals">${parts.map(([c, l, v]) => `<div class="total ${c}"><div>${l}</div><div class="num">${money(v)}</div><div class="share">${pct(v)}</div></div>`).join("")}</div>
+      <div class="totals">${parts.map(([c, l, v]) => `<div class="total ${c === "coord" ? "n coord" : c}"><div>${l}</div><div class="num">${money(v)}</div><div class="share">${pct(v)}</div>${c === "coord" ? `<div class="what">Money outside groups spent about this candidate. ${STATE_NAME[st]} doesn't say whether it was for or against them.</div>` : ""}</div>`).join("")}</div>
     </div>
-    <p class="note">The total adds the campaign's own spending and outside groups' independent expenditures for and against ${esc(who)}.
+    <p class="note">The total adds the campaign's own spending and outside groups' spending ${unk && !sup && !opp ? "about" : "for and against"} ${esc(who)}.
       Gifts to the campaign aren't added, since the campaign spends that money itself.${st === "VA" ? ` Virginia has published independent expenditures in a searchable list only since July 2025, so earlier ones aren't counted.` : ""}</p>
     ${giftTiles.length ? `<h3>Gifts to the campaign</h3><div class="totals">${giftTiles.map(([k, l]) => `<div class="total n"><div>${l}</div><div class="num">${money(byKind(k))}</div></div>`).join("")}</div>` : ""}`;
   const givers = sumBy(gifts, g => g.from, g => g.amt);
-  const spenders = sumBy(ies, x => x.from, x => x.amt).map(g => ({ ...g, sup: sum(ies.filter(x => x.from === g.key && x.so === "S")), opp: sum(ies.filter(x => x.from === g.key && x.so === "O")) }));
+  const spenders = sumBy(ies, x => x.from, x => x.amt).map(g => ({ ...g, sup: sum(ies.filter(x => x.from === g.key && x.so === "S")), opp: sum(ies.filter(x => x.from === g.key && x.so === "O")), unk: sum(ies.filter(x => x.from === g.key && x.so === "X")) }));
+  const onlyUnk = unk && !sup && !opp;
   const kindWord = { outside: "PAC or group", party: "Party committee", camp: "Candidate campaign" };
-  const lists = (spenders.length ? `<h3>Groups that spent money for or against ${esc(who)}</h3><div class="scroll"><table><tr><th>Group</th><th class="amt">${tag("S")}<br>For</th><th class="amt">${tag("O")}<br>Against</th></tr>
-      ${spenders.map(g => `<tr><td>${g.key.startsWith("IE:") ? esc(o(g.key)[0]) : `<button class="link" data-stcand="${esc(st + "|" + g.key)}" data-name="${esc(o(g.key)[0])}">${esc(o(g.key)[0])}</button>`}</td><td class="amt">${g.sup ? money(g.sup) : ""}</td><td class="amt">${g.opp ? money(g.opp) : ""}</td></tr>`).join("")}</table></div>
-      <h4>Independent expenditures</h4><div class="limited"><div class="scroll"><table><tr><th>Date</th><th>Group</th><th>Paid to</th><th>For or against</th><th class="amt">Amount</th></tr>
-      ${limitRows(ies.slice().sort((a, b) => b.amt - a.amt).map(x => `<tr><td>${esc(x.date)}</td><td><small>${esc(o(x.from)[0])}</small></td><td>${vendorLink(x.vendor)}<br><small class="msg">${esc(x.purpose || "")}</small></td><td>${tag(x.so)}</td><td class="amt">${money(x.amt)}</td></tr>`), 15)}
+  const gname = g => g.key.startsWith("IE:") ? esc(o(g.key)[0]) : `<button class="link" data-stcand="${esc(st + "|" + g.key)}" data-name="${esc(o(g.key)[0])}">${esc(o(g.key)[0])}</button>`;
+  const lists = (spenders.length ? (onlyUnk ? `<h3>Groups that spent money about ${esc(who)}</h3><div class="scroll"><table><tr><th>Group</th><th class="amt">Spent</th></tr>
+      ${spenders.map(g => `<tr><td>${gname(g)}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}</table></div>`
+    : `<h3>Groups that spent money for or against ${esc(who)}</h3><div class="scroll"><table><tr><th>Group</th><th class="amt">${tag("S")}<br>For</th><th class="amt">${tag("O")}<br>Against</th>${unk ? `<th class="amt">Not stated</th>` : ""}</tr>
+      ${spenders.map(g => `<tr><td>${gname(g)}</td><td class="amt">${g.sup ? money(g.sup) : ""}</td><td class="amt">${g.opp ? money(g.opp) : ""}</td>${unk ? `<td class="amt">${g.unk ? money(g.unk) : ""}</td>` : ""}</tr>`).join("")}</table></div>`) + `
+      <h4>${onlyUnk ? "Outside spending" : "Independent expenditures"}</h4><div class="limited"><div class="scroll"><table><tr><th>Date</th><th>Group</th><th>Paid to</th>${onlyUnk ? "" : "<th>For or against</th>"}<th class="amt">Amount</th></tr>
+      ${limitRows(ies.slice().sort((a, b) => b.amt - a.amt).map(x => `<tr><td>${esc(x.date)}</td><td><small>${esc(o(x.from)[0])}</small></td><td>${x.vendor ? vendorLink(x.vendor) : ""}<br><small class="msg">${esc(x.purpose || "")}</small></td>${onlyUnk ? "" : `<td>${tag(x.so) || `<small class="msg">Not stated</small>`}</td>`}<td class="amt">${money(x.amt)}</td></tr>`), 15)}
       </table></div>${showAllBtn(ies.length, 15, "expenditures")}</div>
-      <p class="note">From ${STATE_NAME[st]}'s independent expenditure reports.${st === "VA" ? " A report about several candidates is split among them by the percent the group gave each one." : ""}</p>` : "")
+      <p class="note">${st === "TX" ? "From the candidates listed on Texas groups' spending reports. Spending about several candidates is split evenly among them." : `From ${STATE_NAME[st]}'s independent expenditure reports.${st === "VA" ? " A report about several candidates is split among them by the percent the group gave each one." : ""}`}</p>` : "")
     + (givers.length ? `<h3>Who gave to the campaign</h3><div class="limited"><div class="scroll"><table><tr><th>Giver</th><th>Kind</th><th class="amt">Gave</th></tr>
       ${limitRows(givers.map(g => `<tr><td><button class="link" data-stcand="${esc(st + "|" + g.key)}" data-name="${esc(o(g.key)[0])}">${esc(o(g.key)[0])}</button></td><td><small class="msg">${kindWord[o(g.key)[1]] || ""}</small></td><td class="amt">${money(g.total)}</td></tr>`), 15)}
       </table></div>${showAllBtn(givers.length, 15, "givers")}</div>
