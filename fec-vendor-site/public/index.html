@@ -286,7 +286,7 @@ if (SIGN_IN) {
         <span class="plbl">Pick a topic</span>
         <div class="pchips" id="purposeGroups" role="group" aria-label="Topics"><span class="msg">Loading topics…</span></div>
         <p class="msg" id="purposeWords" style="margin:8px 0 0; font-size:13px" hidden></p>
-        <p class="msg" style="margin:8px 0 0; font-size:13px">Each topic searches a group of words we chose. Committees can write anything they want as a payment's purpose, so these results are a guide and not precise.</p>
+        <p class="msg" style="margin:8px 0 0; font-size:13px">Topics search a set of words. Committees write their own purposes, so treat results as a guide.</p>
       </div>
       <span class="plbl" style="margin:14px 0 0">Or type your own words, separated by commas</span>
     </div>
@@ -310,15 +310,10 @@ if (SIGN_IN) {
       <button type="submit">Search</button>
       <button type="button" class="secondary" id="newSearch" data-newsearch hidden title="Clear this search and start a new one">↺ New search</button>
     </form>
-    <p class="note" id="byStateNote" style="margin:8px 0 0" hidden>The vendors paid the most for races in one state, and the committees that paid them the most.
-      Counts House and Senate campaigns, state parties, and outside groups' ads for or against that state's candidates <span class="src fec">FEC</span>,
-      plus state and local races in the 21 states with state data <span class="src state">State</span>. 2019–2020 cycle onward.</p>
-    <p class="note" id="candNote" style="margin:8px 0 0">Searches all federal candidates <span class="src fec">FEC</span> and state and local candidates in the 21 states with state data <span class="src state">State</span>
-      (2023–2024 and 2025–2026 cycles only). State candidates are found by their <b>campaign committee's name</b>, which doesn't always include the candidate's name
-      (for example “Friends of Jane Doe” or “Georgians First”). Try the last name only, or the committee's name if you know it.</p>
-    <p class="note" id="groupNote" style="margin:8px 0 0" hidden>Searches every group that reports to the FEC <span class="src fec">FEC</span> (PACs, super PACs and party committees)
-      and 527 political groups that report to the IRS instead <span class="src irs">IRS</span> (2019–2020 cycle onward), such as the Democratic and Republican Governors Associations,
-      plus nonprofits that file a yearly IRS Form 990 <span class="src npo">990</span> (charities, advocacy groups, unions and trade groups), from ProPublica's Nonprofit Explorer.</p>
+    <p class="note" id="byStateNote" style="margin:8px 0 0" hidden>The vendors paid most for one state's races, federal <span class="src fec">FEC</span> and state <span class="src state">State</span>.</p>
+    <p class="note" id="candNote" style="margin:8px 0 0">Federal candidates <span class="src fec">FEC</span> and state and local candidates in 21 states <span class="src state">State</span>.
+      <b>Tip:</b> try just a last name. State campaigns go by committee names like “Friends of Jane Doe.”</p>
+    <p class="note" id="groupNote" style="margin:8px 0 0" hidden>PACs, super PACs and parties <span class="src fec">FEC</span>, 527 groups <span class="src irs">IRS</span> and nonprofits <span class="src npo">990</span>.</p>
     <!-- Settings most people never need, folded away: which FEC reports to count, and an optional API key -->
     <details class="key" id="advanced">
       <summary>Advanced options</summary>
