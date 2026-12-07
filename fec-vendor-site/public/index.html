@@ -2032,7 +2032,9 @@ function printSummary() {
     }
     if (!keep) continue;
     el.classList.add("sum-keep");
-    const max = SUMMARY_ROWS_FOR.find(([re]) => re.test(heading))?.[1] ?? SUMMARY_ROWS[Math.min(kept, SUMMARY_ROWS.length - 1)];
+    const purposePage = /^Purpose:/.test(root.querySelector(".card h2")?.textContent || "");   // Purpose pages: top 20 vendors
+    const max = (purposePage && heading === "Top vendors" ? 20 : null)
+      ?? SUMMARY_ROWS_FOR.find(([re]) => re.test(heading))?.[1] ?? SUMMARY_ROWS[Math.min(kept, SUMMARY_ROWS.length - 1)];
     kept++;
     const rows = [...el.rows].filter(tr => !tr.querySelector("th") && !tr.classList.contains("d28row") && !tr.classList.contains("d28more"));
     rows.slice(max).forEach(tr => tr.classList.add("sum-cut"));
