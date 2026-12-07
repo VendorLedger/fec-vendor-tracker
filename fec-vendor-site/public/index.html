@@ -1850,7 +1850,8 @@ const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary sho
 // The sections a one-page summary keeps (by heading), and how many rows of each list
 const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most)/;
 const SUMMARY_ROWS = [10, 5];   // the page's first list keeps 10 rows, later lists 5
-const SUMMARY_ROWS_FOR = [[/^Who paid them/, 50], [/^Vendors and people paid/, 10], [/^Recent years/, 4]];   // lists that keep more rows than that
+const SUMMARY_ROWS_FOR = [[/^Who paid them/, 50], [/^Vendors and people paid/, 10], [/^Recent years/, 4],
+  [/^The campaign's own spending/, 20], [/^Groups that spent money for or against/, 20]];   // candidate page: top 20 of each   // lists that keep more rows than that
 function printSummary() {
   const root = $("results"), added = [];
   let keep = true;   // a table before any heading (like the 2028 list) is the page's main table
