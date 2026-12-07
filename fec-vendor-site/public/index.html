@@ -3214,15 +3214,15 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     <h3>Top vendors</h3>
     <p class="note">Show: ${[25, 50, 100].map(n => `<button type="button" class="link topn" data-topn="${n}" aria-pressed="${n === 25}">Top ${n}</button>`).join(" · ")}.
       Click a vendor to see every payment to them, or click <b>Who paid them</b> for a summary of every committee that paid that vendor.</p>
-    <div class="scroll"><table><tr><th></th><th>Vendor</th><th class="no-print">Who paid them</th>${multi ? kinds.map(k => `<th class="amt bykind">${KIND[k].col}${showSrc ? `<br>${srcBadge(KIND[k].src)}` : ""}</th>`).join("") : ""}<th class="amt">Received</th></tr>
+    <div class="scroll"><table><tr><th></th><th>Vendor</th><th class="amt">Received</th><th class="no-print">Who paid them</th>${multi ? kinds.map(k => `<th class="amt bykind">${KIND[k].col}${showSrc ? `<br>${srcBadge(KIND[k].src)}` : ""}</th>`).join("") : ""}</tr>
     ${(topWho = { list: vList.slice(0, 100), showSrc, multi, min }, "")}
     ${vList.slice(0, 100).map((v, i) => {
       return `<tr class="toprow" data-rank="${i + 1}"${i >= 25 ? " hidden" : ""}><td class="rank">${i + 1}</td>
         <td>${vendorLink(v.name)}${v.purs ? `<br><small class="msg">${esc([...v.purs].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([t]) => t).join(" · "))}</small>` : ""}
           ${showSrc ? `<br>${srcs.filter(s => s === "fec" ? v.total - v.by.irs - v.by.npo - v.by.state : v.by[s]).map(srcBadge).join(" ")}` : ""}</td>
+        <td class="amt"><b>${money(v.total)}</b></td>
         <td class="no-print"><button class="secondary" data-tvw="${i}">Who paid them</button><br><small class="msg">${v.groups.size.toLocaleString()} ${v.groups.size === 1 ? "committee" : "committees"}</small></td>
-        ${multi ? kinds.map(k => `<td class="amt msg bykind">${v.by[k] ? money(v.by[k]) : "–"}</td>`).join("") : ""}
-        <td class="amt"><b>${money(v.total)}</b></td></tr>
+        ${multi ? kinds.map(k => `<td class="amt msg bykind">${v.by[k] ? money(v.by[k]) : "–"}</td>`).join("") : ""}</tr>
         <tr class="d28row" id="tvw-${i}" hidden><td colspan="${4 + (multi ? kinds.length : 0)}"></td></tr>`;
     }).join("")}
     </table></div>
