@@ -164,6 +164,8 @@ if (SIGN_IN) {
   /* Vendor page: bar colors for each kind of payer, and a matching dot on each tile */
   .racebar .k-camp, .sw.k-camp { background: var(--accent); } .racebar .k-outside, .sw.k-outside { background: #5b7bb0; } .racebar .k-party, .sw.k-party { background: #8aa1c4; }
   .racebar .k-irs, .sw.k-irs { background: #c98a1e; } .racebar .k-npo, .sw.k-npo { background: #7b4cc0; } .racebar .k-state, .sw.k-state { background: #2f8a5e; }
+  .racebar .g-ads, .sw.g-ads { background: #5b7bb0; } .racebar .g-pay, .sw.g-pay { background: var(--accent); }
+  .racebar .g-gift, .sw.g-gift { background: #2f8a5e; } .racebar .g-rest, .sw.g-rest { background: #a7b0bd; }
   .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; }
   @media print { .sw { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
   @media print { .racetop, .racebar span { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
@@ -763,7 +765,9 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-cand],[data-group],[data-vendor],[data-stcand],[data-irsgroup],[data-npo]");
   if (!b) return;
   if (b.dataset.vcycle) { setIf("cycle", b.dataset.vcycle); updateSourceSummary(); }   // examples and "did you mean" links can pick the cycle
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  // A name picked from the list of matches: go to its results. Any other link: back to the top.
+  if (b.classList.contains("pick") && b.closest("#picks")) requestAnimationFrame(() => $("results").scrollIntoView({ behavior: "smooth", block: "start" }));
+  else window.scrollTo({ top: 0, behavior: "smooth" });
   if (b.dataset.npo) { setMode("group"); $("q").value = b.dataset.name; return showNonprofit(b.dataset.npo, b.dataset.name); }
   if (b.dataset.irsgroup) { setMode("group"); $("q").value = b.dataset.name; return showIrsGroup(b.dataset.irsgroup, b.dataset.name); }
   if (b.dataset.stcand) { const [st, ...rest] = b.dataset.stcand.split("|"); return showStateCandidate(st, rest.join("|"), b.dataset.name); }
@@ -935,6 +939,7 @@ function irsPicks(list, q, cycle) {
 
 async function showIrsGroup(ein, name) {
   remember("group", { ein, name });
+  $("picks").innerHTML = "";
   const cycle = $("cycle").value;
   loading(`spending by ${name}`);
   try {
@@ -1044,6 +1049,7 @@ const FORM = { 0: "990", 1: "990-EZ", 2: "990-PF" };
 async function showNonprofit(ein, name) {
   ein = String(ein).replace(/\D/g, "").padStart(9, "0");   // ProPublica drops leading zeros (041234567 comes as 41234567)
   remember("group", { npo: ein, name });
+  $("picks").innerHTML = "";
   loading(`the yearly returns of ${name}`);
   try {
     const res = await fetch(`/api/npo/org/${encodeURIComponent(ein)}`);
@@ -1464,6 +1470,16 @@ document.addEventListener("submit", async e => {
 });
 const rawNote = r => r.raw ? `<br><small class="msg">not yet processed by the FEC</small>` : "";
 
+// The group at a glance, in the same style as the candidate and vendor pages: one total, a bar and a tile for each part
+const groupRace = (name, parts, some) => {
+  const all = parts.reduce((a, p) => a + (p[2] || 0), 0);
+  const share = v => { const x = 100 * v / all; return x > 0 && x < 1 ? "under 1" : Math.round(x); };
+  return `<div class="race">
+    <div class="racetop"><div>Total spent by ${esc(name)}</div><div class="num">${some ? "<small>at least</small> " : ""}${money(all)}</div></div>
+    <div class="racebar" aria-hidden="true">${all > 0 ? parts.filter(p => p[2] > 0).map(([k, l, v]) => `<span class="g-${k}" style="width:${(100 * v / all).toFixed(2)}%" title="${l}: ${money(v)}"></span>`).join("") : ""}</div>
+    <div class="totals">${parts.map(([k, l, v, what]) => `<div class="total n"><div><i class="sw g-${k}"></i>${l}</div><div class="num">${money(v)}</div>${all > 0 && v > 0 ? `<div class="share">${share(v)}% of the total</div>` : ""}<div class="what">${what}</div></div>`).join("")}</div>
+  </div>`;
+};
 async function showGroup(id, name) {
   remember("group", { id, name });
   const cycle = $("cycle").value;
@@ -1521,12 +1537,12 @@ async function showGroup(id, name) {
       partialOther ? "These figures count only the largest payments, so the real totals are higher." : "",
     ]);
     let html = `<div class="card">${printBar()}<h2>${esc(name)}</h2>${printStamp()}<p class="msg" style="margin:0">${cycleLabel(cycle)} · FEC ID ${esc(id)}</p>
-      <div class="totals">
-        <div class="total n"><div>Spent on ads & outreach about candidates</div><div class="num">${money(ieSum)}</div></div>
-        <div class="total n"><div>Paid to vendors and people</div><div class="num">${money(vendorTotal)}</div></div>
-        <div class="total n"><div>Sent to other groups</div><div class="num">${money(giftTotal)}</div></div>
-        ${restRows.length || otherTotal ? `<div class="total n"><div>Loan repayments, refunds and other</div><div class="num">${money(otherTotal)}</div></div>` : ""}
-      </div>
+      ${groupRace(name, [
+        ["ads", "Spent on ads & outreach about candidates", ieSum, ieSum ? `${money(ie.rows.filter(r => r.support_oppose_indicator !== "O").reduce((a, r) => a + (r.expenditure_amount || 0), 0))} for candidates, ${money(ie.rows.filter(r => r.support_oppose_indicator === "O").reduce((a, r) => a + (r.expenditure_amount || 0), 0))} against.` : "None reported this cycle."],
+        ["pay", "Paid to vendors and people", vendorTotal, "Staff, consultants, ad firms, lawyers, rent and fees."],
+        ["gift", "Sent to other groups", giftTotal, "Gifts and transfers to PACs, parties and campaigns."],
+        ...(restRows.length || otherTotal ? [["rest", "Loan repayments, refunds and other", otherTotal, "Paying back loans, refunding donors, moving money between its own accounts."]] : []),
+      ], partialOther)}
       ${partialOther ? full ? `<p class="note">Some payments in reports the FEC hasn't finished processing may be missing, so the real totals may be higher.</p>`
         : `<p class="note">These totals count the ${(other.rows.length + extra.rows.length).toLocaleString()} largest of ${(other.total + (raw?.total || 0)).toLocaleString()} payment records, so the real totals are higher.</p>` : ""}
       ${rawMsg}
