@@ -2014,7 +2014,7 @@ const printStamp = (srcs = ["fec"]) => `<p class="print-only note">Printed ${new
 const limitRows = (rowsHtml, limit) => rowsHtml.map((r, i) => i < limit ? r : r.replace(/^<tr/, '<tr class="more"')).join("");
 const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary showall" data-showall>Show all ${n.toLocaleString()} ${what}</button>` : "";
 // The sections a one-page summary keeps (by heading), and how many rows of each list
-const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most|Who paid for it the most)/;
+const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most|Who paid for it the most|Top spenders in )/;
 const SUMMARY_ROWS = [10, 5];   // the page's first list keeps 10 rows, later lists 5
 const SUMMARY_ROWS_FOR = [[/^Who paid them/, 50], [/^Vendors and people paid/, 10], [/^Recent years/, 4],
   [/^The campaign's own spending/, 20], [/^Groups that spent money for or against/, 20]];   // candidate page: top 20 of each   // lists that keep more rows than that
@@ -2035,8 +2035,8 @@ function printSummary() {
     }
     if (!keep) continue;
     el.classList.add("sum-keep");
-    const purposePage = /^(Purpose:|Top vendors)/.test(root.querySelector(".card h2")?.textContent || "");   // Purpose and Top vendors pages: top 20 vendors
-    const max = (purposePage && /^(Top vendors|Who paid for it the most)$/.test(heading) ? 20 : null)
+    const purposePage = /^(Purpose:|Top vendors|Top by state:)/.test(root.querySelector(".card h2")?.textContent || "");   // Purpose and Top vendors pages: top 20 vendors
+    const max = (purposePage && /^(Top vendors$|Who paid for it the most$|Top spenders in )/.test(heading) ? 20 : null)
       ?? SUMMARY_ROWS_FOR.find(([re]) => re.test(heading))?.[1] ?? SUMMARY_ROWS[Math.min(kept, SUMMARY_ROWS.length - 1)];
     kept++;
     const rows = [...el.rows].filter(tr => !tr.querySelector("th") && !tr.classList.contains("d28row") && !tr.classList.contains("d28more"));
@@ -3431,7 +3431,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     <h3>Top vendors</h3>
     <p class="note">Show: ${[25, 50, 100].map(n => `<button type="button" class="link topn" data-topn="${n}" aria-pressed="${n === 25}">Top ${n}</button>`).join(" · ")}.
       Click a vendor to see every payment to them, or click <b>Who paid them</b> for a summary of every committee that paid that vendor.</p>
-    <div class="scroll"><table><tr><th></th><th>Vendor</th><th class="amt">Received</th><th class="no-print">Who paid them</th>${multi ? kinds.map(k => `<th class="amt bykind">${KIND[k].col}${showSrc ? `<br>${srcBadge(KIND[k].src)}` : ""}</th>`).join("") : ""}</tr>
+    <div class="scroll"><table data-total="${vList.length}"><tr><th></th><th>Vendor</th><th class="amt">Received</th><th class="no-print">Who paid them</th>${multi ? kinds.map(k => `<th class="amt bykind">${KIND[k].col}${showSrc ? `<br>${srcBadge(KIND[k].src)}` : ""}</th>`).join("") : ""}</tr>
     ${(topWho = { list: vList.slice(0, 100), showSrc, multi, min }, "")}
     ${vList.slice(0, 100).map((v, i) => {
       return `<tr class="toprow" data-rank="${i + 1}"${i >= 25 ? " hidden" : ""}><td class="rank">${i + 1}</td>
