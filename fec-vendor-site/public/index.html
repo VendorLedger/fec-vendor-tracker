@@ -460,7 +460,29 @@ const srcBadge = s => `<span class="src ${s}" title="${SRC[s].title}">${SRC[s].l
 // IRS-only groups have no FEC page, so show their name as plain text instead of a clickable FEC link
 const payerLink = (id, name, showSrc) => /^(irs|npo|st):/.test(String(id)) ? `${esc(name)} ${srcBadge(String(id).startsWith("st:") ? "state" : String(id).slice(0, 3))}`
   : groupLink(id, name) + (showSrc ? ` ${srcBadge("fec")}` : "");
-const sourceLink = url => url ? `<a href="${esc(url)}" target="_blank" title="Open the original FEC filing">filing</a>` : "";
+// Links to the original filing, so anyone can check a payment against the record it came from.
+// data-csv is what the downloaded spreadsheet shows in place of the link text.
+// FEC: the FEC's own page for the report (the same link its API gives as html_url), or the PDF when the FEC gave one.
+const fecFilingUrl = r => r?.pdf_url || (r?.committee_id && /^\d+$/.test(String(r.file_number ?? ""))
+  ? `https://docquery.fec.gov/cgi-bin/forms/${encodeURIComponent(r.committee_id)}/${r.file_number}/` : "");
+const sourceLink = r => {
+  // "Smaller payments" lines add up many payments, so they link to the FEC's own list of them
+  if (r?._filler && r.committee_id && r.recipient_name) {
+    const u = `https://www.fec.gov/data/disbursements/?data_type=processed&committee_id=${encodeURIComponent(r.committee_id)}&two_year_transaction_period=${encodeURIComponent($("cycle").value)}&recipient_name=${encodeURIComponent(r.recipient_name)}`;
+    return `<a class="filing" href="${esc(u)}" data-csv="${esc(u)}" target="_blank" rel="noopener" title="See each of these payments on FEC.gov">list on FEC.gov ↗</a>`;
+  }
+  const url = typeof r === "string" ? r : fecFilingUrl(r);
+  if (!url) return "";
+  const where = r?.file_number ? `FEC report ${r.file_number}${r.line_number ? `, line ${r.line_number}` : ""}` : "the original FEC filing";
+  return `<a class="filing" href="${esc(url)}" data-csv="${esc(url)}" target="_blank" rel="noopener" title="Open ${esc(where)}">FEC filing ↗</a>`;
+};
+// IRS 527 reports have no direct link, so this names the report and opens the IRS search (search by the group's EIN)
+const irsFilingLink = p => p.fid ? `<a class="filing" href="https://forms.irs.gov/app/pod/basicSearch" data-csv="IRS Form 8872 report ${esc(p.fid)}, EIN ${esc(p.ein)}" target="_blank" rel="noopener"
+  title="The IRS has no direct link to one report. On the IRS search page, tick Form 8872 and search for EIN ${esc(p.ein)}; this payment is in report ${esc(p.fid)}.">IRS report ${esc(p.fid)} ↗</a>` : "";
+// Nonprofits: the group's page on ProPublica's Nonprofit Explorer, which has each year's Form 990
+const npoFilingLink = p => { if (!p.ein) return ""; const u = `https://projects.propublica.org/nonprofits/organizations/${encodeURIComponent(p.ein)}`;
+  return `<a class="filing" href="${u}" data-csv="${u}" target="_blank" rel="noopener" title="Open this group's Form 990s on ProPublica's Nonprofit Explorer">990 on ProPublica ↗</a>`; };
+const filingLink = p => p.src === "irs" ? irsFilingLink(p) : p.src === "npo" ? npoFilingLink(p) : p.src === "state" ? "" : sourceLink(p.r);
 const sumBy = (rows, key, amt, cnt) => {
   const m = new Map();
   for (const r of rows) {
@@ -517,7 +539,7 @@ const ieRow = r => `<tr>
   <td>${groupLink(r.committee_id, r.committee?.name || r.committee_id)}</td>
   <td>${vendorLink(r.payee_name)}<br><small class="msg">${esc(r.expenditure_description)}</small>${memoNote(r)}</td>
   <td>${tag(r.support_oppose_indicator)}<br><small class="msg">${esc(r.candidate_name || "")}</small></td>
-  <td class="amt">${money(r.expenditure_amount)}<br><small>${sourceLink(r.pdf_url)}</small></td></tr>`;
+  <td class="amt">${money(r.expenditure_amount)}<br><small>${sourceLink(r)}</small></td></tr>`;
 const ieTable = rows => `<div class="scroll"><table><tr><th>Date</th><th>Group</th><th>Paid to / for</th><th>Candidate</th><th class="amt">Amount</th></tr>${rows.map(ieRow).join("")}</table></div>`;
 
 // Schedule B = all other payments (staff, consultants, rent, fees, transfers)
@@ -525,7 +547,7 @@ const otherRow = r => `<tr>
   <td>${esc((r.disbursement_date || "").slice(0, 10))}</td>
   <td>${groupLink(r.committee_id, r.committee?.name || r.committee_id)}</td>
   <td>${vendorLink(r.recipient_name)}<br><small class="msg">${esc(r.disbursement_description)}</small>${memoNote(r)}</td>
-  <td class="amt">${money(r.disbursement_amount)}${r.disbursement_amount < 0 ? `<br><small class="msg">refund or correction</small>` : ""}${rawNote(r)}<br><small>${sourceLink(r.pdf_url)}</small></td></tr>`;
+  <td class="amt">${money(r.disbursement_amount)}${r.disbursement_amount < 0 ? `<br><small class="msg">refund or correction</small>` : ""}${rawNote(r)}<br><small>${sourceLink(r)}</small></td></tr>`;
 const otherTable = rows => `<div class="scroll"><table><tr><th>Date</th><th>Group</th><th>Paid to / for</th><th class="amt">Amount</th></tr>${rows.map(otherRow).join("")}</table></div>`;
 
 // Which reports to read ad & outreach spending from (see the "Report type" setting).
@@ -788,7 +810,7 @@ async function showIrsGroup(ein, name) {
       </table></div>${showAllBtn(to.length, 15, "recipients")}</div>` : ""}
       ${pays.length ? `<h3>Individual payments</h3><div class="limited"><div class="scroll"><table><tr><th>Date</th><th>Paid to</th><th>Purpose</th><th class="amt">Amount</th></tr>
       ${limitRows(pays.map(p => `<tr><td>${esc((p.date || "").slice(0, 10))}</td><td>${vendorLink(p.name)}${where(p) ? `<br><small class="msg">${esc(where(p))}</small>` : ""}</td>
-        <td><small class="msg">${esc(p.purpose || "")}</small></td><td class="amt">${money(p.amt)}</td></tr>`), 50)}
+        <td><small class="msg">${esc(p.purpose || "")}</small></td><td class="amt">${money(p.amt)}<br><small>${irsFilingLink(p)}</small></td></tr>`), 50)}
       </table></div>${showAllBtn(pays.length, 50, "payments")}</div>` : ""}
       <p class="note">${srcBadge("irs")} From the group's Form 8872 reports to the IRS (Schedule B, payments of $500 or more a year to one payee), ${esc(data.built || "")}.
         527 groups file monthly or quarterly, plus before and after a general election, so recent spending can be a few months behind.
@@ -1944,17 +1966,17 @@ async function showVendor(q) {
       const irsLeftOut = irsMatch.filter(irsSkip);
       const irsLean2 = { dem: "DEM", rep: "REP" };
       const { keep: irsPay, dup: irsDup } = irsOverlap(irsMatch.filter(p => !irsSkip(p)).map(p => ({
-        r: {}, kind: "irs", src: "irs", how: "527 group spending", amt: p.amt, gid: "irs:" + p.ein, gname: p.org, party: irsLean2[p.side], city: p.city, pst: p.st,
+        r: {}, kind: "irs", src: "irs", how: "527 group spending", amt: p.amt, gid: "irs:" + p.ein, gname: p.org, party: irsLean2[p.side], city: p.city, pst: p.st, ein: p.ein, fid: p.fid,
         name: p.name, date: p.date, why: p.purpose, desc: [p.purpose, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), fecPay);
       // Nonprofits' top contractors (Form 990): yearly totals
       const npoMatch = npoInfo ? npoInfo.rows.filter(p => keys.some(k => mk(p.name).includes(k))) : [];
       const { keep: npoPay, cut: npoCut } = npoOverlap(npoMatch.map(p => ({
-        r: {}, kind: "npo", src: "npo", how: "Top contractor, yearly total", amt: p.amt, gid: "npo:" + p.ein, gname: p.org, party: irsLean2[p.side], city: p.city, pst: p.st,
+        r: {}, kind: "npo", src: "npo", how: "Top contractor, yearly total", amt: p.amt, ein: p.ein, gid: "npo:" + p.ein, gname: p.org, party: irsLean2[p.side], city: p.city, pst: p.st,
         name: p.name, date: p.end, why: p.what, desc: [p.what, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · "), sub: p.sub })), fecPay);
       // Nonprofit staff pay: the amount is what this group paid the person; pay from related groups is shown, not added
       const staffMatch = staffInfo ? staffInfo.rows.filter(p => spellings.some(sp => nameHasWords(sp, p.name))) : [];
       const staffPay = staffMatch.map(p => ({
-        r: {}, kind: "npo", src: "npo", staff: true, how: "Staff pay, yearly total", amt: p.own, gid: "npo:" + p.ein, gname: p.org, party: irsLean2[p.side],
+        r: {}, kind: "npo", src: "npo", staff: true, how: "Staff pay, yearly total", amt: p.own, ein: p.ein, gid: "npo:" + p.ein, gname: p.org, party: irsLean2[p.side],
         name: p.name, date: p.end, sub: p.sub, rel: p.rel,
         desc: [p.title, p.hours && Number(p.hours) ? `${Number(p.hours)} hours/week` : "",
                p.rel ? `also ${money(p.rel)} from related groups` : "", p.oth ? `${money(p.oth)} other compensation (benefits, retirement, etc.)` : ""].filter(Boolean).join(" · ") }));
@@ -2061,7 +2083,7 @@ async function showVendor(q) {
           <td>${p.src !== "fec" ? esc(p.gname) : groupLink(p.gid, p.gname || p.gid)}${partyTag(p.party)}<br><small class="msg">${KIND[p.kind].one}${p.sub ? ` · ${esc(p.sub)}` : ""}</small></td>
           <td>${vendorLink(p.name)}<br><small class="msg">${esc(p.desc || "")}</small>${memoNote(p.r)}</td>
           <td><small class="msg">${esc(p.how)}${p.src === "irs" ? "<br>IRS Form 8872" : p.src === "npo" ? "<br>IRS Form 990" : p.src === "state" ? `<br>${esc(p.sub.split(" ")[0])} state report` : ""}${p.cand ? `<br>${p.so ? (p.so === "O" ? "Against " : "For ") : "About "}${esc(p.cand)}` : ""}</small></td>
-          <td class="amt">${money(p.amt)}${p.amt < 0 ? `<br><small class="msg">refund or correction</small>` : ""}${p.trimmed ? `<br><small class="msg">${money(p.trimmed)} less, already counted from FEC reports</small>` : ""}${p.staff && !p.amt && p.rel ? `<br><small class="msg">paid ${money(p.rel)} by related organizations instead (not added, since it may already appear above)</small>` : ""}<br><small>${sourceLink(p.r.pdf_url)}</small></td></tr>`), 75)}
+          <td class="amt">${money(p.amt)}${p.amt < 0 ? `<br><small class="msg">refund or correction</small>` : ""}${p.trimmed ? `<br><small class="msg">${money(p.trimmed)} less, already counted from FEC reports</small>` : ""}${p.staff && !p.amt && p.rel ? `<br><small class="msg">paid ${money(p.rel)} by related organizations instead (not added, since it may already appear above)</small>` : ""}<br><small>${filingLink(p)}</small></td></tr>`), 75)}
         </table></div>${showAllBtn(active.length, 75, "payments")}</div>`;
       const loaded = ie.rows.length + (other.filled || other.complete ? 0 : other.rows.length) + sf.rows.length, all = ie.total + (other.filled || other.complete ? 0 : other.total) + sf.total;
       html += `<p class="note">${other.filled ? `Regular spending uses the FEC's own totals for each payer, so it counts every payment, including small ones and refunds: those the page didn't load one by one are shown as one "smaller payments" line per payer. ` : ""}
@@ -2313,12 +2335,12 @@ const ccSide = r => {
 const ecTable = rows => `<div class="scroll"><table><tr><th>Date</th><th>Organization</th><th>Paid to / for</th><th>Candidate mentioned</th><th class="amt">Amount</th></tr>
   ${rows.map(r => `<tr><td>${esc((r.disbursement_date || "").slice(0, 10))}</td><td>${groupLink(r.committee_id, r.committee_name)}</td>
     <td>${vendorLink(r.payee_name)}<br><small class="msg">${esc(r.purpose_description)}</small></td><td><small>${esc(r.candidate_name || "")}</small></td>
-    <td class="amt">${money(r.amount)}<br><small>${sourceLink(r.pdf_url)}</small></td></tr>`).join("")}</table></div>`;
+    <td class="amt">${money(r.amount)}<br><small>${sourceLink(r)}</small></td></tr>`).join("")}</table></div>`;
 const ccTable = rows => `<div class="scroll"><table><tr><th>Date</th><th>Organization</th><th>Candidate</th><th>How</th><th class="amt">Amount</th></tr>
   ${rows.map(r => `<tr><td>${esc((r.transaction_date || "").slice(0, 10))}</td><td>${groupLink(r.committee_id, r.committee_name)}</td>
     <td>${tag(r.support_oppose_indicator)}<br><small class="msg">${esc(r.candidate_name || "")}${r.candidate_party ? ` (${esc(r.candidate_party)})` : ""}</small></td>
     <td><small class="msg">${esc(r.communication_type_full || "")}${r.purpose ? ` to ${esc(r.purpose.toLowerCase())}` : ""}</small></td>
-    <td class="amt">${money(r.transaction_amount)}<br><small>${sourceLink(r.pdf_url)}</small></td></tr>`).join("")}</table></div>`;
+    <td class="amt">${money(r.transaction_amount)}<br><small>${sourceLink(r)}</small></td></tr>`).join("")}</table></div>`;
 const orgSection = (ec, cc) => `
   <h3>Issue ads mentioning candidates (electioneering communications)</h3>
   <p class="note">TV and radio ads that name a candidate close to an election without saying "vote for" or "vote against."</p>
@@ -3345,6 +3367,7 @@ function resultsCsv() {
     // Source badges (FEC, IRS, State) are left out unless they're all the cell has; line breaks inside a cell become " · "
     if (!badges) c.querySelectorAll(".src").forEach(x => x.remove());
     c.querySelectorAll("button.secondary, input, .print-only, script, .bar").forEach(x => x.remove());
+    c.querySelectorAll("a.filing").forEach(a => a.replaceWith(a.dataset.csv || a.href));   // the spreadsheet gets the link itself
     c.querySelectorAll("br").forEach(x => x.replaceWith(" · "));
     return c.textContent.replace(/\s+/g, " ").replace(/( · )+/g, " · ").replace(/^ · | · $/g, "").trim();
   };
