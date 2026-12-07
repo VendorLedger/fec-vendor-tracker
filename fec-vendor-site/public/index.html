@@ -446,7 +446,7 @@ const mode = () => document.querySelector('input[name=mode]:checked').value;
 function setMode(m) {
   document.querySelector(`input[name=mode][value=${m}]`).checked = true;
   const bySt = m === "bystate", top = m === "top" || m === "spenders" || bySt, pur = m === "purpose", noQ = top || m === "dems28";
-  $("q").hidden = noQ; $("q").required = !noQ && !pur; $("side").hidden = !(top || pur); $("who").hidden = !(m === "top" || m === "spenders" || pur || m === "vendor");
+  $("q").hidden = noQ; $("q").required = !noQ && !pur; $("side").hidden = !(top || pur || m === "vendor"); $("who").hidden = !(m === "top" || m === "spenders" || pur || m === "vendor");
   $("stPick").hidden = !bySt; $("byStateNote").hidden = !bySt;
   $("purposeNote").hidden = !pur;
   if (pur) loadPurposeGroups();
@@ -462,6 +462,7 @@ $("tabs").addEventListener("change", () => {
   setMode(mode());
   const had = $("results").childElementCount || $("picks").childElementCount;
   $("q").value = ""; $("picks").innerHTML = ""; $("results").innerHTML = ""; pickTopic(null);
+  $("side").value = mode() === "vendor" ? "all" : "dem";
   try { if (had && location.search) history.pushState({ n: pageNo() + 1 }, "", location.pathname); } catch (err) { /* opened as a file */ }
   if (mode() === "dems28") showDems28();
 });
@@ -799,7 +800,7 @@ function openPicked(b) {
   if (b.dataset.stcand) { const [st, ...rest] = b.dataset.stcand.split("|"); return showStateCandidate(st, rest.join("|"), b.dataset.name); }
   if (b.dataset.cand) return showCandidate(b.dataset.cand, b.dataset.name);
   if (b.dataset.group) { setMode("group"); $("q").value = b.dataset.name; return showGroup(b.dataset.group, b.dataset.name); }
-  if (b.dataset.vendor) { setMode("vendor"); $("q").value = b.dataset.vendor; $("picks").innerHTML = ""; return showVendor(b.dataset.vendor); }
+  if (b.dataset.vendor) { if (mode() !== "vendor") $("side").value = "all"; setMode("vendor"); $("q").value = b.dataset.vendor; $("picks").innerHTML = ""; return showVendor(b.dataset.vendor); }
 }
 
 const cycleLabel = c => `${c - 1}–${c} election cycle · FEC outside groups' ad spending from ${useNotices(c) ? "24- and 48-hour reports" : "regular reports"}`;
@@ -2141,8 +2142,10 @@ async function showVendor(q) {
     $("results").innerHTML = `<div class="card"><p class="err">Tick at least one box: campaigns, outside groups, party committees, 527 groups, nonprofits or state reports.</p></div>`;
     return;
   }
+  const want = mode() === "vendor" && ["dem", "rep"].includes($("side").value) ? $("side").value : null;
   loading(`payments to "${q}"`);
   try {
+    const sidesP = want && (who.outside) ? getFecSides(cycle) : null;
     const spenderTypes = [...(who.outside ? OUTSIDE_TYPES : []), ...(who.camp ? ["H", "S", "P"] : []), ...(who.party ? ["X", "Y"] : [])];
     const none = { rows: [], total: 0 };
     const spellings = spenderTypes.length ? await splitSpellings(q, spellingVariants(q), cycle) : spellingVariants(q);
@@ -2218,10 +2221,18 @@ async function showVendor(q) {
         r: {}, kind: "state", src: "state", how: "State campaign spending", amt: p.amt, gid: `st:${p.st}:${p.id}`, gname: p.org, party: irsLean2[p.side], city: p.city, pst: p.pst,
         sub: `${STATE_NAME[p.st]} ${STATE_KIND[p.kind]}`, name: p.name, date: p.date,
         why: p.purpose, desc: [p.purpose, [p.city, p.pst].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), [...fecPay, ...irsPay]);   // some groups report the same payment to a state and to the FEC or IRS
-      const pay = [...fecPay, ...irsPay, ...npoPay, ...staffPay, ...stPay].sort((a, b) => (b.amt || 0) - (a.amt || 0));
-      return { ie, other, sf, fake, pay, irsLeftOut, irsDup, npoCut, staffMatch, stPay, stDup };
+      let pay = [...fecPay, ...irsPay, ...npoPay, ...staffPay, ...stPay].sort((a, b) => (b.amt || 0) - (a.amt || 0));
+      // One side only: keep payments from that side's payers (worked out the same way as Top vendors)
+      const sideOff = { other: 0, unknown: 0 };
+      if (want) {
+        const sideOf = p => p.src === "fec" && p.kind === "outside" ? (fecSides ? fecSides(p.gid) : null)
+          : p.party === "DEM" ? "dem" : p.party === "REP" ? "rep" : null;
+        pay = pay.filter(p => { const sd = sideOf(p); if (sd === want) return true; sideOff[sd ? "other" : "unknown"] += p.amt || 0; return false; });
+      }
+      return { ie, other, sf, fake, pay, sideOff, irsLeftOut, irsDup, npoCut, staffMatch, stPay, stDup };
     };
     await vendorInfoP;
+    const fecSides = sidesP ? await sidesP : null;
     let cur = compute();
     const searchNo = ++vendorSearchNo;
     const showSrc = who.irs || who.npo || who.state;
@@ -2232,7 +2243,8 @@ async function showVendor(q) {
     const excluded = new Set();
     let spellingsOpen = false, hint = "";
     const render = () => {
-      const { ie, other, sf, fake, pay, irsLeftOut, irsDup, npoCut, staffMatch, stPay, stDup } = cur;
+      const { ie, other, sf, fake, pay, sideOff, irsLeftOut, irsDup, npoCut, staffMatch, stPay, stDup } = cur;
+      const sideWord = want === "dem" ? "Democratic" : want === "rep" ? "Republican" : "";
       const kinds = ["camp", "outside", "party", "irs", "npo", "state"].filter(k => who[k]);
       const fecKinds = ["camp", "outside", "party"].filter(k => who[k]);
       const paidBy = [
@@ -2266,17 +2278,18 @@ async function showVendor(q) {
       const relSum = relPay.reduce((a, p) => a + p.rel, 0);
       html += `<p class="note">The FEC matches names loosely, so results can include similarly named vendors. Click a name to search for it exactly.</p>
         <div class="race">
-          <div class="racetop"><div>Total received by “${esc(q)}”${memoSum > 0 ? `<div class="racesub">Includes ${money(memoSum)} paid through a payroll company or credit card (${plural(memoPay.length, "payment", "payments")})</div>` : ""}</div><div class="num">${money(total)}</div></div>
+          <div class="racetop"><div>Total received by “${esc(q)}”${want ? ` from ${sideWord}-side payers` : ""}${memoSum > 0 ? `<div class="racesub">Includes ${money(memoSum)} paid through a payroll company or credit card (${plural(memoPay.length, "payment", "payments")})</div>` : ""}</div><div class="num">${money(total)}</div></div>
           <div class="racebar" aria-hidden="true">${total > 0 ? kinds.map(k => byKind(k) > 0 ? `<span class="k-${k}" style="width:${(100 * byKind(k) / total).toFixed(2)}%" title="${KIND[k].col}"></span>` : "").join("") : ""}</div>
           <div class="totals">
           ${kinds.map(k => `<div class="total ${k === "irs" || k === "npo" || k === "state" ? k : "n"}"><div><i class="sw k-${k}"></i>${KIND[k].col}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}</div><div class="num">${money(byKind(k))}</div>${total > 0 ? `<div class="share">${(() => { const x = 100 * byKind(k) / total; return x > 0 && x < 1 ? "under 1" : Math.round(x); })()}% of the total</div>` : ""}${k === "npo" && relSum > 0 ? `<div class="what">Listed as staff on ${plural(relPay.length, "Form 990", "Form 990s")}: ${money(relSum)} paid by related groups. Not added: some of it may be in the payments above, and some may come from groups that don't report to the FEC, so this person's full pay may be higher than the total.</div>` : ""}</div>`).join("")}
           </div>
         </div>
-        ${showSrc ? `<p class="note">Reported in: ${srcs.map(x => `${srcBadge(x)} <b>${money(bySrc(x))}</b>`).join(" · ")}</p>` : ""}`;
+        ${showSrc ? `<p class="note">Reported in: ${srcs.map(x => `${srcBadge(x)} <b>${money(bySrc(x))}</b>`).join(" · ")}</p>` : ""}
+        ${want ? `<p class="note">Showing payments from <b>${sideWord}-side</b> payers only, judged the same way as Top vendors. Left out: <b>${money(sideOff.other)}</b> from ${want === "dem" ? "Republican" : "Democratic"}-side payers${sideOff.unknown ? ` and <b>${money(sideOff.unknown)}</b> from payers whose side can't be told (such as ballot measure committees and most nonprofits)` : ""}. Pick <b>Both parties</b> to see everything.</p>` : ""}`;
       if (!fecPending()) {
         const by = sumBy(active, p => p.gid, p => p.amt), top = by[0];
         html = html.replace(`<div class="race">`, lede([
-          `In ${cyc(cycle)}, “${esc(q)}” was paid ${ie.rows.length + (other.complete ? 0 : other.rows.length) + sf.rows.length < ie.total + (other.complete ? 0 : other.total) + sf.total ? "at least " : ""}${money(total)} by ${plural(by.length, "campaign or group", "campaigns and groups")}${top ? `, the most by ${esc(top.sample.gname || top.key)} (${money(top.total)})` : ""}.`,
+          `In ${cyc(cycle)}, “${esc(q)}” was paid ${want ? `by ${sideWord}-side payers ` : ""}${ie.rows.length + (other.complete ? 0 : other.rows.length) + sf.rows.length < ie.total + (other.complete ? 0 : other.total) + sf.total ? "at least " : ""}${money(total)} by ${plural(by.length, "campaign or group", "campaigns and groups")}${top ? `, the most by ${esc(top.sample.gname || top.key)} (${money(top.total)})` : ""}.`,
           new Set(active.map(p => p.name)).size > 1 ? `That counts ${plural(new Set(active.map(p => p.name)).size, "spelling", "spellings")} of the name: untick any that aren't the same company below.` : "",
         ]) + `<div class="race">`);
       }
@@ -3179,6 +3192,26 @@ function buildFamilies(committees) {
   return { root: id => parent.has(id) ? find(id) : id, members: r => members.get(r) || [r], name: id => names.get(id) };
 }
 
+// Which side each FEC outside group is on, for the vendor page's side filter: worked out exactly as in Top vendors,
+// from the ready-made FEC file (each group's own for/against ads, and where it sends money). Loaded only when a side is picked.
+const fecSidesCache = {};
+function getFecSides(cycle) {
+  if (!fecSidesCache[cycle]) fecSidesCache[cycle] = getTopFile(cycle).then(t => {
+    if (!t) return null;
+    const { data } = fromTopFile(t, t.s ? 0 : t.min);
+    const ieReal = data.ie.rows.filter(r => isRegistered(r) && !isPartyCmte(r));
+    const bReal = data.other.rows.filter(r => isRegistered(r) && conduitOk(r));
+    const fam = buildFamilies([...ieReal.map(r => r.committee), ...bReal.map(r => r.committee), ...bReal.map(r => r.recipient_committee)]);
+    const leans = familyLeans(ieReal, bReal.filter(isTransfer), fam);
+    return id => {
+      if (KNOWN_SIDE[id]) return KNOWN_SIDE[id];
+      const l = leans.get(fam.root(id));
+      return l && l.dem !== l.rep ? (l.dem > l.rep ? "dem" : "rep") : null;
+    };
+  }).catch(() => { delete fecSidesCache[cycle]; return null; });
+  return fecSidesCache[cycle];
+}
+
 // Works out which side each group family is on, from (1) its own for/against ad spending and
 // (2) where it sends money: to Democratic or Republican candidates and parties, or to groups already known to lean one way.
 function familyLeans(ieRows, transferRows, fam) {
@@ -3493,7 +3526,7 @@ function remember(view, extra = {}) {
     const w = getWho();
     p.set("who", Object.keys(WHO_BOX).filter(k => w[k]).join(","));
   }
-  if (view === "top" || view === "spenders" || view === "purpose" || view === "bystate") p.set("side", $("side").value);
+  if (view === "top" || view === "spenders" || view === "purpose" || view === "bystate" || view === "vendor") p.set("side", $("side").value);
   const url = `${location.pathname}?${p}`;
   if (url === location.pathname + location.search) return;
   try { if (restoring) history.replaceState(history.state, "", url); else history.pushState({ n: pageNo() + 1 }, "", url); } catch (e) { /* opened as a file: links can't change */ }
@@ -3508,7 +3541,7 @@ function restore() {
     setIf("cycle", p.get("cycle"));
     setIf("source", p.get("reports") || "auto");
     if (p.has("who")) { const w = p.get("who").split(","); for (const [k, id] of Object.entries(WHO_BOX)) $(id).checked = w.includes(k); }
-    setIf("side", p.get("side"));
+    setIf("side", p.get("side") || (view === "vendor" ? "all" : "dem"));   // vendor pages default to both sides
     updateSourceSummary();
     setMode(view);
     $("picks").innerHTML = "";
