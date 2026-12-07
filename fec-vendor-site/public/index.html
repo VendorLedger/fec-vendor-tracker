@@ -250,12 +250,12 @@ if (SIGN_IN) {
 <div id="userBtn" title="Your account"></div>
 <main>
   <h1>Where the Money Goes</h1>
-  <p class="sub">One place to search political spending, federal and non-federal. Look up any candidate, group or vendor to see which consultants, firms and staff got paid, and how much, across FEC reports, IRS filings and 20 states’ campaign finance records.
+  <p class="sub">One place to search political spending, federal and non-federal. Look up any candidate, group or vendor to see which consultants, firms and staff got paid, and how much, across FEC reports, IRS filings and 21 states’ campaign finance records.
     <span class="sources">Results are marked by source:
       <span><span class="src fec">FEC</span> federal campaign finance reports</span>
       <span><span class="src irs">IRS</span> reports from 527 political groups</span>
       <span><span class="src npo">990</span> nonprofit tax returns</span>
-      <span class="wrap"><span class="src state">State</span> state campaign finance reports (Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Maine, Massachusetts, Michigan, Minnesota, Nevada, New Mexico, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin)</span></span></p>
+      <span class="wrap"><span class="src state">State</span> state campaign finance reports (Alaska, Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Maine, Massachusetts, Michigan, Minnesota, Nevada, New Mexico, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin)</span></span></p>
 
   <div class="card">
     <div class="tabs" id="tabs">
@@ -267,6 +267,7 @@ if (SIGN_IN) {
       </div>
       <div class="tabrow" role="group" aria-labelledby="browseLbl"><b class="tablbl" id="browseLbl">Or browse:</b>
         <label><input type="radio" name="mode" value="top"><span><i class="ico" aria-hidden="true">★</i>Top vendors</span></label>
+        <label><input type="radio" name="mode" value="spenders"><span>Top spenders</span></label>
         <label><input type="radio" name="mode" value="bystate"><span>Top by state</span></label>
         <label><input type="radio" name="mode" value="dems28"><span>2028 Presidential: Democrats</span></label>
       </div>
@@ -289,7 +290,7 @@ if (SIGN_IN) {
         <label><input type="checkbox" id="whoParty" checked> Party committees</label>
         <label title="Political groups that report to the IRS on Form 8872 instead of the FEC, mostly for state and local races"><input type="checkbox" id="whoIrs" checked> 527 groups <span class="src irs">IRS</span></label>
         <label title="Nonprofits that did political activity (such as 501(c)(4) groups and unions): their top paid contractors from IRS Form 990"><input type="checkbox" id="whoNpo" checked> Nonprofits <span class="src npo">990</span></label>
-        <label title="Candidates, parties and PACs in state and local races in Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Maine, Massachusetts, Michigan, Minnesota, Nevada, New Mexico, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin, from each state's own campaign finance reports (2023–2026)"><input type="checkbox" id="whoState" checked> State reports <span class="src state">State</span></label>
+        <label title="Candidates, parties and PACs in state and local races in Alaska, Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Maine, Massachusetts, Michigan, Minnesota, Nevada, New Mexico, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin, from each state's own campaign finance reports (2023–2026)"><input type="checkbox" id="whoState" checked> State reports <span class="src state">State</span></label>
       </span>
       <select id="stPick" hidden aria-label="State"></select>
       <select id="side" hidden>
@@ -303,8 +304,8 @@ if (SIGN_IN) {
     </form>
     <p class="note" id="byStateNote" style="margin:8px 0 0" hidden>The vendors paid the most for races in one state, and the committees that paid them the most.
       Counts House and Senate campaigns, state parties, and outside groups' ads for or against that state's candidates <span class="src fec">FEC</span>,
-      plus state and local races in the 20 states with state data <span class="src state">State</span>. 2019–2020 cycle onward.</p>
-    <p class="note" id="candNote" style="margin:8px 0 0">Searches all federal candidates <span class="src fec">FEC</span> and state and local candidates in the 20 states with state data <span class="src state">State</span>
+      plus state and local races in the 21 states with state data <span class="src state">State</span>. 2019–2020 cycle onward.</p>
+    <p class="note" id="candNote" style="margin:8px 0 0">Searches all federal candidates <span class="src fec">FEC</span> and state and local candidates in the 21 states with state data <span class="src state">State</span>
       (2023–2024 and 2025–2026 cycles only). State candidates are found by their <b>campaign committee's name</b>, which doesn't always include the candidate's name
       (for example “Friends of Jane Doe” or “Georgians First”). Try the last name only, or the committee's name if you know it.</p>
     <p class="note" id="groupNote" style="margin:8px 0 0" hidden>Searches every group that reports to the FEC <span class="src fec">FEC</span> (PACs, super PACs and party committees)
@@ -387,15 +388,15 @@ const placeholders = {
 const mode = () => document.querySelector('input[name=mode]:checked').value;
 function setMode(m) {
   document.querySelector(`input[name=mode][value=${m}]`).checked = true;
-  const bySt = m === "bystate", top = m === "top" || bySt, pur = m === "purpose", noQ = top || m === "dems28";
-  $("q").hidden = noQ; $("q").required = !noQ && !pur; $("side").hidden = !(top || pur); $("who").hidden = !(m === "top" || pur || m === "vendor");
+  const bySt = m === "bystate", top = m === "top" || m === "spenders" || bySt, pur = m === "purpose", noQ = top || m === "dems28";
+  $("q").hidden = noQ; $("q").required = !noQ && !pur; $("side").hidden = !(top || pur); $("who").hidden = !(m === "top" || m === "spenders" || pur || m === "vendor");
   $("stPick").hidden = !bySt; $("byStateNote").hidden = !bySt;
   $("purposeNote").hidden = !pur;
   if (pur) loadPurposeGroups();
   $("q").placeholder = placeholders[m] || "";
   $("candNote").hidden = m !== "candidate";
   $("groupNote").hidden = m !== "group";
-  document.querySelector("#searchForm button[type=submit]").textContent = bySt ? "Show state" : top ? "Show leaderboard" : m === "dems28" ? "Show list" : "Search";
+  document.querySelector("#searchForm button[type=submit]").textContent = bySt ? "Show state" : m === "spenders" ? "Show top spenders" : top ? "Show leaderboard" : m === "dems28" ? "Show list" : "Search";
 }
 // Clicking another tab starts fresh: the old search text and results are cleared (← Back still brings them back)
 $("tabs").addEventListener("change", () => {
@@ -453,7 +454,7 @@ const SRC = {
   fec: { label: "FEC", title: "Reported to the FEC" },
   irs: { label: "IRS", title: "Reported to the IRS on Form 8872 (527 political organization)" },
   npo: { label: "990", title: "From a nonprofit's yearly IRS Form 990: one of its top paid contractors, as a yearly total" },
-  state: { label: "State", title: "Reported to a state campaign finance office (Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Maine, Massachusetts, Michigan, Minnesota, Nevada, New Mexico, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington or Wisconsin)" },
+  state: { label: "State", title: "Reported to a state campaign finance office (Alaska, Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Maine, Massachusetts, Michigan, Minnesota, Nevada, New Mexico, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington or Wisconsin)" },
 };
 const srcBadge = s => `<span class="src ${s}" title="${SRC[s].title}">${SRC[s].label}</span>`;
 // IRS-only groups have no FEC page, so show their name as plain text instead of a clickable FEC link
@@ -549,7 +550,7 @@ const warmed = new Set();
 function warmUp() {
   const m = mode(), cycle = $("cycle").value, who = getWho();
   const want = m === "candidate" ? ["state"] : m === "group" ? ["irs"]
-    : m === "bystate" ? ["state"] : m === "vendor" || m === "top" || m === "purpose" ? ["irs", "npo", "state"].filter(k => who[k]) : [];
+    : m === "bystate" ? ["state"] : m === "vendor" || m === "top" || m === "spenders" || m === "purpose" ? ["irs", "npo", "state"].filter(k => who[k]) : [];
   for (const k of want) {
     if (warmed.has(k + cycle)) continue;
     warmed.add(k + cycle);
@@ -568,6 +569,7 @@ $("searchForm").addEventListener("submit", async e => {
   $("results").innerHTML = "";
   if (mode() === "vendor") { $("picks").innerHTML = ""; return showVendor(q); }
   if (mode() === "top") { $("picks").innerHTML = ""; return showTop(); }
+  if (mode() === "spenders") { $("picks").innerHTML = ""; return showTop({ spenders: true }); }
   if (mode() === "bystate") { $("picks").innerHTML = ""; return showTop({ state: $("stPick").value }); }
   if (mode() === "purpose") { $("picks").innerHTML = ""; return q ? showPurpose(q) : showPurpose(null, pickedTopic); }
   if (mode() === "dems28") { $("picks").innerHTML = ""; return showDems28(); }
@@ -2423,8 +2425,8 @@ function irsOverlap(irsPays, fecPays) {
 // tools/build_states.py turns each state's bulk download into irs-data/state_<ST>_<cycle>.json.gz.
 // It already leaves out older versions of amended reports, gifts to other committees, loans and lump-sum lines,
 // and works out each committee's side (Democratic, Republican or unknown).
-const STATES = ["AZ", "CA", "CO", "GA", "IL", "IN", "IA", "ME", "MA", "MI", "MN", "NV", "NM", "NC", "OH", "PA", "TX", "VA", "WA", "WI"];
-const STATE_NAME = { AZ: "Arizona", CA: "California", CO: "Colorado", GA: "Georgia", IL: "Illinois", IN: "Indiana", IA: "Iowa", ME: "Maine", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", NV: "Nevada", NM: "New Mexico", NC: "North Carolina", OH: "Ohio", PA: "Pennsylvania", TX: "Texas", VA: "Virginia", WA: "Washington", WI: "Wisconsin" };
+const STATES = ["AK", "AZ", "CA", "CO", "GA", "IL", "IN", "IA", "ME", "MA", "MI", "MN", "NV", "NM", "NC", "OH", "PA", "TX", "VA", "WA", "WI"];
+const STATE_NAME = { AK: "Alaska", AZ: "Arizona", CA: "California", CO: "Colorado", GA: "Georgia", IL: "Illinois", IN: "Indiana", IA: "Iowa", ME: "Maine", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", NV: "Nevada", NM: "New Mexico", NC: "North Carolina", OH: "Ohio", PA: "Pennsylvania", TX: "Texas", VA: "Virginia", WA: "Washington", WI: "Wisconsin" };
 // Every state, for Top by state; the ones with their own state data are marked in the menu
 const ALL_STATE_NAME = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware",
   DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky",
@@ -2462,13 +2464,13 @@ function getStates(cycle) {
 // Same last checks as the 527 data: no vendor named, or paying itself
 const stSkip = p => irsNoName(p) || isSelfPayment({ recipient_name: p.name, committee: { name: p.org }, disbursement_description: p.purpose });
 const stateNote = (info, cycle, extra = "") => `<p class="note">${srcBadge("state")} <b>State campaign reports:</b> payments by candidates, parties and PACs in state and local races, from the campaign finance reports filed with
-  Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Maine, Massachusetts, Michigan, Minnesota, Nevada, New Mexico, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin. ${extra}
+  Alaska, Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Maine, Massachusetts, Michigan, Minnesota, Nevada, New Mexico, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin. ${extra}
   When a committee amended a report, only the newest version is used. Gifts to candidates and other committees, loans, lump-sum lines (such as "unitemized" or "non-Pennsylvania expenditures") and payments between a committee's own accounts are left out.
   Payments that look like copies of FEC or IRS 527 payments (same vendor, same amount, within 3 days) are left out, since some groups report the same spending to a state and to the FEC or IRS.
   Payments to the same vendor on the same day for the same purpose are shown as one line.
   ${info?.missing ? `<b>State data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only${STATE_CYCLES.includes(Number(cycle)) ? ", and it hasn't been downloaded yet" : ""}.</b>` : ""}
   Credit card bills (Texas, Massachusetts, and Georgia reports filed since January 2026, where staff reimbursements are broken out too) are replaced by the individual purchases listed on them, and federal committees that also report to Ohio, Colorado or Iowa are left out, since they're already in the FEC data.
-  In California, payments an agent or credit card made for a committee are counted once, as the payment to that agent or card, and ballot measure committees and big donors aren't given a side (Democratic or Republican), since who they give money to doesn't say which side they're on. North Carolina referendum committees, Iowa ballot issue committees and Nevada ballot advocacy groups and Arizona ballot measure committees aren't given a side either. Iowa's and Nevada's data don't say what each payment was for, so their payments have no purpose listed. New Mexico lists a broad category chosen from a set list (such as "Campaign consultants" or "Other") plus a short note, so its purposes say less than most states'. Some Wisconsin outside groups don't say which candidate they were for or against, so a few well-known national groups (such as America PAC and Americans for Prosperity) are given their side by hand. <b>Georgia's data starts January 1, 2024</b>, so its 2023–2024 numbers leave out 2023 (Georgia's 2022–2025 filing system has no working download; 2024 and 2025 come from its search pages, 2026 on from its current system).
+  In California, payments an agent or credit card made for a committee are counted once, as the payment to that agent or card, and ballot measure committees and big donors aren't given a side (Democratic or Republican), since who they give money to doesn't say which side they're on. North Carolina referendum committees, Iowa ballot issue committees and Nevada ballot advocacy groups and Arizona ballot measure committees aren't given a side either. Iowa's and Nevada's data don't say what each payment was for, so their payments have no purpose listed. New Mexico lists a broad category chosen from a set list (such as "Campaign consultants" or "Other") plus a short note, so its purposes say less than most states'. In Alaska, candidates' parties come from the state Division of Elections' candidate lists; local candidates (whose races are nonpartisan) and ballot measure groups aren't given a side, and two groups set up to back one candidate for governor ("Forward Frontier for JKT" and "Pick Click and Greta for Alaska") are given that candidate's side by hand. A payment that a group listed again in a later report is counted once. Some Wisconsin outside groups don't say which candidate they were for or against, so a few well-known national groups (such as America PAC and Americans for Prosperity) are given their side by hand. <b>Georgia's data starts January 1, 2024</b>, so its 2023–2024 numbers leave out 2023 (Georgia's 2022–2025 filing system has no working download; 2024 and 2025 come from its search pages, 2026 on from its current system).
   ${info?.about?.length ? `Sources: ${info.about.map(a => `${esc(a.built)}, as of ${esc(a.asOf)}`).join("; ")}.` : ""}</p>`;
 const STATE_CYCLES = [2024, 2026];
 // ---------- Nonprofits (IRS Form 990) ----------
@@ -2616,9 +2618,11 @@ async function showPurpose(q, name) {
 
 // opts (Purpose search only): { q: the words searched, match: test for a purpose text, title }
 async function showTop(opts = {}) {
-  if (opts.match) remember("purpose", opts.topic ? { topic: opts.topic } : { q: opts.q });
+  if (opts.quiet) ;
+  else if (opts.match) remember("purpose", opts.topic ? { topic: opts.topic } : { q: opts.q });
   else if (opts.state) remember("bystate", { state: opts.state });
-  else remember("top");
+  else remember(opts.spenders ? "spenders" : "top");
+  if (opts.spenders) return showTop({ ...opts, spenders: false, quiet: true }).then(spendersFirst);
   const cycle = $("cycle").value;
   // Top by state: 527 groups and nonprofits can't be tied to a state (their reports only give the vendor's address)
   const who = opts.state ? { camp: true, outside: true, party: true, irs: false, npo: false, state: STATES.includes(opts.state) } : getWho();
@@ -2750,6 +2754,34 @@ function getBoard(cycle) {
 }
 // The hidden download table (25,000 vendors) is slow to put on the page, so it's only added when someone downloads the CSV
 let boardCsv = null;
+// Top spenders: the same Top vendors page, with the committees that paid vendors the most shown first and the vendor list put away
+function spendersFirst() {
+  const card = $("results").querySelector(".card"), h = $("whoPaidH");
+  if (!card || !h || !card.contains(h)) return;
+  const h2 = card.querySelector("h2");
+  if (h2) h2.textContent = h2.textContent.replace(/^Top vendors/, "Top spenders").replace(/^Top spenders: (\w+) side: (\w+) side$/, "Top spenders: $1 side");
+  const sec = [h];
+  for (let n = h.nextElementSibling; n && n.tagName !== "H3"; n = n.nextElementSibling) sec.push(n);
+  const vh = [...card.querySelectorAll("h3")].find(x => x.textContent.trim() === "Top vendors");
+  if (vh) {
+    sec.forEach(n => vh.before(n));
+    for (let n = vh; n && !(n.tagName === "H3" && !n.classList.contains("csv-only") && n !== vh); n = n.nextElementSibling)
+      if (!n.classList.contains("csv-only")) n.hidden = true;
+  }
+  card.querySelectorAll(".pcallout").forEach(c => { if (c.querySelector("[data-gtopn]")) c.hidden = true; });
+  h.textContent = h.textContent.replace(/: \w+ side$/, "");
+  card.querySelector('.topn[data-gtopn="25"]')?.click();
+  const back = document.createElement("p");
+  back.className = "note no-print";
+  back.innerHTML = `Want the vendors instead? <button type="button" class="link" data-tovendors>Show Top vendors</button>`;
+  h.after(back);
+}
+document.addEventListener("click", e => {
+  if (!e.target.closest("[data-tovendors]")) return;
+  setMode("top");
+  showTop();
+});
+
 function showBoard(view) {
   const c = view.csv;
   boardCsv = !c ? null : () => `<table class="csv-only">${c.head}${c.rows.map((r, i) => `<tr><td>${i + 1}</td><td>${r[0]}</td><td>${r[1]}</td><td>${c.clients[r[2]]}</td>${r.slice(3).map(a => `<td>${typeof a === "number" ? money(a) : a}</td>`).join("")}</tr>`).join("")}</table>`;
@@ -2913,7 +2945,7 @@ const KIND = {
   party: { plural: "party committees", one: "party committee", col: "From parties", src: "fec" },
   irs: { plural: "527 groups (IRS)", one: "527 group", col: "From 527 groups", src: "irs" },
   npo: { plural: "nonprofits (990)", one: "nonprofit", col: "From nonprofits", src: "npo" },
-  state: { plural: "state reports (20 states)", one: "state committee", col: "From state reports", src: "state" },
+  state: { plural: "state reports (21 states)", one: "state committee", col: "From state reports", src: "state" },
 };
 // Kind label with its source badge, e.g. "527 group IRS"
 const kindLabel = (k, showSrc) => `${KIND[k].one}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}`;
@@ -3118,7 +3150,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     ${opts.state ? `<p class="note"><b>What counts as spending in ${esc(stName)}:</b> payments by ${esc(stName)}'s House and Senate campaigns and its state and local party committees,
     plus ads and outreach for or against ${esc(stName)}'s House and Senate candidates by outside groups and national parties (their independent expenditures and coordinated spending, and in-kind help such as canvassing paid for a campaign there) <span class="src fec">FEC</span>${who.state ? `,
     and every payment by candidates, parties and PACs in ${esc(stName)}'s state and local races <span class="src state">State</span>` : ""}.
-    ${who.state ? "" : `${esc(stName)} isn't one of the 20 states with state data yet, so its governor, legislature and local races aren't included. `}
+    ${who.state ? "" : `${esc(stName)} isn't one of the 21 states with state data yet, so its governor, legislature and local races aren't included. `}
     Not included: presidential campaigns, and national parties' and outside groups' everyday costs (staff, rent, fundraising), which can't be tied to one state;
     527 groups and nonprofits, whose reports give only the vendor's address; and issue ads, which don't say where they ran.
     A vendor's total here is only what it was paid for ${esc(stName)} races, not everything it was paid.</p>` : ""}
@@ -3178,11 +3210,11 @@ function remember(view, extra = {}) {
   for (const [k, v] of Object.entries(extra)) if (v) p.set(k, v);
   p.set("cycle", $("cycle").value);
   if ($("source").value !== "auto") p.set("reports", $("source").value);
-  if (view === "vendor" || view === "top" || view === "purpose") {
+  if (view === "vendor" || view === "top" || view === "spenders" || view === "purpose") {
     const w = getWho();
     p.set("who", Object.keys(WHO_BOX).filter(k => w[k]).join(","));
   }
-  if (view === "top" || view === "purpose" || view === "bystate") p.set("side", $("side").value);
+  if (view === "top" || view === "spenders" || view === "purpose" || view === "bystate") p.set("side", $("side").value);
   const url = `${location.pathname}?${p}`;
   if (url === location.pathname + location.search) return;
   try { if (restoring) history.replaceState(history.state, "", url); else history.pushState({ n: pageNo() + 1 }, "", url); } catch (e) { /* opened as a file: links can't change */ }
@@ -3191,7 +3223,7 @@ const setIf = (id, v) => { if (v != null && [...$(id).options].some(o => o.value
 // Opens the search saved in the web address, if there is one
 function restore() {
   const p = new URLSearchParams(location.search), view = p.get("view");
-  if (!["candidate", "group", "vendor", "purpose", "top", "bystate", "dems28"].includes(view)) return false;
+  if (!["candidate", "group", "vendor", "purpose", "top", "spenders", "bystate", "dems28"].includes(view)) return false;
   restoring = true;
   try {
     setIf("cycle", p.get("cycle"));
@@ -3211,6 +3243,7 @@ function restore() {
     else if (view === "purpose" && p.get("topic")) { $("q").value = ""; showPurpose(null, p.get("topic")); }
     else if (view === "purpose" && p.get("q")) { $("q").value = p.get("q"); showPurpose(p.get("q")); }
     else if (view === "top") showTop();
+    else if (view === "spenders") showTop({ spenders: true });
     else if (view === "bystate" && ALL_STATE_NAME[p.get("state")]) { $("stPick").value = p.get("state"); showTop({ state: p.get("state") }); }
     else if (view === "dems28") showDems28();
     else return false;
@@ -3233,7 +3266,7 @@ let guideTimer = 0;
 function updateGuides() {
   const res = $("results"), card = res.querySelector(".card");
   // Jump to: a link to each section, when a page has 3 or more
-  const heads = card ? [...res.querySelectorAll("h3")].filter(h => !h.closest("details, .jump, .trynext, .csv-only") && !h.classList.contains("csv-only") && h.textContent.trim()) : [];
+  const heads = card ? [...res.querySelectorAll("h3")].filter(h => !h.closest("details, .jump, .trynext, .csv-only") && !h.classList.contains("csv-only") && !h.hidden && h.textContent.trim()) : [];
   heads.forEach((h, i) => { if (!h.id) h.id = `sec-${i + 1}`; });
   const jumpHtml = heads.length >= 3 ? `<b>Jump to:</b> ${heads.map(h => `<button type="button" class="link" data-jump="${h.id}">${esc(h.textContent.trim().replace(/\s*\(.*?\)/g, "").replace(/:$/, ""))}</button>`).join(" · ")}` : "";
   let jump = res.querySelector(".jump");
@@ -3267,7 +3300,7 @@ new MutationObserver(() => { clearTimeout(guideTimer); guideTimer = setTimeout(u
 // ---------- New search: back to an empty search box ----------
 document.addEventListener("click", e => {
   if (!e.target.closest("[data-newsearch]")) return;
-  if (mode() === "top" || mode() === "dems28") setMode("candidate");
+  if (mode() === "top" || mode() === "spenders" || mode() === "dems28") setMode("candidate");
   $("q").value = ""; $("picks").innerHTML = ""; $("results").innerHTML = ""; pickTopic(null);
   try { if (location.search) history.pushState({ n: pageNo() + 1 }, "", location.pathname); } catch (err) { /* opened as a file */ }
   window.scrollTo({ top: 0, behavior: "smooth" });
