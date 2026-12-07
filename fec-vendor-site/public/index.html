@@ -157,6 +157,8 @@ if (SIGN_IN) {
   .race .totals { margin-top: 10px; }
   .total.coord { background: #eef1f6; color: #4a5f80; }
   .total .share { font-size: 13px; opacity: .85; }
+  tr.itemized > td { background: #fafbfd; padding: 8px 12px 12px 24px; }
+  .itembox table { font-size: 13px; }
   .total .what { font-size: 12.5px; line-height: 1.35; margin-top: 6px; opacity: .9; }
   /* Vendor page: bar colors for each kind of payer, and a matching dot on each tile */
   .racebar .k-camp, .sw.k-camp { background: var(--accent); } .racebar .k-outside, .sw.k-outside { background: #5b7bb0; } .racebar .k-party, .sw.k-party { background: #8aa1c4; }
@@ -570,7 +572,7 @@ function applyMemos(rows, amt, name) {
     const k = key(r, r.transaction_id);
     if (!memoTotals.has(k)) { out.push(r); continue; }
     const rest = (r[amt] || 0) - memoTotals.get(k);
-    if (rest > 1) out.push({ ...r, [amt]: rest, _remainder: true });
+    if (rest > 1) out.push({ ...r, [amt]: rest, _remainder: true, _memoSum: memoTotals.get(k) });
   }
   return out.sort((a, b) => (b[amt] || 0) - (a[amt] || 0));
 }
@@ -593,10 +595,53 @@ const ieRow = r => `<tr>
 const ieTable = rows => `<div class="scroll"><table><tr><th>Date</th><th>Group</th><th>Paid to / for</th><th>Candidate</th><th class="amt">Amount</th></tr>${rows.map(ieRow).join("")}</table></div>`;
 
 // Schedule B = all other payments (staff, consultants, rent, fees, transfers)
+// "Show itemized": payments to a credit card, payroll company or bank, or reimbursements, are often broken down
+// on the report into memo lines (the hotel, the airline, each staff member). Those lines come right after the payment
+// in the filing, so they're found by asking for the report pages that follow it (see showItemized).
+const PASS_THRU = /AMERICAN EXPRESS|\bAMEX\b|CHASE|CAPITAL ONE|CITI(BANK|CARD| CARD)|BANK OF AMERICA|WELLS FARGO|U\.?S\.? BANK|SYNCHRONY|DISCOVER|BARCLAY|ELAN|CARDMEMBER|GUSTO|\bADP\b|PAYCHEX|JUSTWORKS|TRINET|RIPPLING|INSPERITY|\bBREX\b|\bRAMP\b|DIVVY|PAYPAL/i;
+const itemizable = r => r && r.memo_code !== "X" && r.image_number && r.transaction_id && r.committee_id && r.recipient_name !== undefined
+  && (PASS_THRU.test(r.recipient_name || "") || /CREDIT CARD|PAYROLL|REIMBURSE/i.test(r.disbursement_description || "") || r._remainder);
+const itemBtn = r => itemizable(r) ? `<br><button type="button" class="link no-print" data-itemize="${esc([r.committee_id, r.image_number, r.transaction_id, r.file_number || "", r.two_year_transaction_period || "", r._remainder ? (r.disbursement_amount || 0) + (r._memoSum || 0) : r.disbursement_amount || 0].join("|"))}">Show itemized</button>` : "";
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-itemize]");
+  if (b) showItemized(b);
+});
+async function showItemized(b) {
+  const tr = b.closest("tr");
+  const open = tr.nextElementSibling?.classList.contains("itemized") ? tr.nextElementSibling : null;
+  if (open) { open.remove(); b.textContent = "Show itemized"; return; }
+  const [cid, img, tid, file, period, total] = b.dataset.itemize.split("|");
+  const row = document.createElement("tr");
+  row.className = "itemized";
+  row.innerHTML = `<td colspan="${tr.cells.length}"><p class="msg">Loading the itemized lines…</p></td>`;
+  tr.after(row);
+  b.textContent = "Hide itemized";
+  try {
+    const lines = [];
+    let start = BigInt(img), done = false, misses = 0, batches = 0;
+    const MAX = 10;   // up to about 1,000 lines; very large breakdowns link to the report instead
+    while (!done && batches < MAX) {
+      const pages = Array.from({ length: 33 }, (_, i) => String(start + BigInt(i)));   // a report page holds 3 payments
+      const data = await fec("/schedules/schedule_b/", { committee_id: cid, image_number: pages, per_page: 100, ...(period ? { two_year_transaction_period: period } : {}) });
+      const mine = (data.results || []).filter(r => r.memo_code === "X" && String(r.back_reference_transaction_id) === tid && (!file || String(r.file_number) === file));
+      lines.push(...mine);
+      misses = mine.length ? 0 : misses + 1;
+      done = misses >= (lines.length ? 1 : 2);   // stop once the lines run out (or none turn up)
+      start += 33n; batches++;
+    }
+    const sum = lines.reduce((a, r) => a + (r.disbursement_amount || 0), 0);
+    const link = file ? `https://docquery.fec.gov/cgi-bin/forms/${encodeURIComponent(cid)}/${encodeURIComponent(file)}/` : `https://docquery.fec.gov/cgi-bin/fecimg/?${encodeURIComponent(img)}`;
+    row.querySelector("td").innerHTML = lines.length ? `<div class="itembox"><p class="msg" style="margin:0 0 4px"><b>${lines.length.toLocaleString()} itemized line${lines.length > 1 ? "s" : ""}</b> adding up to ${money(sum)}${Number(total) ? ` of this ${money(Number(total))} payment` : ""}${!done ? ` (the first ${lines.length.toLocaleString()}; <a href="${link}" target="_blank" rel="noopener">see the report</a> for the rest)` : ""}.</p>
+      <table><tr><th>Date</th><th>Paid to</th><th>Purpose</th><th class="amt">Amount</th></tr>
+      ${lines.sort((a, c) => (c.disbursement_amount || 0) - (a.disbursement_amount || 0)).map(r => `<tr><td>${esc((r.disbursement_date || "").slice(0, 10))}</td><td>${vendorLink(r.recipient_name)}${r.recipient_city ? `<br><small class="msg">${esc([r.recipient_city, r.recipient_state].filter(Boolean).join(", "))}</small>` : ""}</td><td><small class="msg">${esc(r.disbursement_description || "")}</small></td><td class="amt">${money(r.disbursement_amount)}</td></tr>`).join("")}
+      </table></div>`
+      : `<p class="msg">This payment isn't broken down on the report. <a href="${link}" target="_blank" rel="noopener">See the report page</a>.</p>`;
+  } catch (err) { showError(row.querySelector("td"), err); }
+}
 const otherRow = r => `<tr>
   <td>${esc((r.disbursement_date || "").slice(0, 10))}</td>
   <td>${groupLink(r.committee_id, r.committee?.name || r.committee_id)}</td>
-  <td>${vendorLink(r.recipient_name)}<br><small class="msg">${esc(r.disbursement_description)}</small>${memoNote(r)}</td>
+  <td>${vendorLink(r.recipient_name)}<br><small class="msg">${esc(r.disbursement_description)}</small>${memoNote(r)}${itemBtn(r)}</td>
   <td class="amt">${money(r.disbursement_amount)}${r.disbursement_amount < 0 ? `<br><small class="msg">refund or correction</small>` : ""}${rawNote(r)}<br><small>${sourceLink(r)}</small></td></tr>`;
 const otherTable = rows => `<div class="scroll"><table><tr><th>Date</th><th>Group</th><th>Paid to / for</th><th class="amt">Amount</th></tr>${rows.map(otherRow).join("")}</table></div>`;
 
@@ -2200,7 +2245,7 @@ async function showVendor(q) {
         ${limitRows(active.map(p => `<tr>
           <td>${p.src === "npo" ? `<small class="msg">${esc(yearEnding(p.date))}</small>` : esc((p.date || "").slice(0, 10))}</td>${showSrc ? `<td>${srcBadge(p.src)}</td>` : ""}
           <td>${p.src !== "fec" ? esc(p.gname) : groupLink(p.gid, p.gname || p.gid)}${partyTag(p.party)}<br><small class="msg">${KIND[p.kind].one}${p.sub ? ` · ${esc(p.sub)}` : ""}</small></td>
-          <td>${vendorLink(p.name)}<br><small class="msg">${esc(p.desc || "")}</small>${memoNote(p.r)}</td>
+          <td>${vendorLink(p.name)}<br><small class="msg">${esc(p.desc || "")}</small>${memoNote(p.r)}${p.src === "fec" ? itemBtn(p.r) : ""}</td>
           <td><small class="msg">${esc(p.how)}${p.src === "irs" ? "<br>IRS Form 8872" : p.src === "npo" ? "<br>IRS Form 990" : p.src === "state" ? `<br>${esc(p.sub.split(" ")[0])} state report` : ""}${p.cand ? `<br>${p.so ? (p.so === "O" ? "Against " : "For ") : "About "}${esc(p.cand)}` : ""}</small></td>
           <td class="amt">${money(p.amt)}${p.amt < 0 ? `<br><small class="msg">refund or correction</small>` : ""}${p.trimmed ? `<br><small class="msg">${money(p.trimmed)} less, already counted from FEC reports</small>` : ""}${p.staff && !p.amt && p.rel ? `<br><small class="msg">paid ${money(p.rel)} by related organizations instead (not added, since it may already appear above)</small>` : ""}<br><small>${filingLink(p)}</small></td></tr>`), 75)}
         </table></div>${showAllBtn(active.length, 75, "payments")}</div>`;
@@ -3566,7 +3611,7 @@ function resultsCsv() {
     const c = el.cloneNode(true);
     // Source badges (FEC, IRS, State) are left out unless they're all the cell has; line breaks inside a cell become " · "
     if (!badges) c.querySelectorAll(".src").forEach(x => x.remove());
-    c.querySelectorAll("button.secondary, input, .print-only, script, .bar").forEach(x => x.remove());
+    c.querySelectorAll("button.secondary, input, .print-only, script, .bar, [data-itemize]").forEach(x => x.remove());
     c.querySelectorAll("a.filing").forEach(a => a.replaceWith(a.dataset.csv || a.href));   // the spreadsheet gets the link itself
     c.querySelectorAll("br").forEach(x => x.replaceWith(" · "));
     return c.textContent.replace(/\s+/g, " ").replace(/( · )+/g, " · ").replace(/^ · | · $/g, "").trim();
@@ -3587,7 +3632,7 @@ function resultsCsv() {
     if (el.closest("tr[hidden]")) continue;   // details that were never opened
     lines.push("", cell(heading || "Table"));
     for (const tr of el.rows) {
-      if (tr.querySelector("table") || (tr.hidden && !tr.textContent.trim())) continue;
+      if (tr.querySelector("table") || tr.classList.contains("itemized") || (tr.hidden && !tr.textContent.trim())) continue;
       lines.push([...tr.cells].map(td => cell(text(td) || text(td, true))).join(","));
     }
   }
