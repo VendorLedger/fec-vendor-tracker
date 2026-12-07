@@ -750,16 +750,17 @@ async function showStateCandidate(st, id, name) {
     const pays = all.filter(r => !stSkip(r)).sort((a, b) => (b.amt || 0) - (a.amt || 0));
     const org = all[0]?.org || name, side = all[0]?.side;
     const party = side === "dem" ? "Democratic" : side === "rep" ? "Republican" : "";
+    const total = pays.reduce((a, p) => a + (p.amt || 0), 0);
+    const race = stateRace(data, st, id, total, org);
     let html = `<div class="card">${printBar()}<h2>${esc(org)} ${srcBadge("state")}</h2>${printStamp(["state"])}
-      <p class="msg" style="margin:0">State campaign committee · ${esc(STATE_NAME[st] || st)}${party ? ` · ${party}` : ""} · ${cycle - 1}–${cycle} election cycle</p>`;
+      <p class="msg" style="margin:0">State campaign committee · ${esc(STATE_NAME[st] || st)}${party ? ` · ${party}` : ""} · ${cycle - 1}–${cycle} election cycle</p>${race.top}`;
     if (!pays.length) {
-      $("results").innerHTML = html + `<p>No payments to vendors found for this committee in ${cycle - 1}–${cycle}. Try the other cycle.</p>${stateNote(data, cycle)}</div>`;
+      $("results").innerHTML = html + `<p>No payments to vendors found for this committee in ${cycle - 1}–${cycle}. Try the other cycle.</p>${race.lists}${stateNote(data, cycle)}</div>`;
       return;
     }
-    const total = pays.reduce((a, p) => a + (p.amt || 0), 0);
     const vendors = sumBy(pays, p => vendorKey(p.name), p => p.amt);
     const purposes = sumBy(pays.filter(p => (p.purpose || "").trim()), p => p.purpose.trim().toUpperCase().replace(/\s+/g, " "), p => p.amt);
-    html += `<div class="totals">
+    html += `${race.lists}<div class="totals">
         <div class="total state"><div>Paid to vendors and people</div><div class="num">${money(total)}</div></div>
         <div class="total n"><div>Vendors and people paid</div><div class="num">${vendors.length.toLocaleString()}</div></div>
         <div class="total n"><div>Payments</div><div class="num">${pays.length.toLocaleString()}</div></div>
@@ -780,6 +781,44 @@ async function showStateCandidate(st, id, name) {
       </div>`;
     $("results").innerHTML = html;
   } catch (err) { showError($("results"), err); }
+}
+
+// The race at a glance for a state candidate (states whose files have gifts and independent expenditures: Virginia so far).
+// Like the federal page: the campaign's own spending plus outside groups' ads, mail and canvassing for and against them.
+// Gifts to the campaign are shown but not added, since the campaign spends that money itself.
+function stateRace(data, st, id, camp, who) {
+  const ies = data.ies.filter(x => x.st === st && x.to === id), gifts = data.gifts.filter(x => x.st === st && x.to === id);
+  const o = c => (data.orgs[st] || {})[c] || [c.replace(/^IE:/, ""), "outside"];
+  if (!data.raceStates.has(st) || o(id)[1] !== "camp") return { top: "", lists: "" };   // candidates only
+  const sum = a => a.reduce((t, x) => t + x.amt, 0);
+  const sup = sum(ies.filter(x => x.so === "S")), opp = sum(ies.filter(x => x.so === "O"));
+  const parts = [["n", "Spent by the campaign", camp], ["s", "Outside ads & outreach supporting", sup], ["o", "Outside ads & outreach opposing", opp]];
+  const all = camp + sup + opp;
+  const pct = v => all && v ? `${v / all < 0.01 ? "under 1" : Math.round(v / all * 100)}% of the total` : "";
+  const byKind = k => sum(gifts.filter(g => o(g.from)[1] === k));
+  const giftTiles = [["outside", "From PACs and groups"], ["party", "From parties"], ["camp", "From other candidates"]].filter(([k]) => byKind(k) > 0);
+  const top = `<div class="race">
+      <div class="racetop"><div>Total spent on this race for or against ${esc(who)}</div><div class="num">${money(all)}</div></div>
+      <div class="racebar" aria-hidden="true">${all ? parts.filter(p => p[2] > 0).map(([c, l, v]) => `<span class="${c}" style="width:${(v / all * 100).toFixed(2)}%" title="${l}: ${money(v)}"></span>`).join("") : ""}</div>
+      <div class="totals">${parts.map(([c, l, v]) => `<div class="total ${c}"><div>${l}</div><div class="num">${money(v)}</div><div class="share">${pct(v)}</div></div>`).join("")}</div>
+    </div>
+    <p class="note">The total adds the campaign's own spending and outside groups' independent expenditures for and against ${esc(who)}.
+      Gifts to the campaign aren't added, since the campaign spends that money itself.${st === "VA" ? ` Virginia has published independent expenditures in a searchable list only since July 2025, so earlier ones aren't counted.` : ""}</p>
+    ${giftTiles.length ? `<h3>Gifts to the campaign</h3><div class="totals">${giftTiles.map(([k, l]) => `<div class="total n"><div>${l}</div><div class="num">${money(byKind(k))}</div></div>`).join("")}</div>` : ""}`;
+  const givers = sumBy(gifts, g => g.from, g => g.amt);
+  const spenders = sumBy(ies, x => x.from, x => x.amt).map(g => ({ ...g, sup: sum(ies.filter(x => x.from === g.key && x.so === "S")), opp: sum(ies.filter(x => x.from === g.key && x.so === "O")) }));
+  const kindWord = { outside: "PAC or group", party: "Party committee", camp: "Candidate campaign" };
+  const lists = (spenders.length ? `<h3>Groups that spent money for or against ${esc(who)}</h3><div class="scroll"><table><tr><th>Group</th><th class="amt">${tag("S")}<br>For</th><th class="amt">${tag("O")}<br>Against</th></tr>
+      ${spenders.map(g => `<tr><td>${g.key.startsWith("IE:") ? esc(o(g.key)[0]) : `<button class="link" data-stcand="${esc(st + "|" + g.key)}" data-name="${esc(o(g.key)[0])}">${esc(o(g.key)[0])}</button>`}</td><td class="amt">${g.sup ? money(g.sup) : ""}</td><td class="amt">${g.opp ? money(g.opp) : ""}</td></tr>`).join("")}</table></div>
+      <h4>Independent expenditures</h4><div class="limited"><div class="scroll"><table><tr><th>Date</th><th>Group</th><th>Paid to</th><th>For or against</th><th class="amt">Amount</th></tr>
+      ${limitRows(ies.slice().sort((a, b) => b.amt - a.amt).map(x => `<tr><td>${esc(x.date)}</td><td><small>${esc(o(x.from)[0])}</small></td><td>${vendorLink(x.vendor)}<br><small class="msg">${esc(x.purpose || "")}</small></td><td>${tag(x.so)}</td><td class="amt">${money(x.amt)}</td></tr>`), 15)}
+      </table></div>${showAllBtn(ies.length, 15, "expenditures")}</div>
+      <p class="note">From ${STATE_NAME[st]}'s independent expenditure reports.${st === "VA" ? " A report about several candidates is split among them by the percent the group gave each one." : ""}</p>` : "")
+    + (givers.length ? `<h3>Who gave to the campaign</h3><div class="limited"><div class="scroll"><table><tr><th>Giver</th><th>Kind</th><th class="amt">Gave</th></tr>
+      ${limitRows(givers.map(g => `<tr><td><button class="link" data-stcand="${esc(st + "|" + g.key)}" data-name="${esc(o(g.key)[0])}">${esc(o(g.key)[0])}</button></td><td><small class="msg">${kindWord[o(g.key)[1]] || ""}</small></td><td class="amt">${money(g.total)}</td></tr>`), 15)}
+      </table></div>${showAllBtn(givers.length, 15, "givers")}</div>
+      <p class="note">Gifts from other ${STATE_NAME[st]} committees, from the givers' own reports. Gifts from people and businesses aren't included.</p>` : "");
+  return { top, lists };
 }
 
 // ---------- 527 groups (IRS) ----------
@@ -2577,17 +2616,22 @@ const stateCache = {};
 function getStates(cycle) {
   if (!stateCache[cycle]) {
     stateCache[cycle] = Promise.all(STATES.map(st => loadGz(`irs-data/state_${st}_${cycle}.json.gz`).catch(() => null))).then(files => {
-      const rows = [], about = [];
+      const rows = [], about = [], gifts = [], ies = [], orgs = {}, raceStates = new Set();
       files.forEach((d, i) => {
         if (!d) return;
         about.push({ st: STATES[i], asOf: d.as_of, built: d.built_from });
+        // Race pages (Virginia so far): gifts between committees and independent expenditures for or against a candidate
+        orgs[STATES[i]] = d.orgs;
+        if (d.gifts) raceStates.add(STATES[i]);
+        for (const [from, to, amt] of d.gifts || []) gifts.push({ st: STATES[i], from, to, amt });
+        for (const [from, to, so, amt, date, vendor, purpose] of d.ies || []) ies.push({ st: STATES[i], from, to, so, amt, date, vendor, purpose });
         for (const [id, name, city, pst, amt, date, purpose] of d.rows) {
           const o = d.orgs[id] || [];
           rows.push({ st: STATES[i], id, org: o[0] || id, kind: o[1] || "outside", side: o[2] || null, name, city, pst, amt, date, purpose });
         }
       });
       for (const r of rows) mk(r.name);   // work out each vendor name's match key now, while loading, so searches are quick
-      return { rows, about, missing: !about.length };
+      return { rows, about, gifts, ies, orgs, raceStates, missing: !about.length };
     });
   }
   return stateCache[cycle];
