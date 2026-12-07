@@ -313,6 +313,9 @@ if (SIGN_IN) {
     <p class="note" id="byStateNote" style="margin:8px 0 0" hidden>The vendors paid most for one state's races, federal <span class="src fec">FEC</span> and state <span class="src state">State</span>.</p>
     <p class="note" id="candNote" style="margin:8px 0 0">Federal candidates <span class="src fec">FEC</span> and state and local candidates in 21 states <span class="src state">State</span>.
       <b>Tip:</b> try just a last name. State campaigns go by committee names like “Friends of Jane Doe.”</p>
+    <p class="note" id="vendorNote" style="margin:8px 0 0" hidden>Any firm or person paid by campaigns and groups <span class="src fec">FEC</span> <span class="src irs">IRS</span> <span class="src npo">990</span> <span class="src state">State</span>.
+      The boxes pick which payers to count.<br><b>Tips:</b> one distinctive word often works best (“Mothership”). Add other spellings with commas: <i>TargetSmart, Target Smart</i>.
+      On the results, untick any look-alike names that aren't the same company.</p>
     <p class="note" id="groupNote" style="margin:8px 0 0" hidden>PACs, super PACs and parties <span class="src fec">FEC</span>, 527 groups <span class="src irs">IRS</span> and nonprofits <span class="src npo">990</span>.</p>
     <!-- Settings most people never need, folded away: which FEC reports to count, and an optional API key -->
     <details class="key" id="advanced">
@@ -408,7 +411,7 @@ const hasOwnKey = () => !!typedKey() || hasShared;
 const placeholders = {
   candidate: "Candidate name, e.g. Sherrod Brown",
   group: "Group name, e.g. Senate Leadership Fund",
-  vendor: "Vendor or person, e.g. Main Street Media (commas for other spellings)",
+  vendor: "Vendor or person, e.g. Main Street Media",
   purpose: "e.g. door knocking, lit drop",
 };
 const mode = () => document.querySelector('input[name=mode]:checked').value;
@@ -422,6 +425,7 @@ function setMode(m) {
   $("q").placeholder = placeholders[m] || "";
   $("candNote").hidden = m !== "candidate";
   $("groupNote").hidden = m !== "group";
+  $("vendorNote").hidden = m !== "vendor";
   document.querySelector("#searchForm button[type=submit]").textContent = bySt ? "Show state" : m === "spenders" ? "Show top spenders" : top ? "Show leaderboard" : m === "dems28" ? "Show list" : "Search";
 }
 // Clicking another tab starts fresh: the old search text and results are cleared (← Back still brings them back)
