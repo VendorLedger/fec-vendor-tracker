@@ -78,6 +78,7 @@ if (SIGN_IN) {
   #userBtn { position: absolute; top: 14px; right: 18px; }
   @media print { #userBtn, #signin { display: none !important; } }
   h1 { font-size: 28px; margin: 0 0 4px; }
+  h1 a.home { color: inherit; text-decoration: none; }
   .sub { color: var(--muted); margin: 0 0 24px; }
   .sources { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; font-size: 14px; }
   .sources > span { white-space: nowrap; }
@@ -255,7 +256,7 @@ if (SIGN_IN) {
 </div>
 <div id="userBtn" title="Your account"></div>
 <main>
-  <h1>Where the Money Goes</h1>
+  <h1><a href="./" class="home" data-newsearch data-home title="Back to the start page">Where the Money Goes</a></h1>
   <p class="sub">See who campaigns and political groups paid, how much, and for what.
     <span class="sources">
       <span><span class="src fec">FEC</span> federal races</span>
@@ -349,7 +350,7 @@ if (SIGN_IN) {
   </div>
 
   <div id="results"></div>
-  <button type="button" id="toTop" class="no-print" data-newsearch hidden title="Clear this search and go back to the search box">↑ New search</button>
+  <button type="button" id="toTop" class="no-print" data-newsearch data-home hidden title="Back to the start page">⌂ Home</button>
   <!-- About the data: what each source covers and what's left out. "About the data →" at the top opens it. -->
   <details id="about" class="about no-print"><summary><b>About the data</b></summary>
     <p>Where the Money Goes brings together public records of what political campaigns and groups paid to vendors, consultants and staff:</p>
@@ -3398,7 +3399,9 @@ new MutationObserver(() => { clearTimeout(guideTimer); guideTimer = setTimeout(u
 // ---------- New search: back to an empty search box ----------
 document.addEventListener("click", e => {
   if (!e.target.closest("[data-newsearch]")) return;
-  if (mode() === "top" || mode() === "spenders" || mode() === "dems28") setMode("candidate");
+  e.preventDefault();   // the title is a link to the start page; this does the same without reloading
+  // Home (the title, or the floating button): all the way back to the start page, with the example questions
+  if (e.target.closest("[data-home]") || mode() === "top" || mode() === "spenders" || mode() === "dems28") setMode("candidate");
   $("q").value = ""; $("picks").innerHTML = ""; $("results").innerHTML = ""; pickTopic(null);
   try { if (location.search) history.pushState({ n: pageNo() + 1 }, "", location.pathname); } catch (err) { /* opened as a file */ }
   window.scrollTo({ top: 0, behavior: "smooth" });
