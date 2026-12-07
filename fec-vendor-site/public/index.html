@@ -2026,7 +2026,7 @@ function printSummary() {
       if (keep) el.classList.add("sum-keep");
       // Everything else in a left-out section (e.g. its "None reported" line), but never totals or a part with its own headings
       else for (let x = el.nextElementSibling; x && !/^H[34]$/.test(x.tagName); x = x.nextElementSibling) {
-        if (!x.classList.contains("totals") && !x.querySelector("h3, h4, .totals")) x.classList.add("sum-cut");
+        if (!x.classList.contains("totals") && !x.classList.contains("race") && !x.querySelector("h3, h4, .totals, .race")) x.classList.add("sum-cut");
       }
       continue;
     }
@@ -2945,7 +2945,7 @@ async function showTop(opts = {}) {
   if (!pre?.s) min = 100000;
   const cacheKey = `${cycle}|${min}|${useNotices(cycle)}`;
   // Switching Purpose topics: the old results stay (dimmed) until the new ones are ready, so the page doesn't jump
-  const updating = !!((opts.match || opts.state) && $("results").querySelector(".card .totals"));
+  const updating = !!((opts.match || opts.state) && $("results").querySelector(".card .totals, .card .race"));
   if (updating) {
     $("results").classList.add("updating");
     $("results").insertAdjacentHTML("beforeend", `<div hidden><p id="topStatus"></p><div id="topBar"></div></div>`);
@@ -3409,13 +3409,14 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     ${opts.match ? `<p class="msg" style="margin:0 0 4px">${topicNames.length ? `<label class="ptopic no-print">Topic:<select data-ptopic>${opts.topic ? "" : `<option selected disabled>Your own words</option>`}${topicNames.map(n => `<option${n === opts.topic ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label> · ` : ""}Searches for: ${esc(purposeTerms(opts.q).map(t => t.toLowerCase()).join(", "))}</p>` : ""}
     <p class="msg" style="margin:0">${cycle - 1}–${cycle} cycle${data.fecAsOf && (who.camp || who.outside || who.party) ? ` · FEC data through ${esc(data.fecAsOf)}` : ""}</p>`;
   if (!vList.length) { $("results").innerHTML = html + `<p>No payments found.</p></div>`; return; }
-  html += `${showSrc ? `<p class="note">Reported in: ${srcs.map(x => `${srcBadge(x)} <b>${money(srcSum(x))}</b>`).join(" · ")}</p>` : ""}
-    <div class="totals">
-      <div class="total n"><div>Paid to ${vList.length.toLocaleString()} vendors</div><div class="num">${money(grand)}</div></div>
-      <div class="total n"><div>Biggest vendor: ${esc(vList[0].name)}</div><div class="num">${money(vList[0].total)}</div></div>
-      <div class="total n"><div>Committees paying vendors <button type="button" class="link no-print" data-jump="whoPaidH" style="font-size:13px">See which ↓</button></div><div class="num">${gList.length.toLocaleString()}</div></div>
-      <div class="total n"><div>Payments counted</div><div class="num">${payments.reduce((a, p) => a + (p.n ?? 1), 0).toLocaleString()}</div></div>
+  // At a glance, in the same style as the candidate, vendor and group pages: one total, a bar and a tile for each kind of payer
+  const share = v => { const x = 100 * v / grand; return x > 0 && x < 1 ? "under 1" : Math.round(x); };
+  html += `<div class="race">
+      <div class="racetop"><div>Total paid to ${vList.length.toLocaleString()} vendors</div><div class="num">${complete ? "" : "<small>at least</small> "}${money(grand)}</div></div>
+      ${multi ? `<div class="racebar" aria-hidden="true">${grand > 0 ? kinds.map(k => byKind(k) > 0 ? `<span class="k-${k}" style="width:${(100 * byKind(k) / grand).toFixed(2)}%" title="${KIND[k].col}: ${money(byKind(k))}"></span>` : "").join("") : ""}</div>
+      <div class="totals">${kinds.map(k => `<div class="total ${k === "irs" || k === "npo" || k === "state" ? k : "n"}"><div><i class="sw k-${k}"></i>${KIND[k].col}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}</div><div class="num">${money(byKind(k))}</div>${byKind(k) > 0 ? `<div class="share">${share(byKind(k))}% of the total</div>` : ""}</div>`).join("")}</div>` : ""}
     </div>
+    <p class="note">Biggest vendor: <b>${esc(vList[0].name)}</b>, ${money(vList[0].total)} (${share(vList[0].total)}% of the total) · Paid by <b>${gList.length.toLocaleString()}</b> ${gList.length === 1 ? "committee" : "committees"} <button type="button" class="link no-print" data-jump="whoPaidH">See which ↓</button></p>
     ${gList.length ? `<div class="pcallout no-print"><b>${opts.state ? `Top spenders in ${esc(stName)}:` : opts.match ? "Who paid for it the most:" : "Top spenders:"}</b> ${[15, 25, 50, 100].map(n => `<button type="button" class="link" data-gtopn="${n}">Top ${n}</button>`).join(" · ")}</div>` : ""}
     ${complete ? "" : `<p class="err">Partial results: loaded ${loadedN.toLocaleString()} of ${totalN.toLocaleString()} payments. ${hasOwnKey() ? "The FEC limits how many can be looked up at once." : "Add your own API key for the full list."}</p>`}
     <h3>Top vendors</h3>
