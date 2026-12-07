@@ -17,6 +17,7 @@
     "Mail": ["mail", "postcard", "postage"],
     "Email": ["email"],
     "Fundraising": ["fundraising", "fund raising", "fundraiser", "finance consulting", "call time", "donor", "prospecting", "telemarketing", "list rental", "list acquisition"],
+    "List rental & list buying": ["list rental", "list rent", "list acquisition", "list acquistion", "list acqusition", "list purchase", "list buy", "list swap", "list exchange", "list broker", "list brokerage"],
     "Digital fundraising": ["digital fundraising", "online fundraising", "email fundraising"],
     "Polling & research": ["poll", "survey", "focus group", "research"],
     "Data & voter files": ["voter file", "data", "database", "analytics", "modeling", "targeting"],
