@@ -225,6 +225,8 @@ if (SIGN_IN) {
   .signs.none { background: #eef7f1; border-color: #b9dcc6; }
   .signs ul { margin: 6px 0 0; padding-left: 20px; }
   .toolbar { flex-wrap: wrap; justify-content: flex-end; }
+  .citebox { clear: both; margin: 10px 0 4px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: #fafbfd; font-size: 14px; }
+  .citebox p { margin: 4px 0 0; user-select: all; overflow-wrap: anywhere; }
   .toolbar .linkbox { flex-basis: 100%; font-size: 13px; padding: 6px 8px; }
   .print-only { display: none; }
   #toTop { position: fixed; right: 18px; bottom: 18px; z-index: 50; padding: 10px 16px; border-radius: 999px; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
@@ -1835,7 +1837,7 @@ document.addEventListener("click", e => {
 // A Print button for the top of any results page, plus a line that only appears on paper.
 // How many pages deep the person has gone in this app (0 = the page they opened), for the "← Back" button
 const pageNo = () => Number(history.state?.n) || 0;
-const printBar = () => `${pageNo() > 0 ? `<button type="button" class="link backbtn no-print" data-back title="Go back to the page you were on before">← Back</button>` : ""}<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-csv title="Download the tables on this page as a spreadsheet file (CSV)">⬇ Download CSV</button><button class="secondary" data-print-summary title="Print or save a one-page summary: totals and the top 10 of each main list. To print the whole page, use your browser's Print (⌘P or Ctrl+P).">🖨 Print summary</button></div>`;
+const printBar = () => `${pageNo() > 0 ? `<button type="button" class="link backbtn no-print" data-back title="Go back to the page you were on before">← Back</button>` : ""}<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-cite title="Copy a ready-made citation for this page: title, cycle, data source, date and link">📝 Cite this</button><button class="secondary" data-csv title="Download the tables on this page as a spreadsheet file (CSV)">⬇ Download CSV</button><button class="secondary" data-print-summary title="Print or save a one-page summary: totals and the top 10 of each main list. To print the whole page, use your browser's Print (⌘P or Ctrl+P).">🖨 Print summary</button></div>`;
 // The line printed under the title: when it was printed and where the numbers come from (FEC only unless a list of sources is given)
 const SOURCE_TEXT = {
   fec: "Federal Election Commission campaign finance reports (api.open.fec.gov)",
@@ -3458,6 +3460,34 @@ const showExamples = () => { $("examples").hidden = ["top", "spenders", "bystate
 $("tabs").addEventListener("change", showExamples);
 for (const id of ["results", "picks"]) new MutationObserver(showExamples).observe($(id), { childList: true });
 showExamples();
+
+// ---------- Cite this ----------
+// Builds a citation from what's on the page: its title, the election cycle, the data sources (from the printed source line),
+// how current the FEC data is, today's date and the link. Copies it and shows it under the title.
+const citeText = card => {
+  const title = (card.querySelector("h2")?.textContent || "Search results").trim();
+  const cyc = Number($("cycle").value);
+  const src = (card.querySelector(".print-only")?.textContent || "").replace(/\s+/g, " ").match(/Sources?:\s*(.*?)\.?$/)?.[1];
+  const asOf = card.textContent.match(/FEC data (?:through|as of) ([A-Z][a-z]{2,8}\.? \d{1,2}, \d{4}|\d{4}-\d{2}-\d{2})/)?.[1];
+  const today = new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+  return `Where the Money Goes, “${title},” ${cyc ? `${cyc - 1}–${cyc} election cycle` : ""}${src ? `. Data: ${src}` : ""}${asOf ? `; FEC data through ${asOf}` : ""}. Accessed ${today}. ${location.href}`;
+};
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-cite]");
+  if (!b) return;
+  const card = b.closest(".card") || $("results");
+  const text = citeText(card);
+  let box = card.querySelector(".citebox");
+  if (!box) {
+    box = document.createElement("div");
+    box.className = "citebox no-print";
+    (card.querySelector("h2") || b.parentElement).after(box);
+  }
+  box.innerHTML = `<b>Cite this page</b><p>${esc(text)}</p>`;
+  const done = t => { const old = b.textContent; b.textContent = t; setTimeout(() => b.textContent = old, 2000); };
+  try { await navigator.clipboard.writeText(text); done("✓ Citation copied"); }
+  catch { const r = document.createRange(); r.selectNodeContents(box.querySelector("p")); getSelection().removeAllRanges(); getSelection().addRange(r); done("Copy the citation below"); }
+});
 
 // ---------- Copy link and Download CSV ----------
 document.addEventListener("click", async e => {
