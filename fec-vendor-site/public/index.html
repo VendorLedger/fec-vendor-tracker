@@ -3200,7 +3200,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   let html = `<div class="card">${printBar()}<h2>${opts.match ? `Purpose: ${esc(opts.title)}${oneSide ? ` (${sw.adj} side)` : ""}` : opts.state ? `Top by state: ${esc(stName)}${oneSide ? ` (${sw.adj} side)` : ""}` : `Top vendors${oneSide ? `: ${sw.adj} side` : ""}`}</h2>${printStamp([...new Set(kinds.map(k => KIND[k].src))])}
     ${opts.state ? `<p class="msg" style="margin:0 0 4px"><label class="ptopic no-print">State:<select data-pstate>${ALL_STATES.map(c => `<option value="${c}"${c === opts.state ? " selected" : ""}>${esc(ALL_STATE_NAME[c])}</option>`).join("")}</select></label></p>` : ""}
     ${opts.match ? `<p class="msg" style="margin:0 0 4px">${topicNames.length ? `<label class="ptopic no-print">Topic:<select data-ptopic>${opts.topic ? "" : `<option selected disabled>Your own words</option>`}${topicNames.map(n => `<option${n === opts.topic ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label> · ` : ""}Searches for: ${esc(purposeTerms(opts.q).map(t => t.toLowerCase()).join(", "))}</p>` : ""}
-    <p class="msg" style="margin:0">${cycleLabel(cycle)} · ${esc(listJoin(kinds.map(k => shortName[k])))} · ${min ? `payments of ${money(min)}+` : "all payments"}${fecAsOf}</p>`;
+    <p class="msg" style="margin:0">${cycle - 1}–${cycle} cycle${data.fecAsOf && (who.camp || who.outside || who.party) ? ` · FEC data through ${esc(data.fecAsOf)}` : ""}</p>`;
   if (!vList.length) { $("results").innerHTML = html + `<p>No payments found.</p></div>`; return; }
   html += `${showSrc ? `<p class="note">Reported in: ${srcs.map(x => `${srcBadge(x)} <b>${money(srcSum(x))}</b>`).join(" · ")}</p>` : ""}
     <div class="totals">
@@ -3244,7 +3244,8 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
         <td><small class="msg">${o.sample.support_oppose_indicator === "O" ? "Against" : "For"} ${esc(o.sample.candidate_name || "")}${o.sample.candidate_party ? ` (${esc(o.sample.candidate_party)})` : ""}</small></td>
         <td class="amt">${o.count}</td><td class="amt">${money(o.total)}</td></tr>`).join("")}</table></div>`
       : `<p class="msg">None reported this cycle.</p>`}`}
-    <h3>About these numbers</h3>
+    <h3 id="aboutNums">About these numbers</h3>
+    <p class="note"><b>This view:</b> ${cycleLabel(cycle)} · ${esc(listJoin(kinds.map(k => shortName[k])))} · ${min ? `payments of ${money(min)}+` : "all payments"}${fecAsOf}.</p>
     ${opts.state ? `<p class="note"><b>What counts as spending in ${esc(stName)}:</b> payments by ${esc(stName)}'s House and Senate campaigns and its state and local party committees,
     plus ads and outreach for or against ${esc(stName)}'s House and Senate candidates by outside groups and national parties (their independent expenditures and coordinated spending, and in-kind help such as canvassing paid for a campaign there) <span class="src fec">FEC</span>${who.state ? `,
     and every payment by candidates, parties and PACs in ${esc(stName)}'s state and local races <span class="src state">State</span>` : ""}.
