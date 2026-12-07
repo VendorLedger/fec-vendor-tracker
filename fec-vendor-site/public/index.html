@@ -124,6 +124,7 @@ if (SIGN_IN) {
   form { display: flex; gap: 8px; flex-wrap: wrap; }
   input, select, button { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); }
   input[type=text] { flex: 1 1 240px; }
+  .qlabel { flex: 0 0 auto; align-self: center; font-weight: 700; color: var(--accent); white-space: nowrap; }
   button { background: var(--accent); color: #fff; border-color: var(--accent); cursor: pointer; }
   button.secondary { background: #fff; color: var(--accent); }
   button[data-tvw] { padding: 3px 10px; font-size: 13px; white-space: nowrap; border-radius: 6px; }   /* Top vendors' "Who paid them" */
@@ -316,6 +317,7 @@ if (SIGN_IN) {
       <span class="plbl" style="margin:14px 0 0">Or type your own words, separated by commas</span>
     </div>
     <form id="searchForm" role="search" autocomplete="off">
+      <label for="q" id="qLabel" class="qlabel">Candidate:</label>
       <input type="text" id="q" required autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
       <span id="who" class="who" hidden>
         <label><input type="checkbox" id="whoCamp" checked> Campaigns</label>
@@ -448,6 +450,7 @@ function setMode(m) {
   $("purposeNote").hidden = !pur;
   if (pur) loadPurposeGroups();
   $("q").placeholder = placeholders[m] || "";
+  $("qLabel").hidden = noQ; $("qLabel").textContent = { candidate: "Candidate:", group: "Group:", vendor: "Vendor or person:", purpose: "Purpose words:" }[m] || "";
   $("candNote").hidden = m !== "candidate";
   $("groupNote").hidden = m !== "group";
   $("vendorNote").hidden = m !== "vendor";
@@ -462,6 +465,18 @@ $("tabs").addEventListener("change", () => {
   if (mode() === "dems28") showDems28();
 });
 setMode("candidate");
+// "Looking for a group?" links: switch the search type, keep what was typed and search again
+function switchSearch(m) {
+  setMode(m);
+  $("picks").innerHTML = ""; $("results").innerHTML = ""; pickTopic(null);
+  if ($("q").value.trim()) $("searchForm").requestSubmit();
+  else $("q").focus();
+}
+// "Looking for a group?": shown when a candidate search looks like a group's name, or finds nothing (and the other way round)
+const GROUPISH = /\b(PAC|SUPER ?PAC|ACTION|FUND|COMMITTEE|PARTY|VICTORY|MAJORITY|PROJECT|NETWORK|COALITION|ALLIANCE|ASSOCIATION|UNION|COUNCIL|FOUNDATION|INSTITUTE|LEAGUE|VOTERS|AMERICANS|FEDERATION|CAUCUS|INC|LLC|ORG)\b|\.ORG|\bFOR (AMERICA|OUR|A)\b/i;
+const switchHint = (q, to) => `<p class="hint no-print">${to === "group" ? "Looking for a group?" : "Looking for a candidate?"}
+  <button type="button" class="link" data-switch="${to}">See ${to === "group" ? "groups" : "candidates"} named “${esc(q)}” →</button></p>`;
+document.addEventListener("click", e => { const b = e.target.closest("[data-switch]"); if (b) switchSearch(b.dataset.switch); });
 
 // ---------- Talking to the FEC ----------
 async function fec(path, params) {
@@ -729,13 +744,15 @@ $("searchForm").addEventListener("submit", async e => {
       let list = [], fecErr = null;
       try { list = (await fec("/names/candidates/", { q })).results.slice(0, 8); } catch (err) { fecErr = err; }
       if (token !== candSearchNo) return;   // a newer search started
-      $("picks").innerHTML = (list.length ? `<p class="pickhead">Federal candidates ${srcBadge("fec")}:</p>` + list.map(c =>
+      const hintFirst = GROUPISH.test(q);
+      $("picks").innerHTML = (hintFirst ? switchHint(q, "group") : "") + (list.length ? `<p class="pickhead">Federal candidates ${srcBadge("fec")}:</p>` + list.map(c =>
         `<button class="pick" data-cand="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)} <small>· ${esc(officeName[c.office_sought] || c.office_sought)}${c.state ? " · " + esc(c.state) : ""}</small></button>`).join("")
         : `<p class="msg" style="margin:12px 0 0">${fecErr ? "The FEC didn't answer, so federal candidates can't be shown right now." : "No federal candidates found."}</p>`)
         + `<div id="stpicks"><p class="msg">Looking in state races…</p></div>`;
       const st = await stP;
       if (token !== candSearchNo || !$("stpicks")) return;
       $("stpicks").innerHTML = statePicks(st, q, cycle);
+      if (!hintFirst && !list.length && !fecErr && !(st || []).length) $("picks").insertAdjacentHTML("afterbegin", switchHint(q, "group"));
     } else {
       // FEC committees, plus 527 groups that report to the IRS (from the app's own 527 file, loaded at the same time)
       const token = ++candSearchNo, cycle = $("cycle").value;
@@ -755,7 +772,10 @@ $("searchForm").addEventListener("submit", async e => {
       if (token !== candSearchNo || !$("npopicks")) return;
       $("npopicks").innerHTML = npoPicks(npo, q, list.length > 0 || (irs || []).length > 0);
       // Found nowhere: explain the usual reasons, since many groups don't report to the FEC or the IRS as political groups
-      if (!list.length && !fecErr && !(irs || []).length && Array.isArray(npo) && !npo.length) $("npopicks").innerHTML += notFoundHelp(q);
+      if (!list.length && !fecErr && !(irs || []).length && Array.isArray(npo) && !npo.length) {
+        $("npopicks").innerHTML += notFoundHelp(q);
+        $("picks").insertAdjacentHTML("afterbegin", switchHint(q, "candidate"));
+      }
     }
   } catch (err) { showError($("picks"), err); }
 });
@@ -765,16 +785,21 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-cand],[data-group],[data-vendor],[data-stcand],[data-irsgroup],[data-npo]");
   if (!b) return;
   if (b.dataset.vcycle) { setIf("cycle", b.dataset.vcycle); updateSourceSummary(); }   // examples and "did you mean" links can pick the cycle
-  // A name picked from the list of matches: go to its results. Any other link: back to the top.
-  if (b.classList.contains("pick") && b.closest("#picks")) requestAnimationFrame(() => $("results").scrollIntoView({ behavior: "smooth", block: "start" }));
-  else window.scrollTo({ top: 0, behavior: "smooth" });
+  // A name picked from the list of matches: go to its results once they've loaded (the list is cleared, so the page
+  // gets shorter while loading). Any other link: back to the top.
+  const fromList = b.classList.contains("pick") && b.closest("#picks");
+  if (!fromList) window.scrollTo({ top: 0, behavior: "smooth" });
+  const shown = openPicked(b);
+  if (fromList) { requestAnimationFrame(() => $("results").scrollIntoView({ block: "start" })); Promise.resolve(shown).finally(() => $("results").scrollIntoView({ block: "start" })); }
+});
+function openPicked(b) {
   if (b.dataset.npo) { setMode("group"); $("q").value = b.dataset.name; return showNonprofit(b.dataset.npo, b.dataset.name); }
   if (b.dataset.irsgroup) { setMode("group"); $("q").value = b.dataset.name; return showIrsGroup(b.dataset.irsgroup, b.dataset.name); }
   if (b.dataset.stcand) { const [st, ...rest] = b.dataset.stcand.split("|"); return showStateCandidate(st, rest.join("|"), b.dataset.name); }
   if (b.dataset.cand) return showCandidate(b.dataset.cand, b.dataset.name);
   if (b.dataset.group) { setMode("group"); $("q").value = b.dataset.name; return showGroup(b.dataset.group, b.dataset.name); }
   if (b.dataset.vendor) { setMode("vendor"); $("q").value = b.dataset.vendor; $("picks").innerHTML = ""; return showVendor(b.dataset.vendor); }
-});
+}
 
 const cycleLabel = c => `${c - 1}–${c} election cycle · FEC outside groups' ad spending from ${useNotices(c) ? "24- and 48-hour reports" : "regular reports"}`;
 const loading = what => $("results").innerHTML = `<div class="card"><p class="msg">Loading ${esc(what)}…</p></div>`;
