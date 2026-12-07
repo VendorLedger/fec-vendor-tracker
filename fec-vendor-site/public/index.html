@@ -267,7 +267,7 @@ if (SIGN_IN) {
       </div>
       <div class="tabrow" role="group" aria-labelledby="browseLbl"><b class="tablbl" id="browseLbl">Or browse:</b>
         <label><input type="radio" name="mode" value="top"><span><i class="ico" aria-hidden="true">★</i>Top vendors</span></label>
-        <label><input type="radio" name="mode" value="spenders"><span>Top spenders</span></label>
+        <label><input type="radio" name="mode" value="spenders"><span><i class="ico" aria-hidden="true">★</i>Top spenders</span></label>
         <label><input type="radio" name="mode" value="bystate"><span>Top by state</span></label>
         <label><input type="radio" name="mode" value="dems28"><span>2028 Presidential: Democrats</span></label>
       </div>
@@ -3134,8 +3134,8 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     <h3 id="whoPaidH">${opts.state ? `Top spenders in ${esc(stName)}` : opts.match ? "Who paid for it the most" : `Top spenders${oneSide ? `: ${sw.adj} side` : ""}`}</h3>
     ${opts.match ? "" : `<p class="note">Candidates' campaigns, party committees and groups, ranked by what each paid vendors${opts.state ? ` for races in ${esc(stName)}` : ""}. Money a committee gave to other committees or candidates isn't counted here, so each dollar is counted once, when it's spent.${who.state && !opts.state ? " State committees are marked with their state." : ""}</p>`}
     <p class="note no-print">Show: ${[15, 25, 50, 100].map(n => `<button type="button" class="link topn" data-gtopn="${n}" aria-pressed="${n === 15}">Top ${n}</button>`).join(" · ")}</p>
-    <div class="scroll"><table><tr><th></th><th>Committee</th><th class="amt">Vendors</th><th class="amt">Paid to vendors</th></tr>
-    ${gList.slice(0, 100).map((g, i) => `<tr class="gprow" data-rank="${i + 1}"${i >= 15 ? " hidden" : ""}><td class="rank">${i + 1}</td><td>${payerLink(g.id, g.name, showSrc)}${multi ? `<br><small class="msg">${KIND[g.kind].one}</small>` : ""}</td><td class="amt">${g.vendors.size}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
+    <div class="scroll"><table><tr><th></th><th>Committee</th><th class="amt">Paid to vendors</th></tr>
+    ${gList.slice(0, 100).map((g, i) => `<tr class="gprow" data-rank="${i + 1}"${i >= 15 ? " hidden" : ""}><td class="rank">${i + 1}</td><td>${payerLink(g.id, g.name, showSrc)}${multi ? `<br><small class="msg">${KIND[g.kind].one}</small>` : ""}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
     </table></div>
     ${!who.outside || filtered ? "" : `<h3>Organizations messaging their members${oneSide ? ` for ${sw.pl}` : ""}</h3>
     <p class="note">Communication costs: what corporations, unions and membership groups spent messaging their own members or employees
