@@ -1998,7 +1998,7 @@ async function showVendor(q) {
 
     // Draws the results. It runs again whenever a spelling is ticked or unticked, without searching again.
     const excluded = new Set();
-    let spellingsOpen = false, hint = "";
+    let spellingsOpen = false, hint = "", hist = null;
     const render = () => {
       const { ie, other, sf, fake, pay, irsLeftOut, irsDup, npoCut, staffMatch, stPay, stDup } = cur;
       const kinds = ["camp", "outside", "party", "irs", "npo", "state"].filter(k => who[k]);
@@ -2040,6 +2040,7 @@ async function showVendor(q) {
         ]) + `<div class="totals">`);
       }
       // Every spelling of the name that turned up, so look-alike vendors that don't belong are easy to spot
+      html += historyHtml(hist, [...new Set(active.map(p => p.name))], cycle);
       const spelled = sumBy(pay, p => p.name, p => p.amt, p => p.r?._n ?? 1);
       const offSum = pay.filter(p => excluded.has(p.name)).reduce((a, p) => a + (p.amt || 0), 0);
       html += `<h3>Spellings found</h3><p class="note">Untick any spelling that's a different company or person. Everything on this page, including the totals above, counts only the ticked spellings.</p>
@@ -2108,6 +2109,7 @@ async function showVendor(q) {
       redraw() { spellingsOpen = !!document.querySelector("[data-spelling]")?.closest(".limited")?.classList.contains("expanded"); const y = window.scrollY; render(); window.scrollTo(0, y); },
     };
     render();
+    getVendorHistory().then(h => { hist = h; if (h && document.querySelector(`[data-vsearch="${searchNo}"]`)) vendorView.redraw(); });
     if (fecPending()) {
       await fecP;
       if (!document.querySelector(`[data-vsearch="${searchNo}"]`)) return;   // a newer search or another page replaced this one
@@ -2127,6 +2129,41 @@ async function showVendor(q) {
       }
     }
   } catch (err) { showError($("results"), err); }
+}
+
+// ---------- Over the years (vendor page) ----------
+// Each vendor's totals in every cycle, from the ready-made Top vendors lists (built by tools/build_vendor_history.py,
+// after build_top_board.py). Grouped by the same loose name key used for spellings (vendorMatchKey).
+let vendorHistoryP = null;
+const getVendorHistory = () => vendorHistoryP || (vendorHistoryP = loadGz("irs-data/vendor_history.json.gz").catch(() => null));
+function historyHtml(hist, names, cycle) {
+  if (!hist?.v || !hist.cycles?.length) return "";
+  const keys = [...new Set(names.map(mk).filter(Boolean))];
+  const by = new Map();
+  for (const k of keys) for (const [cy, total, rank, n, client, dem, rep, nm] of hist.v[k] || []) {
+    const e = by.get(cy) || { cy, total: 0, rank: Infinity, n: 0, client: "", best: 0, dem: 0, rep: 0, names: new Set() };
+    e.total += total; e.n += n; e.dem += dem; e.rep += rep; e.rank = Math.min(e.rank, rank);
+    if (total > e.best) { e.best = total; e.client = client; }
+    for (const x of nm || []) e.names.add(x);
+    by.set(cy, e);
+  }
+  const span = `${hist.cycles[0] - 1}–${hist.cycles[hist.cycles.length - 1]}`;
+  if (!by.size) return `<h3>Over the years</h3><p class="note">Not among the 25,000 biggest vendors in any cycle from ${span}, so there's no history to show.</p>`;
+  const rows = hist.cycles.map(cy => by.get(cy) || { cy, total: 0, n: 0, dem: 0, rep: 0 });
+  const max = Math.max(...rows.map(r => r.total), 1);
+  const all = rows.reduce((a, r) => a + r.total, 0), dem = rows.reduce((a, r) => a + r.dem, 0), rep = rows.reduce((a, r) => a + r.rep, 0);
+  const pct = x => `${Math.round(x / all * 100)}%`;
+  const listed = [...new Set(rows.flatMap(r => r.names ? [...r.names] : []))];
+  return `<h3>Over the years</h3>
+    <p class="note">Each cycle from ${span}, counted the same way as Top vendors (every source, with transfers, refunds and the like left out). Rank is among all vendors that cycle. A dash means the vendor wasn't among that cycle's 25,000 biggest.</p>
+    <div class="scroll"><table><tr><th>Cycle</th><th class="amt">Received</th><th class="amt">Rank</th><th class="amt">Payments</th><th>Biggest client</th></tr>
+    ${rows.map(r => `<tr${r.cy === Number(cycle) ? ` style="background:var(--accent-bg)"` : ""}><td>${r.cy - 1}–${r.cy}</td>
+      <td class="amt">${r.total ? money(r.total) : "–"}${r.total ? `<div class="bar" style="width:${Math.max(2, Math.round(r.total / max * 100))}%;margin-left:auto"></div>` : ""}</td>
+      <td class="amt">${r.total ? `#${r.rank.toLocaleString()}` : "–"}</td><td class="amt">${r.n ? r.n.toLocaleString() : "–"}</td><td><small>${esc(r.client || "")}</small></td></tr>`).join("")}
+    </table></div>
+    <p class="note">Across these cycles: <b>${money(all)}</b>, ${pct(dem)} of it from Democratic-side payers and ${pct(rep)} from Republican-side payers (the rest from payers with no side, such as ballot measure committees and most nonprofits).
+      ${listed.length > 1 ? `Listed in Top vendors as ${listJoin(listed.map(n => `“${esc(n)}”`))}.` : ""}
+      ${by.has(Number(cycle)) ? `The ${cycle - 1}–${cycle} line can differ from the totals above, which are looked up fresh and count only the spellings ticked below.` : ""}</p>`;
 }
 
 // "Did you mean": when a vendor search finds little in FEC reports, look for names that were paid more.
