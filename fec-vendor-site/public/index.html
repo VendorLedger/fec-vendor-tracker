@@ -2301,13 +2301,16 @@ async function showVendor(q) {
       }
       // Every spelling of the name that turned up, so look-alike vendors that don't belong are easy to spot
       const spelled = sumBy(pay, p => p.name, p => p.amt, p => p.r?._n ?? 1);
+      // 990 staff pay from related groups: shown under each total, but not added (same as the nonprofit tile above)
+      const relNote = list => { const r = list.filter(p => p.staff && p.rel > 0).reduce((a, p) => a + p.rel, 0);
+        return r > 0 ? `<br><small class="msg">+ ${money(r)} paid by related groups (not added)</small>` : ""; };
       const offSum = pay.filter(p => excluded.has(p.name)).reduce((a, p) => a + (p.amt || 0), 0);
       html += `<h3>Spellings found</h3><p class="note">Untick any spelling that's a different company or person. Everything on this page, including the totals above, counts only the ticked spellings.</p>
         ${spelled.length > 1 ? `<p class="no-print" style="margin:6px 0"><button type="button" class="secondary showall" data-spellall="1">Tick all</button> <button type="button" class="secondary showall" data-spellall="0">Untick all</button></p>` : ""}
         ${excluded.size ? `<p class="note"><b>${excluded.size} spelling${excluded.size === 1 ? "" : "s"} not counted</b> (${money(offSum)}).</p>` : ""}
         <div class="limited${spellingsOpen ? " expanded" : ""}"><div class="scroll"><table><tr><th>Count it?</th><th>Name as filed</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
         ${limitRows(spelled.map(n => `<tr${excluded.has(n.key) ? ' style="opacity:.5"' : ""}><td><input type="checkbox" data-spelling="${esc(n.key)}"${excluded.has(n.key) ? "" : " checked"} aria-label="Count payments to ${esc(n.key)}">${excluded.has(n.key) ? `<span class="print-only">Not counted</span>` : ""}</td>
-          <td>${esc(n.key)}${showSrc ? " " + [...new Set(pay.filter(p => p.name === n.key).map(p => p.src))].map(srcBadge).join(" ") : ""}</td><td class="amt">${n.count}</td><td class="amt">${money(n.total)}</td></tr>`), 20)}
+          <td>${esc(n.key)}${showSrc ? " " + [...new Set(pay.filter(p => p.name === n.key).map(p => p.src))].map(srcBadge).join(" ") : ""}</td><td class="amt">${n.count}</td><td class="amt">${money(n.total)}${relNote(pay.filter(p => p.name === n.key))}</td></tr>`), 20)}
         </table></div>${spellingsOpen ? "" : showAllBtn(spelled.length, 20, "spellings")}</div>`;
       if (!active.length) {
         $("results").innerHTML = html + `<p>No spellings are ticked, so nothing is counted. Tick at least one above.</p></div>`;
@@ -2333,7 +2336,7 @@ async function showVendor(q) {
       };
       html += `<h3>Who paid them</h3><div class="limited"><div class="scroll"><table><tr><th>Campaign, group or party</th><th>Kind</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
         ${limitRows(payers.map(g => `<tr><td>${payerLink(g.key, g.sample.gname || g.key, showSrc)}${partyTag(g.sample.party)}</td>
-          <td><small class="msg">${kindLabel(g.sample.kind, showSrc)}</small></td><td>${purposeCell(g.key)}</td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 30)}
+          <td><small class="msg">${kindLabel(g.sample.kind, showSrc)}</small></td><td>${purposeCell(g.key)}</td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}${relNote(active.filter(p => p.gid === g.key))}</td></tr>`), 30)}
         </table></div>${showAllBtn(payers.length, 30, "payers")}</div>`;
       html += vendorLookup(active);
       html += `<h3>Individual payments</h3>
