@@ -81,7 +81,11 @@ if (SIGN_IN) {
   .sub { color: var(--muted); margin: 0 0 24px; }
   .sources { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; font-size: 14px; }
   .sources > span { white-space: nowrap; }
-  .sources > span.wrap { white-space: normal; }   /* the long list of states may wrap onto a second line */
+  .sources > span.wrap { white-space: normal; }
+  .stlist abbr { text-decoration: none; cursor: help; letter-spacing: .02em; }
+  .about { margin: 18px 0 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
+  .about summary { cursor: pointer; }
+  .about ul { padding-left: 18px; } .about li { margin: 6px 0; }   /* the long list of states may wrap onto a second line */
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
   .tabs { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
   /* Two rows: the three searches, then the two ready-made lists, each with a small label */
@@ -250,12 +254,13 @@ if (SIGN_IN) {
 <div id="userBtn" title="Your account"></div>
 <main>
   <h1>Where the Money Goes</h1>
-  <p class="sub">One place to search political spending, federal and non-federal. Look up any candidate, group or vendor to see which consultants, firms and staff got paid, and how much, across FEC reports, IRS filings and 21 states’ campaign finance records.
-    <span class="sources">Results are marked by source:
-      <span><span class="src fec">FEC</span> federal campaign finance reports</span>
-      <span><span class="src irs">IRS</span> reports from 527 political groups</span>
-      <span><span class="src npo">990</span> nonprofit tax returns</span>
-      <span class="wrap"><span class="src state">State</span> state campaign finance reports (Alaska, Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Maine, Massachusetts, Michigan, Minnesota, Nevada, New Mexico, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin)</span></span></p>
+  <p class="sub">See who campaigns and political groups paid, how much, and for what.
+    <span class="sources">
+      <span><span class="src fec">FEC</span> federal races</span>
+      <span><span class="src irs">IRS</span> 527 political groups</span>
+      <span><span class="src npo">990</span> nonprofits</span>
+      <span class="wrap"><span class="src state">State</span> <span class="stlist"><abbr title="Alaska">AK</abbr> <abbr title="Arizona">AZ</abbr> <abbr title="California">CA</abbr> <abbr title="Colorado">CO</abbr> <abbr title="Georgia (from January 2024)">GA</abbr> <abbr title="Illinois">IL</abbr> <abbr title="Indiana">IN</abbr> <abbr title="Iowa">IA</abbr> <abbr title="Maine">ME</abbr> <abbr title="Massachusetts">MA</abbr> <abbr title="Michigan">MI</abbr> <abbr title="Minnesota">MN</abbr> <abbr title="Nevada">NV</abbr> <abbr title="New Mexico">NM</abbr> <abbr title="North Carolina">NC</abbr> <abbr title="Ohio">OH</abbr> <abbr title="Pennsylvania">PA</abbr> <abbr title="Texas">TX</abbr> <abbr title="Virginia">VA</abbr> <abbr title="Washington">WA</abbr> <abbr title="Wisconsin">WI</abbr></span></span>
+      <span><a href="#about" data-about>About the data →</a></span></span></p>
 
   <div class="card">
     <div class="tabs" id="tabs">
@@ -339,11 +344,30 @@ if (SIGN_IN) {
 
   <div id="results"></div>
   <button type="button" id="toTop" class="no-print" data-newsearch hidden title="Clear this search and go back to the search box">↑ New search</button>
+  <!-- About the data: what each source covers and what's left out. "About the data →" at the top opens it. -->
+  <details id="about" class="about no-print"><summary><b>About the data</b></summary>
+    <p>Where the Money Goes brings together public records of what political campaigns and groups paid to vendors, consultants and staff:</p>
+    <ul>
+      <li><span class="src fec">FEC</span> <b>Federal Election Commission:</b> payments by candidates' campaigns, party committees, PACs and super PACs in federal races, 2009–2010 cycle onward.</li>
+      <li><span class="src irs">IRS</span> <b>IRS Form 8872:</b> payments by 527 political groups that report to the IRS instead of the FEC, such as the governors' associations. 2019–2020 cycle onward.</li>
+      <li><span class="src npo">990</span> <b>IRS Form 990:</b> nonprofits' top-paid contractors and staff pay, as yearly totals. Nonprofit search uses ProPublica's Nonprofit Explorer.</li>
+      <li><span class="src state">State</span> <b>State campaign finance offices</b> in Alaska, Arizona, California, Colorado, Georgia, Illinois, Indiana, Iowa, Maine, Massachusetts, Michigan, Minnesota, Nevada, New Mexico, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin, for the 2023–2024 and 2025–2026 cycles. Georgia's data starts January 2024.</li>
+    </ul>
+    <p>Left out everywhere: transfers between committees, loan repayments, refunds to donors, and the donations ActBlue and WinRed pass along. Each page of results ends with notes on exactly what it counts.</p>
+    <p>Records can be late, amended or mislabeled. Payments link to the filing they came from, so check the original before you publish.</p>
+  </details>
   <p class="note beta"><b>Beta.</b> This site pulls public records from the FEC, the IRS and state election offices, and some totals are based only on the largest payments.
     Records can be late, amended or mislabeled, and our matching of vendor names isn't perfect. Check the original filings before you publish or rely on anything here.</p>
 </main>
 
 <script>
+// "About the data →" at the top opens the About the data section at the bottom
+document.addEventListener("click", e => {
+  if (!e.target.closest("[data-about]")) return;
+  e.preventDefault();
+  const a = document.getElementById("about");
+  a.open = true; a.scrollIntoView({ behavior: "smooth", block: "start" });
+});
 const API = "https://api.open.fec.gov/v1";
 const $ = id => document.getElementById(id);
 const money = n => (n < 0 ? "−$" : "$") + Math.abs(Math.round(n || 0)).toLocaleString("en-US");
