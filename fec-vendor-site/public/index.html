@@ -2397,13 +2397,13 @@ async function showVendor(q) {
         ${active.length > 75 ? `The screen shows the 75 largest payments until you click "Show all"; printing always includes all ${active.length.toLocaleString()}. ` : ""}
         Left out: transfers between committees, loan repayments, refunds to donors, investment losses, payments between a committee's own accounts, and the donations ActBlue and WinRed pass along (their own staff and vendor costs are included)${fake ? `, plus ${fake} report${fake === 1 ? "" : "s"} from filers with no FEC registration record` : ""}.
         Negative amounts are refunds or corrections.</p>
-        ${who.irs ? irsNote(irsInfo, `For this search: ${active.filter(p => p.src === "irs").length.toLocaleString()} IRS payment${active.filter(p => p.src === "irs").length === 1 ? "" : "s"} counted${irsLeftOut.length ? `, ${irsLeftOut.length} left out as gifts, transfers or refunds` : ""}${irsDup.length ? `, and <b>${irsDup.length} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days), so they aren't counted twice` : ", and none looked like copies of FEC payments"}. The IRS side matches any name containing your search, so check the spellings list.`) : ""}
+        ${who.irs ? irsNote(irsInfo, `For this search: ${active.filter(p => p.src === "irs").length.toLocaleString()} IRS payment${active.filter(p => p.src === "irs").length === 1 ? "" : "s"} counted${irsLeftOut.length ? `, ${irsLeftOut.length} left out as gifts, transfers or refunds` : ""}${irsDup.length ? `, and <b>${irsDup.length} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days, from groups with similar names or several such matches), so they aren't counted twice` : ", and none looked like copies of FEC payments"}. The IRS side matches any name containing your search, so check the spellings list.`) : ""}
         ${who.npo ? `<p class="note">${srcBadge("npo")} <b>Staff pay (Form 990):</b> nonprofits list their officers, directors and key employees, plus their five highest-paid employees over $100,000, with title, hours and yearly pay.
           The amount shown is what <i>this</i> group paid the person that year. Pay from related groups (for example a sister charity or PAC) and other compensation such as benefits are listed in the description but not added to the totals.
           Some people are listed with $0 from the group itself and their pay coming from related organizations (for example ActBlue Civics' CEO, who is paid through other ActBlue entities). That related pay is shown but not added, because it often already appears in FEC reports. Some of it can come from related groups that don't report to the FEC, so a person's full pay may be higher than the total.
           Staff pay covers all advocacy groups, unions and trade groups, even those that reported no political activity. Names are matched in any word order. ${staffMatch.length ? `${staffMatch.length} staff pay record${staffMatch.length === 1 ? "" : "s"} found.` : "No staff pay records matched."}
           Staff pay is never included in the Top vendors leaderboard.</p>` : ""}
-        ${who.state ? stateNote(stInfo, cycle, `For this search: ${stPay.length.toLocaleString()} state payment${stPay.length === 1 ? "" : "s"} counted${stDup.length ? `, and <b>${stDup.length} left out as copies</b> of FEC or IRS payments (same vendor, same amount, within 3 days)` : ""}. The state side matches any name containing your search, so check the spellings list.`) : ""}
+        ${who.state ? stateNote(stInfo, cycle, `For this search: ${stPay.length.toLocaleString()} state payment${stPay.length === 1 ? "" : "s"} counted${stDup.length ? `, and <b>${stDup.length} left out as copies</b> of FEC or IRS payments (same vendor, same amount, within 3 days, from groups with similar names or several such matches)` : ""}. The state side matches any name containing your search, so check the spellings list.`) : ""}
         ${who.npo ? npoNote(npoInfo, `${npoCut > 0 ? `${money(npoCut)} was subtracted from 990 figures because the same group already reported paying this vendor to the FEC.` : ""}`) : ""}`;
       $("results").innerHTML = html + `</div>`;
     };
@@ -2484,7 +2484,24 @@ const vendorKey = n => String(n || "").toUpperCase().replace(/[.,'"&()]/g, " ")
   .replace(/\s+/g, " ").trim();
 // Looser key for deciding whether two names are the same vendor: also ignores spaces and generic words,
 // so "TARGET SMART COMMUNICATIONS LLC", "TargetSmart Communication" and "TARGETSMART" all match.
-const vendorMatchKey = n => vendorKey(n).replace(/\b(COMMUNICATIONS?|GROUP|SERVICES?)\b/g, " ").replace(/[^A-Z0-9]/g, "") || vendorKey(n).replace(/[^A-Z0-9]/g, "");
+// Short and long forms of the same business's name, checked by hand ("SKDK" and "SKDKnickerbocker", "Four Lions" and
+// "Four Lions Media"). Left side: the looser key of a spelling seen in the data; right side: the key it counts under.
+const VENDOR_SAME = {
+  SKDK: "SKDKNICKERBOCKER", SKDKNICKERBOCKERS: "SKDKNICKERBOCKER", SKDKINCKERBOCKERS: "SKDKNICKERBOCKER", SKDKKNICKERBOCKER: "SKDKNICKERBOCKER",
+  SCREENSTRATEGIES: "SCREENSTRATEGIESMEDIA", FOURLIONS: "FOURLIONSMEDIA", RIGHTAIM: "RIGHTAIMMEDIA", BLUEVELOCITY: "BLUEVELOCITYCONSULTING",
+  WAVELENGTH: "WAVELENGTHSTRATEGY", REDHORSE: "REDHORSESTRATEGIES", CHECKMATE: "CHECKMATESTRATEGIES", PARKTOWNE: "PARKTOWNEASSOCIATES",
+  ADEO: "ADEOADVOCACY", HIGHGROUNDCON: "HIGHGROUNDCONSULTING", MIDDLESEATCONSULTANT: "MIDDLESEAT", BERLINROSENSTRAGTEGIES: "BERLINROSEN",
+  FRONTLINESTRATEGIESINCLUDE: "FRONTLINESTRATEGIES", DATATARGETINGRESEARCH: "DATATARGETING", SAGEMEDIA: "SAGEMEDIAPLANNINGPLACEMENT",
+  VISIONMEDIA: "VISIONMEDIAMARKETING", VISIONMEDIAMARKETINGDBADIRECT: "VISIONMEDIAMARKETING", BARTHOLOMEWANDSTRATEGIE: "BARTHOLOMEW",
+  SILVERSTRATEGIESAND: "SILVERSTRATEGIES", CORNERSTONESOLUTIONSFLORIDA: "CORNERSTONESOLUTIONS", ELECTIONCONNECTIONS: "ELECTIONCONNECTIONSCOM",
+  PATHFINDERS: "PATHFINDER", EXECUTIVESTARSVCS: "EXECUTIVESTAR", EXECUTIVESTARSERVICESINC: "EXECUTIVESTAR", EXECUTIVESTARSVCSINC: "EXECUTIVESTAR",
+  ANEDOTCOM: "ANEDOT", NGPVANEVERYACTION: "NGPVAN", NGPVANSOFTWARE: "NGPVAN", GUSTOPAYROLL: "GUSTO", PAYCHEXOFNEWYORK: "PAYCHEX",
+  TRUIST: "TRUISTBANK", AMERICANEXPRESSCARD: "AMERICANEXPRESS", AMERICANEXPRESSCREDITCARD: "AMERICANEXPRESS",
+  FACEBOOKCOM: "FACEBOOK", FACEBOOKMETA: "FACEBOOK", FACEBOOKADS: "FACEBOOK",
+  UNITEDSTATESPOSTAL: "USPS", UNITEDSTATESPOSTALUSPS: "USPS", USPSCOM: "USPS", USPSCOMPOSTALSTORE: "USPS", USPSBULKMAIL: "USPS",
+  INTERNALREVENUECENTER: "INTERNALREVENUE", INTERNALREVENUEIRS: "INTERNALREVENUE",
+};
+const vendorMatchKey = n => { const k = vendorKey(n).replace(/\b(COMMUNICATIONS?|GROUP|SERVICES?)\b/g, " ").replace(/[^A-Z0-9]/g, "") || vendorKey(n).replace(/[^A-Z0-9]/g, ""); return VENDOR_SAME[k] || k; };
 // The same, remembered for each name. The state files have 1.7 million payments but only about 300,000 different
 // vendor names, so working each name out once makes searching them about ten times faster.
 const matchKeys = new Map();
@@ -2732,20 +2749,48 @@ const irsSelf = p => isSelfPayment({ recipient_name: p.name, committee: { name: 
 // Lines like "Aggregate Below Threshold" lump many small payments together and don't name a vendor
 const irsNoName = p => /AGGREGATE|BELOW THRESHOLD|UNITEMIZED|^(VARIOUS|N\/?A|NONE)$/i.test(p.name.trim());
 const irsSkip = p => irsIsTransfer(p) || irsSelf(p) || irsNoName(p);
-// A group registered with both agencies might report the same payment twice. Treat an IRS payment as a copy
-// when an FEC payment has the same vendor, the exact same amount, and a date within 3 days.
+// A group registered with both agencies might report the same payment twice. Treat an IRS or state payment as a copy
+// when an FEC (or IRS) payment has the same vendor, the exact same amount and a date within 3 days, and the two groups'
+// names look alike or the two groups have several such matches ("Fight Back MD" and "Your Community PAC" paying a big
+// ad firm the same round amount the same week are two payments, not one).
+const GROUP_FILLER = new Set(["COMMITTEE", "COMMITTEES", "POLITICAL", "ACTION", "FUND", "FUNDS", "PAC", "SUPER", "SUPERPAC", "FRIENDS", "CITIZENS",
+  "PEOPLE", "ELECT", "REELECT", "CAMPAIGN", "STATE", "COUNTY", "CENTRAL", "DEMOCRATIC", "DEMOCRATS", "REPUBLICAN", "REPUBLICANS", "PARTY",
+  "NATIONAL", "FEDERAL", "VICTORY", "COUNCIL", "ASSOCIATION", "WITH", "FROM", "YOUR", "THEIR", "THAT", "VOTE", "VOTERS", "INDEPENDENT",
+  "EXPENDITURE", "EXPENDITURES", "LEADERSHIP", "GOVERNOR", "SENATE", "CONGRESS", "HOUSE", "ASSEMBLY", "INCORPORATED"]);
+const groupTokens = n => vendorKey(n).replace(/[^A-Z0-9 ]/g, " ").split(" ").filter(Boolean);
+const groupWords = n => groupTokens(n).filter(w => w.length >= 4 && !GROUP_FILLER.has(w));
+// Initials of a name's main words: "Working Families Party PAC" -> WFP, WFPP
+const groupInitials = n => { const w = groupTokens(n).filter(x => !["OF", "THE", "FOR", "AND", "A", "TO", "IN"].includes(x)); return [w.map(x => x[0]).join(""), w.filter(x => x !== "PAC").map(x => x[0]).join("")]; };
+const sameGroup = (a, b) => {
+  if (!a || !b) return true;   // a name is missing: go by vendor, amount and date alone
+  const wa = groupWords(a), wb = groupWords(b);
+  for (const x of wa) for (const y of wb)   // a shared word, or one word the start of the other ("SPORTS" / "SPORTSMEN")
+    if (x === y || (Math.min(x.length, y.length) >= 5 && (x.startsWith(y) || y.startsWith(x)))) return true;
+  const ta = new Set(groupTokens(a)), tb = new Set(groupTokens(b));   // "WFP National PAC" / "Working Families Party PAC"
+  if (groupInitials(b).some(i => i.length >= 3 && ta.has(i)) || groupInitials(a).some(i => i.length >= 3 && tb.has(i))) return true;
+  const ka = vendorMatchKey(a), kb = vendorMatchKey(b);   // "United We Fund Super PAC" / "UNITED WE FUND"
+  return ka.length >= 6 && kb.length >= 6 && (ka.includes(kb) || kb.includes(ka));
+};
 function irsOverlap(irsPays, fecPays) {
   const idx = new Map();
   for (const p of fecPays) {
     const k = mk(p.name) + "|" + Math.round((p.amt || 0) * 100);
     if (!idx.has(k)) idx.set(k, []);
-    idx.get(k).push(Date.parse(p.date) || 0);
+    idx.get(k).push({ t: Date.parse(p.date) || 0, g: p.gname });
   }
-  const keep = [], dup = [];
-  for (const p of irsPays) {
+  // First, every near match (same vendor, amount and week) whatever the groups' names. Two groups whose payments line up
+  // 3 or more times are treated as one group reporting twice, even when their names don't look alike.
+  const near = irsPays.map(p => {
     const ds = idx.get(mk(p.name) + "|" + Math.round((p.amt || 0) * 100)), t = Date.parse(p.date) || 0;
-    (ds && ds.some(d => Math.abs(d - t) <= 3 * 864e5) ? dup : keep).push(p);
-  }
+    return ds ? ds.filter(d => Math.abs(d.t - t) <= 3 * 864e5) : [];
+  });
+  const pairs = new Map();
+  irsPays.forEach((p, i) => { for (const g of new Set(near[i].map(d => d.g))) { const k = p.gname + "|" + g; pairs.set(k, (pairs.get(k) || 0) + 1); } });
+  const keep = [], dup = [];
+  irsPays.forEach((p, i) => {
+    const g = String(p.gname || "").replace(/ \([A-Z]{2}\)$/, "");   // "Fight Back MD (MD)" in Top vendors
+    (near[i].some(d => sameGroup(g, d.g) || pairs.get(p.gname + "|" + d.g) >= 3) ? dup : keep).push(p);
+  });
   return { keep, dup };
 }
 // ---------- State races (state campaign finance offices) ----------
@@ -2799,7 +2844,7 @@ const stSkip = p => irsNoName(p) || isSelfPayment({ recipient_name: p.name, comm
 const stateNote = (info, cycle, extra = "") => `<p class="note">${srcBadge("state")} <b>State campaign reports:</b> payments by candidates, parties and PACs in state and local races, from the campaign finance reports filed with
   Alaska, Arizona, California, Colorado, Florida, Georgia, Illinois, Indiana, Iowa, Maine, Maryland, Massachusetts, Michigan, Minnesota, Nevada, New Jersey, New Mexico, New York, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin. ${extra}
   When a committee amended a report, only the newest version is used. Gifts to candidates and other committees, loans, lump-sum lines (such as "unitemized" or "non-Pennsylvania expenditures") and payments between a committee's own accounts are left out.
-  Payments that look like copies of FEC or IRS 527 payments (same vendor, same amount, within 3 days) are left out, since some groups report the same spending to a state and to the FEC or IRS.
+  Payments that look like copies of FEC or IRS 527 payments (same vendor, same amount, within 3 days, from groups with similar names or several such matches) are left out, since some groups report the same spending to a state and to the FEC or IRS.
   Payments to the same vendor on the same day for the same purpose are shown as one line.
   ${info?.missing ? `<b>State data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only${STATE_CYCLES.includes(Number(cycle)) ? ", and it hasn't been downloaded yet" : ""}.</b>` : ""}
   Credit card bills (Texas, Massachusetts, and Georgia reports filed since January 2026, where staff reimbursements are broken out too) are replaced by the individual purchases listed on them, and federal committees that also report to Ohio, Colorado or Iowa are left out, since they're already in the FEC data.
@@ -3546,10 +3591,10 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
       or when most of the money it got from other 527 groups came from ${sw.adj} ones${want === "dem" ? ` (for example, the DGA funds "Protect Our Wisconsin")` : ""}.
       ${irsUnknownSum > 0 ? `527 groups whose side can't be told were left out (${money(irsUnknownSum)}; biggest: ${irsUnknownTop.map(o => esc(o.key)).join(", ")}).` : ""}` : ""}
       ${irsTransferSum > 0 ? `${money(irsTransferSum)} in IRS gifts and transfers were left out.` : ""}
-      ${irsDup.length ? `<b>${irsDup.length} IRS payment${irsDup.length === 1 ? "" : "s"} (${money(irsDup.reduce((a, p) => a + p.amt, 0))}) ${irsDup.length === 1 ? "was" : "were"} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days).` : "No IRS payment looked like a copy of an FEC payment (same vendor, same amount, within 3 days)."}`) : ""}
+      ${irsDup.length ? `<b>${irsDup.length} IRS payment${irsDup.length === 1 ? "" : "s"} (${money(irsDup.reduce((a, p) => a + p.amt, 0))}) ${irsDup.length === 1 ? "was" : "were"} left out as copies</b> of FEC payments (same vendor, same amount, within 3 days, from groups with similar names or several such matches).` : "No IRS payment looked like a copy of an FEC payment (same vendor, same amount, within 3 days, from groups with similar names or several such matches)."}`) : ""}
     ${who.state ? stateNote(data.state, cycle, `${oneSide ? `A state committee counts as ${sw.adj} when the state lists its candidate as ${sw.one}, when its name makes that clear, or, failing that, by where its money goes and comes from: gifts to and from Democratic or Republican committees, party filing fees, and (in Michigan and Ohio) ads for or against candidates.
       ${stUnknownSum > 0 ? `State committees whose side can't be told were left out (${money(stUnknownSum)}; biggest: ${stUnknownTop.map(o => esc(o.key)).join(", ")}).` : ""}` : ""}
-      ${stDup.length ? `<b>${stDup.length} state payment${stDup.length === 1 ? "" : "s"} (${money(stDup.reduce((a, p) => a + p.amt, 0))}) ${stDup.length === 1 ? "was" : "were"} left out as copies</b> of FEC or IRS payments (same vendor, same amount, within 3 days).` : ""}`) : ""}
+      ${stDup.length ? `<b>${stDup.length} state payment${stDup.length === 1 ? "" : "s"} (${money(stDup.reduce((a, p) => a + p.amt, 0))}) ${stDup.length === 1 ? "was" : "were"} left out as copies</b> of FEC or IRS payments (same vendor, same amount, within 3 days, from groups with similar names or several such matches).` : ""}`) : ""}
     ${who.npo ? npoNote(data.npo, `A nonprofit's side is judged from its name, plus a short list of well-known groups (for example Majority Forward, Sixteen Thirty Fund, America Votes, AFL-CIO; or Americans for Prosperity, One Nation).
       ${oneSide ? `Only ${sw.adj}-aligned nonprofits are counted.` : "Only nonprofits known to lean one way are counted, since many others are business or professional groups."}
       ${npoUnknownSum > 0 ? `Nonprofits whose side can't be told were left out (${money(npoUnknownSum)}; biggest: ${npoUnknownTop.map(o => esc(o.key)).join(", ")}).` : ""}
