@@ -551,6 +551,11 @@ async function fecAll(path, params, sharedPages = 1) {
 // ---------- Small display helpers ----------
 const tag = ind => ind === "S" ? `<span class="tag S">Support</span>` : ind === "O" ? `<span class="tag O">Oppose</span>` : "";
 const vendorLink = name => `<button class="link" data-vendor="${esc(name)}">${esc(name)}</button>`;
+// The full vendor list for the spreadsheet/CSV download only (the page itself shows the top 25 or 50)
+const allVendorsCsv = (list, nameOf, rest = 0, restN = 0) => `<h3 class="csv-only">All vendors and people paid</h3>
+  <table class="csv-only"><tr><th>Rank</th><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+  ${list.slice(0, CSV_MAX).map((v, i) => `<tr><td>${i + 1}</td><td>${esc(nameOf(v) || "")}</td><td>${esc(v.sample?.disbursement_description || "")}</td><td>${v.count}</td><td>${money(v.total)}</td></tr>`).join("")}
+  ${rest > 0 ? `<tr><td></td><td>${restN > 0 ? `${restN.toLocaleString()} more recipients` : "Others"}, paid smaller amounts (not listed by name)</td><td></td><td></td><td>${money(rest)}</td></tr>` : ""}</table>`;
 const groupLink = (id, name) => `<button class="link" data-group="${esc(id)}" data-name="${esc(name)}">${esc(name)}</button>`;
 // Small label showing where a payment was reported: FEC or IRS
 const SRC = {
@@ -1374,10 +1379,10 @@ async function campaignSpending(id, cycle) {
       ${complete ? (restVendor > 0 ? `<p class="note">The biggest are listed. Another <b>${money(restVendor)}</b> went in smaller amounts to ${restCount.toLocaleString()} more recipients.</p>` : "") : loadedNote(shown, total)}
       ${rawSummary(rawPays, rawReports, raws.some(r => r?.failed))}
       ${vendors.length ? findPaidBox(used[0].committee_id, cycle) : ""}
-      ${vendors.length ? `<div class="scroll"><table><tr><th>Vendor or person</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      ${vendors.length ? `<div class="scroll"><table data-nocsv><tr><th>Vendor or person</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
         ${vendors.slice(0, 25).map(v => `<tr><td>${vendorLink(v.sample.recipient_name)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
         </table></div>
-        <details><summary class="msg" style="cursor:pointer;margin-top:10px">Show individual payments</summary>${otherTable(pays.slice(0, 50))}</details>` : `<p class="msg">No payments to vendors reported.</p>`}
+        ${allVendorsCsv(vendors, v => v.sample.recipient_name, complete ? restVendor : 0, restCount)}<details><summary class="msg" style="cursor:pointer;margin-top:10px">Show individual payments</summary>${otherTable(pays.slice(0, 50))}</details>` : `<p class="msg">No payments to vendors reported.</p>`}
       <p class="note">Payments the campaign made to vendors and people, largest first. Gifts to other committees, refunds, loan repayments and money moved between its own accounts are left out.
         Click the campaign's name for everything it reported.</p>`;
   } catch (err) { setRaceTiles(null, false, true); showError(el, err); }
@@ -1620,10 +1625,10 @@ async function showGroup(id, name) {
     html += vendorRows.length
       ? (full ? (full.restVendor > 0 ? `<p class="note">The biggest are listed. Another <b>${money(full.restVendor)}</b> went in smaller amounts to ${full.restCount.toLocaleString()} more recipients.</p>` : "")
           + `<p class="note">Payroll companies and credit cards (such as Rippling or American Express) include pay passed on to staff and others. To look up one person, use the box below.</p>`
-        : loadedNote(other.rows.length, other.total)) + findPaidBox(id, cycle) + `<div class="scroll"><table><tr><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+        : loadedNote(other.rows.length, other.total)) + findPaidBox(id, cycle) + `<div class="scroll"><table data-nocsv><tr><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
          ${vendorRows.slice(0, 50).map(v => `<tr><td>${vendorLink(v.key)}${memoNote(v.sample)}${eachPayBtn(id, cycle, v)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
          </table></div>
-         <details><summary class="msg" style="cursor:pointer;margin-top:10px">Show individual payments</summary>${otherTable(vendorItems.slice(0, 50))}</details>`
+         ${allVendorsCsv(vendorRows, v => v.key, full ? full.restVendor : 0, full ? full.restCount : 0)}<details><summary class="msg" style="cursor:pointer;margin-top:10px">Show individual payments</summary>${otherTable(vendorItems.slice(0, 50))}</details>`
       : `<p class="msg">None reported this cycle.</p>`;
     if (giftRows.length) html += `<h3>Money sent to other groups</h3><p class="note">Gifts and transfers to other PACs, super PACs, parties and campaigns. "Affiliated" groups are part of the same organization. Click a name to see what that group spent.</p>
       <div class="scroll"><table><tr><th>Sent to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
@@ -3746,13 +3751,15 @@ function resultsTables() {
   let heading = page.title;
   for (const el of root.querySelectorAll("h3, h4, table")) {
     if (el.tagName !== "TABLE") { heading = text(el); continue; }
-    if (el.closest("tr[hidden]")) continue;   // details that were never opened
+    if (el.closest("tr[hidden]") || el.hasAttribute("data-nocsv")) continue;   // details never opened; tables with a fuller csv-only copy
+    const det = el.closest("details")?.querySelector("summary");   // "Show individual payments" -> its own tab, "Individual payments"
+    const name = det ? text(det).replace(/^Show /i, "").replace(/^./, c => c.toUpperCase()) : heading;
     const rows = [];
     for (const tr of el.rows) {
       if (tr.querySelector("table") || tr.classList.contains("itemized") || (tr.hidden && !tr.textContent.trim())) continue;
       rows.push({ head: tr.cells.length > 0 && [...tr.cells].every(c => c.tagName === "TH"), cells: [...tr.cells].map(td => text(td) || text(td, true)) });
     }
-    if (rows.length) page.tables.push({ heading: heading || "Table", rows });
+    if (rows.length) page.tables.push({ heading: name || "Table", rows });
   }
   return page;
 }
