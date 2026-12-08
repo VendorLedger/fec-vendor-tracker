@@ -552,8 +552,9 @@ async function fecAll(path, params, sharedPages = 1) {
 const tag = ind => ind === "S" ? `<span class="tag S">Support</span>` : ind === "O" ? `<span class="tag O">Oppose</span>` : "";
 const vendorLink = name => `<button class="link" data-vendor="${esc(name)}">${esc(name)}</button>`;
 // The full vendor list for the spreadsheet/CSV download only (the page itself shows the top 25 or 50)
-const allVendorsCsv = (list, nameOf, rest = 0, restN = 0) => `<h3 class="csv-only">All vendors and people paid</h3>
-  <table class="csv-only"><tr><th>Rank</th><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+// isAll: every vendor is listed by name; otherwise it's the biggest ones (plus a line adding up the rest, when the FEC gives it)
+const allVendorsCsv = (list, nameOf, rest = 0, restN = 0, isAll = false) => `<h3 class="csv-only">${isAll ? "All" : "Top"} ${Math.min(list.length, CSV_MAX).toLocaleString()} vendors and people</h3>
+  <table class="csv-only"${isAll ? "" : ` data-note="${rest > 0 ? "The biggest recipients by name. Everyone paid smaller amounts is added up in the last row." : "The biggest recipients among the largest payments this site loaded. Vendors paid only small amounts may be missing."}"`}><tr><th>Rank</th><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
   ${list.slice(0, CSV_MAX).map((v, i) => `<tr><td>${i + 1}</td><td>${esc(nameOf(v) || "")}</td><td>${esc(v.sample?.disbursement_description || "")}</td><td>${v.count}</td><td>${money(v.total)}</td></tr>`).join("")}
   ${rest > 0 ? `<tr><td></td><td>${restN > 0 ? `${restN.toLocaleString()} more recipients` : "Others"}, paid smaller amounts (not listed by name)</td><td></td><td></td><td>${money(rest)}</td></tr>` : ""}</table>`;
 // Every payment the page loaded, largest first, for the download only; the page shows the top 50
@@ -1388,7 +1389,7 @@ async function campaignSpending(id, cycle) {
       ${vendors.length ? `<div class="scroll"><table data-nocsv><tr><th>Vendor or person</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
         ${vendors.slice(0, 25).map(v => `<tr><td>${vendorLink(v.sample.recipient_name)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
         </table></div>
-        ${allVendorsCsv(vendors, v => v.sample.recipient_name, complete ? restVendor : 0, restCount)}${paysCsv(byAmount(pays), used.map(c => c.committee_id), cycle)}${paysDetails(byAmount(pays))}` : `<p class="msg">No payments to vendors reported.</p>`}
+        ${allVendorsCsv(vendors, v => v.sample.recipient_name, complete ? restVendor : 0, restCount, complete ? restVendor <= 0 : shown >= total)}${paysCsv(byAmount(pays), used.map(c => c.committee_id), cycle)}${paysDetails(byAmount(pays))}` : `<p class="msg">No payments to vendors reported.</p>`}
       <p class="note">Payments the campaign made to vendors and people, largest first. Gifts to other committees, refunds, loan repayments and money moved between its own accounts are left out.
         Click the campaign's name for everything it reported.</p>`;
   } catch (err) { setRaceTiles(null, false, true); showError(el, err); }
@@ -1634,7 +1635,7 @@ async function showGroup(id, name) {
         : loadedNote(other.rows.length, other.total)) + findPaidBox(id, cycle) + `<div class="scroll"><table data-nocsv><tr><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
          ${vendorRows.slice(0, 50).map(v => `<tr><td>${vendorLink(v.key)}${memoNote(v.sample)}${eachPayBtn(id, cycle, v)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
          </table></div>
-         ${allVendorsCsv(vendorRows, v => v.key, full ? full.restVendor : 0, full ? full.restCount : 0)}${paysCsv(byAmount(vendorItems), [id], cycle)}${paysDetails(byAmount(vendorItems))}`
+         ${allVendorsCsv(vendorRows, v => v.key, full ? full.restVendor : 0, full ? full.restCount : 0, full ? full.restVendor <= 0 : !partialOther)}${paysCsv(byAmount(vendorItems), [id], cycle)}${paysDetails(byAmount(vendorItems))}`
       : `<p class="msg">None reported this cycle.</p>`;
     if (giftRows.length) html += `<h3>Money sent to other groups</h3><p class="note">Gifts and transfers to other PACs, super PACs, parties and campaigns. "Affiliated" groups are part of the same organization. Click a name to see what that group spent.</p>
       <div class="scroll"><table><tr><th>Sent to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
@@ -3765,8 +3766,8 @@ function resultsTables() {
       if (tr.querySelector("table") || tr.classList.contains("itemized") || (tr.hidden && !tr.textContent.trim())) continue;
       rows.push({ head: tr.cells.length > 0 && [...tr.cells].every(c => c.tagName === "TH"), cells: [...tr.cells].map(td => text(td) || text(td, true)), split: [...tr.cells].map(td => td.dataset.split || "") });
     }
-    const box = el.closest("[data-sample]");
-    if (rows.length) page.tables.push({ heading: name || "Table", rows, sample: !!box, note: box?.dataset.note || "", noteLink: box?.dataset.noteLink || "" });
+    const box = el.closest("[data-sample]"), noted = el.closest("[data-note]");
+    if (rows.length) page.tables.push({ heading: name || "Table", rows, sample: !!box, note: noted?.dataset.note || "", noteLink: noted?.dataset.noteLink || "" });
   }
   return page;
 }
