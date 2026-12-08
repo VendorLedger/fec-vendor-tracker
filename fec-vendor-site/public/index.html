@@ -556,6 +556,12 @@ const allVendorsCsv = (list, nameOf, rest = 0, restN = 0) => `<h3 class="csv-onl
   <table class="csv-only"><tr><th>Rank</th><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
   ${list.slice(0, CSV_MAX).map((v, i) => `<tr><td>${i + 1}</td><td>${esc(nameOf(v) || "")}</td><td>${esc(v.sample?.disbursement_description || "")}</td><td>${v.count}</td><td>${money(v.total)}</td></tr>`).join("")}
   ${rest > 0 ? `<tr><td></td><td>${restN > 0 ? `${restN.toLocaleString()} more recipients` : "Others"}, paid smaller amounts (not listed by name)</td><td></td><td></td><td>${money(rest)}</td></tr>` : ""}</table>`;
+// Every payment the page loaded, largest first, for the download only; the page shows the top 50
+const byAmount = rows => [...rows].sort((a, b) => (b.disbursement_amount || 0) - (a.disbursement_amount || 0));
+const paysCsv = (rows, ids, cycle) => `<h3 class="csv-only">${rows.length.toLocaleString()} largest payments</h3>
+  <div class="csv-only" data-sample data-note="These are the largest payments this site loaded, not every payment. For the full list, see the FEC's website:"
+    data-note-link="https://www.fec.gov/data/disbursements/?${ids.map(i => `committee_id=${encodeURIComponent(i)}`).join("&")}&two_year_transaction_period=${cycle}">${otherTable(rows)}</div>`;
+const paysDetails = rows => `<details data-nocsv><summary class="msg" style="cursor:pointer;margin-top:10px">Show the ${Math.min(50, rows.length).toLocaleString()} largest payments</summary>${otherTable(rows.slice(0, 50))}</details>`;
 const groupLink = (id, name) => `<button class="link" data-group="${esc(id)}" data-name="${esc(name)}">${esc(name)}</button>`;
 // Small label showing where a payment was reported: FEC or IRS
 const SRC = {
@@ -1382,7 +1388,7 @@ async function campaignSpending(id, cycle) {
       ${vendors.length ? `<div class="scroll"><table data-nocsv><tr><th>Vendor or person</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
         ${vendors.slice(0, 25).map(v => `<tr><td>${vendorLink(v.sample.recipient_name)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
         </table></div>
-        ${allVendorsCsv(vendors, v => v.sample.recipient_name, complete ? restVendor : 0, restCount)}<details><summary class="msg" style="cursor:pointer;margin-top:10px">Show individual payments</summary>${otherTable(pays.slice(0, 50))}</details>` : `<p class="msg">No payments to vendors reported.</p>`}
+        ${allVendorsCsv(vendors, v => v.sample.recipient_name, complete ? restVendor : 0, restCount)}${paysCsv(byAmount(pays), used.map(c => c.committee_id), cycle)}${paysDetails(byAmount(pays))}` : `<p class="msg">No payments to vendors reported.</p>`}
       <p class="note">Payments the campaign made to vendors and people, largest first. Gifts to other committees, refunds, loan repayments and money moved between its own accounts are left out.
         Click the campaign's name for everything it reported.</p>`;
   } catch (err) { setRaceTiles(null, false, true); showError(el, err); }
@@ -1628,7 +1634,7 @@ async function showGroup(id, name) {
         : loadedNote(other.rows.length, other.total)) + findPaidBox(id, cycle) + `<div class="scroll"><table data-nocsv><tr><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
          ${vendorRows.slice(0, 50).map(v => `<tr><td>${vendorLink(v.key)}${memoNote(v.sample)}${eachPayBtn(id, cycle, v)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
          </table></div>
-         ${allVendorsCsv(vendorRows, v => v.key, full ? full.restVendor : 0, full ? full.restCount : 0)}<details><summary class="msg" style="cursor:pointer;margin-top:10px">Show individual payments</summary>${otherTable(vendorItems.slice(0, 50))}</details>`
+         ${allVendorsCsv(vendorRows, v => v.key, full ? full.restVendor : 0, full ? full.restCount : 0)}${paysCsv(byAmount(vendorItems), [id], cycle)}${paysDetails(byAmount(vendorItems))}`
       : `<p class="msg">None reported this cycle.</p>`;
     if (giftRows.length) html += `<h3>Money sent to other groups</h3><p class="note">Gifts and transfers to other PACs, super PACs, parties and campaigns. "Affiliated" groups are part of the same organization. Click a name to see what that group spent.</p>
       <div class="scroll"><table><tr><th>Sent to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
@@ -2060,7 +2066,7 @@ function printSummary() {
   let keep = true;   // a table before any heading (like the 2028 list) is the page's main table
   let kept = 0, heading = "";
   for (const el of root.querySelectorAll("h3, h4, table")) {
-    if (el.closest("tr.d28row") || el.classList.contains("csv-only")) continue;   // opened detail panels, CSV-only lists
+    if (el.closest("tr.d28row, .csv-only")) continue;   // opened detail panels, CSV-only lists
     if (el.tagName !== "TABLE") {
       heading = el.textContent.trim(); keep = SUMMARY_KEEP.test(heading);
       if (keep) el.classList.add("sum-keep");
@@ -3751,7 +3757,7 @@ function resultsTables() {
   let heading = page.title;
   for (const el of root.querySelectorAll("h3, h4, table")) {
     if (el.tagName !== "TABLE") { heading = text(el); continue; }
-    if (el.closest("tr[hidden]") || el.hasAttribute("data-nocsv")) continue;   // details never opened; tables with a fuller csv-only copy
+    if (el.closest("tr[hidden], [data-nocsv]")) continue;   // details never opened; tables with a fuller csv-only copy
     const det = el.closest("details")?.querySelector("summary");   // "Show individual payments" -> its own tab, "Individual payments"
     const name = det ? text(det).replace(/^Show /i, "").replace(/^./, c => c.toUpperCase()) : heading;
     const rows = [];
@@ -3759,7 +3765,8 @@ function resultsTables() {
       if (tr.querySelector("table") || tr.classList.contains("itemized") || (tr.hidden && !tr.textContent.trim())) continue;
       rows.push({ head: tr.cells.length > 0 && [...tr.cells].every(c => c.tagName === "TH"), cells: [...tr.cells].map(td => text(td) || text(td, true)), split: [...tr.cells].map(td => td.dataset.split || "") });
     }
-    if (rows.length) page.tables.push({ heading: name || "Table", rows });
+    const box = el.closest("[data-sample]");
+    if (rows.length) page.tables.push({ heading: name || "Table", rows, sample: !!box, note: box?.dataset.note || "", noteLink: box?.dataset.noteLink || "" });
   }
   return page;
 }
@@ -3776,6 +3783,7 @@ function resultsCsv() {
   lines.push(cell("Link to this search: " + location.href), cell("Downloaded " + new Date().toLocaleString()));
   for (const t of page.tables) {
     lines.push("", cell(t.heading));
+    if (t.note) lines.push(cell(t.note + (t.noteLink ? " " + t.noteLink : "")));
     for (const r of t.rows) lines.push(r.cells.map(cell).join(","));
   }
   return lines.join("\r\n");
@@ -3894,8 +3902,14 @@ async function resultsXlsx() {
         plan.push({ name: "Note", j, extra: true, get: v => rest(v).filter(p => p && !isUrl(p)).join(" · ") });
       } else plan.push({ name: hname, j, get: v => v });
     }
-    const keep = plan.filter(p => !p.extra || body.some(r => p.get(r.cells[p.j] || "")));
-    return { ...t, rows: [{ head: true, cells: keep.map(p => p.name) }, ...body.map(r => ({ head: false, cells: keep.map(p => p.get(r.cells[p.j] || "")) }))] };
+    let keep = plan.filter(p => !p.extra || body.some(r => p.get(r.cells[p.j] || "")));
+    // A Group column with the same group on every row says nothing: left out
+    keep = keep.filter(p => !(/^(Group|Committee)$/.test(p.name) && body.length > 1 && body.every(r => p.get(r.cells[p.j] || "") === p.get(body[0].cells[p.j] || ""))));
+    // Two columns with the same name (a Note from the name cell and one from the amount cell) become one
+    const cols = [];
+    for (const p of keep) { const same = cols.find(c => c.name === p.name); same ? same.parts.push(p) : cols.push({ name: p.name, parts: [p] }); }
+    const val = (c, r) => c.parts.map(p => p.get(r.cells[p.j] || "")).filter(Boolean).join(" · ");
+    return { ...t, rows: [{ head: true, cells: cols.map(c => c.name) }, ...body.map(r => ({ head: false, cells: cols.map(c => val(c, r)) }))] };
   };
 
   // Summary sheet: the page title in a colored bar, what it shows, the link, the totals, then what's in the file
@@ -3932,6 +3946,7 @@ async function resultsXlsx() {
   for (const t of tables) {
     const ncol = Math.max(...t.rows.map(r => r.cells.length));
     const R = [[{ v: t.heading, s: 3 }], [{ v: title, s: 2 }]];
+    if (t.note) R.push([{ v: t.note, s: 2 }], t.noteLink ? [{ v: t.noteLink, s: 9, link: t.noteLink }] : []);
     const widths = Array(ncol).fill(8);
     let band = 0, headAt = -1;
     const simple = t.rows[0]?.head && !t.rows.slice(1).some(r => r.head);
@@ -3954,11 +3969,11 @@ async function resultsXlsx() {
     const body = t.rows.filter(r => !r.head);
     const moneyCols = [...Array(ncol).keys()].filter(j => j > 0 && body.some(r => money(r.cells[j]) != null) && body.every(r => !r.cells[j] || r.cells[j] === "–" || money(r.cells[j]) != null));
     if (simple && moneyCols.length && body.length > 1) {
-      R.push([...Array(ncol).keys()].map(j => j === 0 ? { v: "Total", s: 18 }
+      R.push([...Array(ncol).keys()].map(j => j === 0 ? { v: t.sample ? `Total of these ${body.length.toLocaleString()}` : "Total", s: 18 }
         : moneyCols.includes(j) ? { v: body.reduce((a, r) => a + (money(r.cells[j]) || 0), 0), f: `SUBTOTAL(109,${col(j)}${first}:${col(j)}${last})`, s: 19 } : { v: "", s: 23 }));
     }
     sheets.push({ name: t.sheet, headRow: headAt + 1, ...sheet(R, widths, { freeze: headAt + 1, filter: t.rows[0]?.head ? `A${headAt + 1}:${col(ncol - 1)}${last}` : "", heights: { [headAt]: 30, 0: 22 },
-      merges: ncol > 1 ? [`A1:${col(ncol - 1)}1`, `A2:${col(ncol - 1)}2`] : [] }) });
+      merges: ncol > 1 ? [...Array(headAt).keys()].map(i => `A${i + 1}:${col(ncol - 1)}${i + 1}`) : [] }) });
   }
   // Defined names: filter ranges, and the header row repeated at the top of every printed page
   const abs = ref => ref.replace(/([A-Z]+)(\d+)/g, "$$$1$$$2");
