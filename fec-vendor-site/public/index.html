@@ -2029,7 +2029,7 @@ document.addEventListener("click", e => {
 // A Print button for the top of any results page, plus a line that only appears on paper.
 // How many pages deep the person has gone in this app (0 = the page they opened), for the "← Back" button
 const pageNo = () => Number(history.state?.n) || 0;
-const printBar = () => `${pageNo() > 0 ? `<button type="button" class="link backbtn no-print" data-back title="Go back to the page you were on before">← Back</button>` : ""}<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-cite title="Copy a ready-made citation for this page: title, cycle, data source, date and link">📝 Cite this</button><button class="secondary" data-csv title="Download the tables on this page as a spreadsheet file (CSV)">⬇ Download CSV</button><button class="secondary" data-print-summary title="Print or save a one-page summary: totals and the top 10 of each main list. To print the whole page, use your browser's Print (⌘P or Ctrl+P).">🖨 Print summary</button></div>`;
+const printBar = () => `${pageNo() > 0 ? `<button type="button" class="link backbtn no-print" data-back title="Go back to the page you were on before">← Back</button>` : ""}<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-cite title="Copy a ready-made citation for this page: title, cycle, data source, date and link">📝 Cite this</button><button class="secondary" data-xlsx title="Download this page as an Excel file: a summary sheet, then one sheet per table, formatted and ready to sort and filter. Opens in Excel, Google Sheets and Numbers.">⬇ Excel</button><button class="secondary" data-csv title="Download the tables on this page as a plain spreadsheet file (CSV)">⬇ CSV</button><button class="secondary" data-print-summary title="Print or save a one-page summary: totals and the top 10 of each main list. To print the whole page, use your browser's Print (⌘P or Ctrl+P).">🖨 Print summary</button></div>`;
 // The line printed under the title: when it was printed and where the numbers come from (FEC only unless a list of sources is given)
 const SOURCE_TEXT = {
   fec: "Federal Election Commission campaign finance reports (api.open.fec.gov)",
@@ -3697,7 +3697,7 @@ document.addEventListener("click", async e => {
   catch { const r = document.createRange(); r.selectNodeContents(box.querySelector("p")); getSelection().removeAllRanges(); getSelection().addRange(r); done("Copy the citation below"); }
 });
 
-// ---------- Copy link and Download CSV ----------
+// ---------- Copy link, and the Excel and CSV downloads ----------
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-copylink]");
   if (!b) return;
@@ -3715,9 +3715,9 @@ document.addEventListener("click", async e => {
   try { ok = document.execCommand("copy"); } catch { ok = false; }
   done(ok ? "✓ Link copied" : "Copy the link below");
 });
-// Every table on the page goes into one spreadsheet file, each under its heading, with every row (including ones
-// hidden behind "Show all"). Dollar amounts become plain numbers so spreadsheets can add them up.
-function resultsCsv() {
+// Every table on the page, each under its heading, with every row (including ones hidden behind "Show all").
+// Shared by the CSV and Excel downloads.
+function resultsTables() {
   const root = $("results");
   const text = (el, badges = false) => {
     const c = el.cloneNode(true);
@@ -3728,37 +3728,230 @@ function resultsCsv() {
     c.querySelectorAll("br").forEach(x => x.replaceWith(" · "));
     return c.textContent.replace(/\s+/g, " ").replace(/( · )+/g, " · ").replace(/^ · | · $/g, "").trim();
   };
+  const h2 = root.querySelector("h2");
+  const page = { title: h2 ? text(h2) : "Where the Money Goes", headline: root.querySelector(".headline") ? text(root.querySelector(".headline")) : "",
+    sub: root.querySelector(".card > p.msg") ? text(root.querySelector(".card > p.msg")) : "", tiles: [], tables: [] };
+  // The summary tiles at the top (totals and their parts); a group of tiles right under a heading keeps that heading
+  for (const el of root.querySelectorAll(".racetop, .totals > .total")) {
+    if (el.closest(".csv-only, tr[hidden]")) continue;
+    const label = el.firstElementChild ? text(el.firstElementChild) : "", num = el.querySelector(".num");
+    if (!num) continue;
+    const group = el.parentElement, prev = group.previousElementSibling;
+    if (el === group.firstElementChild && group.classList.contains("totals") && page.tiles.length) page.tiles.push({ head: prev?.tagName === "H3" ? text(prev) : "" });
+    page.tiles.push({ label, value: text(num), share: el.querySelector(".share") ? text(el.querySelector(".share")) : "", note: el.querySelector(".what") ? text(el.querySelector(".what")) : "", big: el.classList.contains("racetop") });
+  }
+  let heading = page.title;
+  for (const el of root.querySelectorAll("h3, h4, table")) {
+    if (el.tagName !== "TABLE") { heading = text(el); continue; }
+    if (el.closest("tr[hidden]")) continue;   // details that were never opened
+    const rows = [];
+    for (const tr of el.rows) {
+      if (tr.querySelector("table") || tr.classList.contains("itemized") || (tr.hidden && !tr.textContent.trim())) continue;
+      rows.push({ head: tr.cells.length > 0 && [...tr.cells].every(c => c.tagName === "TH"), cells: [...tr.cells].map(td => text(td) || text(td, true)) });
+    }
+    if (rows.length) page.tables.push({ heading: heading || "Table", rows });
+  }
+  return page;
+}
+function resultsCsv() {
   const cell = t => {
     const m = t.match(/^(-?)\$([\d,]+(?:\.\d+)?)$/);
     // Text starting with = + - @ could run as a formula in a spreadsheet, so it gets a leading apostrophe
     const v = m ? m[1] + m[2].replace(/,/g, "") : /^[=+\-@\t\r]/.test(t) ? "'" + t : t;
     return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
   };
-  const lines = [cell(root.querySelector("h2") ? text(root.querySelector("h2")) : "Where the Money Goes")];
-  const head = root.querySelector(".headline");
-  if (head) lines.push(cell(text(head)));
+  const page = resultsTables();
+  const lines = [cell(page.title)];
+  if (page.headline) lines.push(cell(page.headline));
   lines.push(cell("Link to this search: " + location.href), cell("Downloaded " + new Date().toLocaleString()));
-  let heading = root.querySelector("h2") ? text(root.querySelector("h2")) : "";
-  for (const el of root.querySelectorAll("h3, h4, table")) {
-    if (el.tagName !== "TABLE") { heading = text(el); continue; }
-    if (el.closest("tr[hidden]")) continue;   // details that were never opened
-    lines.push("", cell(heading || "Table"));
-    for (const tr of el.rows) {
-      if (tr.querySelector("table") || tr.classList.contains("itemized") || (tr.hidden && !tr.textContent.trim())) continue;
-      lines.push([...tr.cells].map(td => cell(text(td) || text(td, true))).join(","));
-    }
+  for (const t of page.tables) {
+    lines.push("", cell(t.heading));
+    for (const r of t.rows) lines.push(r.cells.map(cell).join(","));
   }
   return lines.join("\r\n");
 }
-document.addEventListener("click", e => {
-  if (!e.target.closest("[data-csv]")) return;
+
+// ---------- Excel download ----------
+// A real .xlsx file, built here in the browser (no outside code): a Summary sheet with the page's totals, then one
+// sheet per table with a colored header row that stays put while scrolling, filter buttons, dollar formatting and
+// sensible column widths. Opens in Excel, Google Sheets and Numbers.
+async function resultsXlsx() {
+  const page = resultsTables();
+  const x = s => String(s ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const col = n => { let s = ""; for (n++; n; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; };
+  // Styles (cellXfs order): 0 plain · 1 title bar · 2 grey note · 3 sheet heading · 4 header row · 5 text · 6 text, shaded row
+  // 7 dollars · 8 dollars, shaded · 9 link · 10 bold label · 11 big dollars · 12 count · 13 count, shaded · 14 link, shaded
+  const NAVY = "FF2B4C7E", SHADE = "FFF2F5FA";
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<numFmts count="2"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0;-&quot;$&quot;#,##0"/><numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0.00;-&quot;$&quot;#,##0.00"/></numFmts>
+<fonts count="7"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="16"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+<font><i/><sz val="10"/><color rgb="FF6B6B70"/><name val="Calibri"/></font><font><b/><sz val="13"/><color rgb="${NAVY}"/><name val="Calibri"/></font>
+<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><u/><sz val="11"/><color rgb="FF1F5FBF"/><name val="Calibri"/></font>
+<font><b/><sz val="14"/><color rgb="${NAVY}"/><name val="Calibri"/></font></fonts>
+<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="${NAVY}"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="${SHADE}"/></patternFill></fill></fills>
+<borders count="2"><border/><border><bottom style="thin"><color rgb="FFE3E1DC"/></bottom></border></borders>
+<cellStyleXfs count="1"><xf/></cellStyleXfs>
+<cellXfs count="15">
+<xf/>
+<xf fontId="1" fillId="2" applyFont="1" applyFill="1"><alignment vertical="center"/></xf>
+<xf fontId="2" applyFont="1"><alignment wrapText="1" vertical="top"/></xf>
+<xf fontId="3" applyFont="1"/>
+<xf fontId="4" fillId="2" applyFont="1" applyFill="1"><alignment wrapText="1" vertical="center"/></xf>
+<xf borderId="1" applyBorder="1"><alignment wrapText="1" vertical="top"/></xf>
+<xf fillId="3" borderId="1" applyFill="1" applyBorder="1"><alignment wrapText="1" vertical="top"/></xf>
+<xf numFmtId="164" borderId="1" applyNumberFormat="1" applyBorder="1"><alignment vertical="top"/></xf>
+<xf numFmtId="164" fillId="3" borderId="1" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment vertical="top"/></xf>
+<xf fontId="5" borderId="1" applyFont="1" applyBorder="1"><alignment vertical="top"/></xf>
+<xf fontId="0" applyFont="1"><alignment wrapText="1" vertical="top"/></xf>
+<xf numFmtId="164" fontId="6" applyNumberFormat="1" applyFont="1"><alignment vertical="top"/></xf>
+<xf numFmtId="3" borderId="1" applyNumberFormat="1" applyBorder="1"><alignment vertical="top"/></xf>
+<xf numFmtId="3" fillId="3" borderId="1" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment vertical="top"/></xf>
+<xf fontId="5" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="top"/></xf>
+</cellXfs></styleSheet>`;
+  const money = t => { const m = String(t).match(/^(-?)\$([\d,]+(?:\.\d+)?)$/); return m ? Number(m[1] + m[2].replace(/,/g, "")) : null; };
+  const count = t => /^\d{1,3}(,\d{3})+$|^\d{1,6}$/.test(t) ? Number(t.replace(/,/g, "")) : null;
+  // One sheet's XML. rows: [[{v, s, link}]]; widths: column widths; extra: freeze/filter/merges
+  const sheet = (rows, widths, { freeze = 0, filter = "", merges = [], heights = {} } = {}) => {
+    const links = [];
+    const body = rows.map((r, i) => `<row r="${i + 1}"${heights[i] ? ` ht="${heights[i]}" customHeight="1"` : ""}>${r.map((c, j) => {
+      if (!c) return "";
+      const ref = col(j) + (i + 1);
+      if (c.link) links.push({ ref, url: c.link });
+      return typeof c.v === "number" ? `<c r="${ref}" s="${c.s || 0}"><v>${c.v}</v></c>`
+        : `<c r="${ref}" s="${c.s || 0}" t="inlineStr"><is><t xml:space="preserve">${x(String(c.v).slice(0, 32000))}</t></is></c>`;
+    }).join("")}</row>`).join("");
+    const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheetViews><sheetView workbookViewId="0" showGridLines="0">${freeze ? `<pane ySplit="${freeze}" topLeftCell="A${freeze + 1}" activePane="bottomLeft" state="frozen"/>` : ""}</sheetView></sheetViews>
+<cols>${widths.map((w, j) => `<col min="${j + 1}" max="${j + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>
+<sheetData>${body}</sheetData>${filter ? `<autoFilter ref="${filter}"/>` : ""}${merges.length ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : ""}${links.length ? `<hyperlinks>${links.map((l, k) => `<hyperlink ref="${l.ref}" r:id="rId${k + 1}"/>`).join("")}</hyperlinks>` : ""}
+<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+    const rels = links.length ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${links.map((l, k) => `<Relationship Id="rId${k + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${x(l.url)}" TargetMode="External"/>`).join("")}</Relationships>` : null;
+    return { xml, rels };
+  };
+  const isUrl = t => /^https?:\/\/\S+$/.test(t);
+  const sheets = [], used = new Set();
+  const name = t => {   // Excel sheet names: 31 characters, no : \ / ? * [ ], each different
+    const full = String(t).replace(/[:\\/?*[\]]/g, " ").replace(/\s+/g, " ").trim();
+    let base = (full.length <= 28 ? full : full.slice(0, 29).replace(/\s+\S*$/, "")).trim() || "Table", n = base, i = 2;
+    while (used.has(n.toLowerCase()) || n.toLowerCase() === "summary") n = `${base.slice(0, 27)} ${i++}`;
+    used.add(n.toLowerCase()); return n;
+  };
+  used.add("summary");
+  // Summary sheet: the page title in a colored bar, what it shows, the link, then the totals
+  const S = [], W = 4;
+  const bar = v => [{ v, s: 1 }, ...Array(W - 1).fill({ v: "", s: 1 })];
+  S.push(bar(page.title));
+  if (page.sub) S.push([{ v: page.sub, s: 2 }]);
+  if (page.headline) S.push([{ v: page.headline, s: 10 }]);
+  S.push([{ v: location.href, s: 9, link: location.href }]);
+  S.push([{ v: `Downloaded ${new Date().toLocaleString()} from Where the Money Goes (vendorledger.org). Amounts are from campaign finance reports as filed; see each sheet for details.`, s: 2 }]);
+  const merges = [`A1:${col(W - 1)}1`], heights = { 0: 30 };
+  S.forEach((r, i) => { if (i > 0) merges.push(`A${i + 1}:${col(W - 1)}${i + 1}`); if (i > 0 && r[0].v.length > 110) heights[i] = 15 * Math.ceil(r[0].v.length / 110); });
+  if (page.tiles.length) {
+    S.push([], [{ v: "At a glance", s: 3 }]);
+    for (const t of page.tiles) {
+      if ("head" in t) { S.push(t.head ? [{ v: t.head, s: 3 }] : []); continue; }
+      const m = money(t.value);
+      S.push([{ v: t.label, s: 10 }, m != null ? { v: m, s: 11 } : { v: t.value, s: 10 }, t.share ? { v: t.share, s: 2 } : null, t.note ? { v: t.note, s: 2 } : null]);
+      if (t.note) heights[S.length - 1] = 15 * Math.ceil(t.note.length / 70);
+    }
+  }
+  if (page.tables.length) {
+    S.push([], [{ v: "In this file", s: 3 }]);
+    page.tables.forEach(t => { t.sheet = name(t.heading); S.push([{ v: t.sheet, s: 5 }, { v: `${t.rows.filter(r => !r.head).length.toLocaleString()} rows`, s: 2 }]); });
+  }
+  sheets.push({ name: "Summary", ...sheet(S, [46, 20, 18, 70], { merges, heights }) });
+  // One sheet per table: its heading, then a header row frozen in place with filter buttons
+  for (const t of page.tables) {
+    const ncol = Math.max(...t.rows.map(r => r.cells.length));
+    const R = [[{ v: t.heading, s: 3 }], [{ v: page.title, s: 2 }]];
+    const widths = Array(ncol).fill(8);
+    let band = 0, headAt = -1;
+    for (const r of t.rows) {
+      if (r.head) { if (headAt < 0) headAt = R.length; R.push(r.cells.map(v => ({ v, s: 4 }))); band = 0; }
+      else {
+        const sh = band++ % 2 === 1;
+        R.push(r.cells.map(v => {
+          const m = money(v), n = m == null ? count(v) : null;
+          if (v === "–") return { v: "", s: sh ? 6 : 5 };   // "none" in a dollar column: left blank
+          return m != null ? { v: m, s: sh ? 8 : 7 } : n != null ? { v: n, s: sh ? 13 : 12 } : isUrl(v) ? { v, s: sh ? 14 : 9, link: v } : { v, s: sh ? 6 : 5 };
+        }));
+      }
+      r.cells.forEach((v, j) => { widths[j] = Math.max(widths[j], Math.min(isUrl(v) ? 30 : 60, String(v).length + 2)); });
+    }
+    if (headAt < 0) { headAt = 2; }
+    const last = R.length;
+    sheets.push({ name: t.sheet, ...sheet(R, widths, { freeze: headAt + 1, filter: t.rows[0]?.head ? `A${headAt + 1}:${col(ncol - 1)}${last}` : "", heights: { [headAt]: 30 },
+      merges: ncol > 1 ? [`A1:${col(ncol - 1)}1`, `A2:${col(ncol - 1)}2`] : [] }) });
+  }
+  // The package: the parts Excel needs, zipped (stored, not compressed: simple and safe)
+  const files = [
+    ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`],
+    ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${x(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets>
+<definedNames>${sheets.map((s, i) => i && /autoFilter ref="([^"]+)"/.test(s.xml) ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${x(s.name.replace(/'/g, "''"))}'!$${s.xml.match(/autoFilter ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/).slice(1).reduce((a, v, k) => a + (k === 2 ? ":$" : k % 2 ? "$" : "") + v, "")}</definedName>` : "").join("")}</definedNames></workbook>`],
+    ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((s, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+    ["xl/styles.xml", styles],
+    ...sheets.flatMap((s, i) => [[`xl/worksheets/sheet${i + 1}.xml`, s.xml], ...(s.rels ? [[`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, s.rels]] : [])]),
+  ];
+  return zipFiles(files);
+}
+// A zip file (what .xlsx files are underneath). Each part is compressed where the browser can (a big Top vendors
+// file goes from about 13 MB to under 2 MB); otherwise it's stored as is.
+async function zipFiles(files) {
+  const enc = new TextEncoder(), crcTable = zipFiles.t || (zipFiles.t = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; }));
+  const crc = b => { let c = 0xFFFFFFFF; for (const v of b) c = crcTable[(c ^ v) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  const deflate = async b => { try { return new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer()); } catch { return null; } };
+  const parts = [], central = [];
+  let offset = 0;
+  for (const [path, text] of files) {
+    const name = enc.encode(path), raw = enc.encode(text), c = crc(raw);
+    const packed = typeof CompressionStream === "function" ? await deflate(raw) : null, method = packed ? 8 : 0, data = packed || raw;
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, method, true);
+    h.setUint16(10, 0, true); h.setUint16(12, 0x21, true); h.setUint32(14, c, true); h.setUint32(18, data.length, true); h.setUint32(22, raw.length, true);
+    h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
+    parts.push(h, name, data);
+    const d = new DataView(new ArrayBuffer(46));
+    d.setUint32(0, 0x02014b50, true); d.setUint16(4, 20, true); d.setUint16(6, 20, true); d.setUint16(8, 0x0800, true); d.setUint16(10, method, true);
+    d.setUint16(12, 0, true); d.setUint16(14, 0x21, true); d.setUint32(16, c, true); d.setUint32(20, data.length, true); d.setUint32(24, raw.length, true);
+    d.setUint16(28, name.length, true); d.setUint32(42, offset, true);
+    central.push(d, name);
+    offset += 30 + name.length + data.length;
+  }
+  const size = central.reduce((a, p) => a + p.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, size, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+}
+// The Excel and CSV buttons (older ready-made Top vendors pages have a single data-csv button: that gets the CSV)
+document.addEventListener("click", async e => {
+  const b = e.target.closest("button[data-csv], button[data-xlsx]");
+  if (!b) return;
   const spot = $("boardCsv");
   if (spot && boardCsv) spot.outerHTML = boardCsv();
   const h2 = $("results").querySelector("h2");
   const slug = (h2 ? h2.textContent : "results").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
+  const xlsx = b.hasAttribute("data-xlsx");
+  const label = b.textContent;
+  if (xlsx) { b.disabled = true; b.textContent = "Making file…"; }
+  let file;
+  try { file = xlsx ? await resultsXlsx() : new Blob(["\ufeff" + resultsCsv()], { type: "text/csv;charset=utf-8" }); }
+  finally { b.disabled = false; b.textContent = label; }
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob(["\ufeff" + resultsCsv()], { type: "text/csv;charset=utf-8" }));
-  a.download = `${slug}-${$("cycle").value}.csv`;
+  a.href = URL.createObjectURL(file);
+  a.download = `${slug}-${$("cycle").value}.${xlsx ? "xlsx" : "csv"}`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 });
