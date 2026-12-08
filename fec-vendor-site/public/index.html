@@ -3986,6 +3986,16 @@ async function resultsXlsx() {
     S.push([], [{ v: "Spending reported to the FEC", s: 3 }], [{ v: fecWhen, s: 2 }]); heights[S.length - 2] = 22;
     for (const [label, f, level] of FEC_SPENT) if (level < 2 && spent[f] && !(level && S.some(r => r[0]?.v === label)))
       { S.push([{ v: label, s: 15 }, { v: spent[f], s: 16 }, { v: "", s: 17 }, { v: "", s: 17 }]); heights[S.length - 1] = 22; }
+    // How the FEC's total compares with the payments listed by name in "At a glance"
+    const mine = page.tiles.find(t => /^Total spent by /.test(t.label || ""));
+    const listed = mine ? Number((mine.value.match(/\$([\d,]+)/)?.[1] || "").replace(/,/g, "")) : 0;
+    if (listed > 0) {
+      const gap = spent.disbursements - listed, $ = n => "$" + Math.round(Math.abs(n)).toLocaleString();
+      const why = Math.abs(gap) < spent.disbursements * 0.01 ? "This matches the payments listed by name above, within 1%."
+        : gap > 0 ? `The FEC's total is ${$(gap)} more than the payments listed by name above. That's mostly small payments reported as a lump sum and reports the FEC hasn't fully processed yet.`
+        : `The FEC's total is ${$(gap)} less than the payments listed above, because it doesn't include the newest reports yet. This site adds those from the filings themselves.`;
+      S.push([{ v: why, s: 2 }]); merges.push(`A${S.length}:${col(W - 1)}${S.length}`); heights[S.length - 1] = 30;
+    }
     S.push([{ v: `See every line: ${SPENT_TAB}`, s: 24, sheetLink: SPENT_TAB }]);
   }
   const tables = page.tables.map(tidy);
