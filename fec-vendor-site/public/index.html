@@ -2710,6 +2710,7 @@ async function loadGz(url) {
 function getIrs(cycle) {
   if (!irsCache[cycle]) {
     irsCache[cycle] = loadGz(`irs-data/irs527_${cycle}.json.gz`).then(d => {
+      if (!d && Number(cycle) < 2020) return { missing: true, rows: [] };   // IRS data starts with the 2019–2020 cycle
       if (!d) throw new Error(`IRS 527 data for ${cycle - 1}–${cycle} hasn't been downloaded. Run the refresh command, or untick "527 groups".`);
       const rows = d.rows.map(([ein, name, city, st, amt, date, purpose, fid]) => ({ ein, org: d.orgs[ein], name, city, st, amt, purpose, fid,
         date: /^\d{8}$/.test(date) ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}` : date }));
@@ -2817,7 +2818,7 @@ const STATE_KIND = { camp: "candidate campaign", party: "party committee", outsi
 const stateCache = {};
 function getStates(cycle) {
   if (!stateCache[cycle]) {
-    stateCache[cycle] = Promise.all(STATES.map(st => loadGz(`irs-data/state_${st}_${cycle}.json.gz`).catch(() => null))).then(files => {
+    stateCache[cycle] = Promise.all(STATES.map(st => STATE_CYCLES.includes(Number(cycle)) ? loadGz(`irs-data/state_${st}_${cycle}.json.gz`).catch(() => null) : null)).then(files => {
       const rows = [], about = [], gifts = [], ies = [], orgs = {}, raceStates = new Set(), noIes = new Set();
       files.forEach((d, i) => {
         if (!d) return;
@@ -2928,6 +2929,7 @@ const npoNote = (info, extra = "") => `<p class="note">${srcBadge("npo")} <b>Non
   ${info?.missing ? `<b>No 990 data is downloaded for this cycle.</b>` : info?.built ? `Source: ${esc(info.built)}.` : ""}</p>`;
 
 const irsNote = (info, extra = "") => `<p class="note">${srcBadge("irs")} <b>527 groups (IRS):</b> payments reported to the IRS on Form 8872, Schedule B, by political groups that don't report to the FEC, mostly groups working on governor, state legislature and other state and local races.
+  ${info?.missing ? "<b>IRS 527 data covers the 2019–2020 cycle onward, so none is included for this cycle.</b>" : ""}
   ${extra} Only electronically filed reports are included, and when a group amended a report, only the newest version is used. Gifts to candidates and other groups, loans and refunds are left out, and ActBlue is left out as a pass-through.
   Lines like "Aggregate Below Threshold" that don't name a vendor are left out too. Credit card bills (such as American Express) can't be broken down into the real vendors, because IRS reports don't list the individual charges.
   ${info?.built ? `Source: ${esc(info.built)}.` : ""} Everything marked ${srcBadge("fec")} comes from FEC reports.</p>`;
@@ -3004,12 +3006,8 @@ async function showTop(opts = {}) {
   const cycle = $("cycle").value;
   // Top by state: 527 groups and nonprofits can't be tied to a state (their reports only give the vendor's address)
   const who = opts.state ? { camp: true, outside: true, party: true, irs: false, npo: false, state: STATES.includes(opts.state) } : getWho();
-  if (opts.state && Number(cycle) < 2020) {
-    $("results").innerHTML = `<div class="card"><p class="err">Top by state covers the 2019–2020 cycle onward. Pick a later cycle.</p></div>`;
-    return;
-  }
-  // Every payment size, using the ready-made FEC file (2020 on). Older cycles are looked up live from the FEC,
-  // which is only practical for payments of $100,000 or more.
+  // Every payment size, using the ready-made FEC file (2009–2010 on). Without one, payments are looked up live from
+  // the FEC, which is only practical for payments of $100,000 or more.
   let min = 0;
   if (!who.camp && !who.outside && !who.party && !who.irs && !who.npo && !who.state) {
     $("results").innerHTML = `<div class="card"><p class="err">Tick at least one box: campaigns, outside groups, party committees, 527 groups, nonprofits or state reports.</p></div>`;
@@ -3121,7 +3119,7 @@ async function showTop(opts = {}) {
 const boards = {};
 function getBoard(cycle) {
   if (!(cycle in boards)) boards[cycle] = (async () => {
-    if (Number(cycle) < 2020) return null;
+    if (Number(cycle) < 2010) return null;
     const b = await loadGz(`irs-data/top_board_${cycle}.json.gz`).catch(() => null);
     if (!b?.files) return null;
     const same = await Promise.all(Object.entries(b.files).map(([name, size]) =>
@@ -3181,7 +3179,7 @@ function showBoard(view) {
 // Here each compact row is turned back into the same shape the FEC API returns, so the rest of Top vendors works unchanged.
 const topFiles = {};
 function getTopFile(cycle) {
-  if (!(cycle in topFiles)) topFiles[cycle] = Number(cycle) >= 2020 ? loadGz(`irs-data/fec_top_${cycle}.json.gz`).catch(() => null) : Promise.resolve(null);
+  if (!(cycle in topFiles)) topFiles[cycle] = Number(cycle) >= 2010 ? loadGz(`irs-data/fec_top_${cycle}.json.gz`).catch(() => null) : Promise.resolve(null);
   return topFiles[cycle];
 }
 function fromTopFile(t, min, split = false) {
@@ -3602,7 +3600,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
       ${min ? `The ${money(min)} minimum applies to each yearly total.` : ""}`) : ""}
     <p class="note">${fake.length ? `Left out ${fake.length} report${fake.length === 1 ? "" : "s"} totaling ${money(fakeSum)} from filers with no FEC registration record. These are usually bogus filings, such as billion-dollar payments to "Warren Buffet".` : ""}
     Payments through credit cards or consultants are credited to the final vendor when the filing lists it.
-    ${min ? `For this cycle only payments of ${money(min)} or more are included (smaller ones are counted from 2019–2020 on), so true totals are higher.`
+    ${min ? `For this cycle only payments of ${money(min)} or more are included (smaller ones are counted when the ready-made FEC file loads), so true totals are higher.`
       : `FEC payments under ${money(25000)} are counted as one total per committee and vendor, leaving out vendors with less than ${money(5000)} of them. FEC ad spending (independent expenditures) under ${money(25000)} isn't included.`}
     A payment to a vendor is money the vendor <i>received</i>, not profit: ad-buying firms pass most of it on to TV stations and websites and keep a commission.</p>
     </div>`;
