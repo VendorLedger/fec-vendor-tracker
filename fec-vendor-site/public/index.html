@@ -648,7 +648,7 @@ const ieRow = r => `<tr>
   <td>${vendorLink(r.payee_name)}<br><small class="msg">${esc(r.expenditure_description)}</small>${memoNote(r)}</td>
   <td>${tag(r.support_oppose_indicator)}<br><small class="msg">${esc(r.candidate_name || "")}</small></td>
   <td class="amt">${money(r.expenditure_amount)}<br><small>${sourceLink(r)}</small></td></tr>`;
-const ieTable = rows => `<div class="scroll"><table><tr><th>Date</th><th>Group</th><th>Paid to / for</th><th>Candidate</th><th class="amt">Amount</th></tr>${rows.map(ieRow).join("")}</table></div>`;
+const ieTable = rows => `<div class="scroll"><table><tr><th>Date</th><th>Group</th><th data-split="Paid to|Purpose|Note">Paid to / for</th><th data-split="For or against|Candidate">Candidate</th><th class="amt">Amount</th></tr>${rows.map(ieRow).join("")}</table></div>`;
 
 // Schedule B = all other payments (staff, consultants, rent, fees, transfers)
 // "Show itemized": payments to a credit card, payroll company or bank, or reimbursements, are often broken down
@@ -715,7 +715,7 @@ async function showItemized(b) {
     const sum = lines.reduce((a, r) => a + (r.disbursement_amount || 0), 0);
     const link = file ? `https://docquery.fec.gov/cgi-bin/forms/${encodeURIComponent(cid)}/${encodeURIComponent(file)}/` : `https://docquery.fec.gov/cgi-bin/fecimg/?${encodeURIComponent(img)}`;
     row.querySelector("td").innerHTML = lines.length ? `<div class="itembox"><p class="msg" style="margin:0 0 4px"><b>${lines.length.toLocaleString()} itemized line${lines.length > 1 ? "s" : ""}</b> adding up to ${money(sum)}${Number(total) ? ` of this ${money(Number(total))} payment` : ""}${!done ? ` (the first ${lines.length.toLocaleString()}; <a href="${link}" target="_blank" rel="noopener">see the report</a> for the rest)` : ""}.</p>
-      <table><tr><th>Date</th><th>Paid to</th><th>Purpose</th><th class="amt">Amount</th></tr>
+      <table><tr><th>Date</th><th data-split="Paid to|City">Paid to</th><th>Purpose</th><th class="amt">Amount</th></tr>
       ${lines.sort((a, c) => (c.disbursement_amount || 0) - (a.disbursement_amount || 0)).map(r => `<tr><td>${esc((r.disbursement_date || "").slice(0, 10))}</td><td>${vendorLink(r.recipient_name)}${r.recipient_city ? `<br><small class="msg">${esc([r.recipient_city, r.recipient_state].filter(Boolean).join(", "))}</small>` : ""}</td><td><small class="msg">${esc(r.disbursement_description || "")}</small></td><td class="amt">${money(r.disbursement_amount)}</td></tr>`).join("")}
       </table></div>`
       : `<p class="msg">This payment isn't broken down on the report. <a href="${link}" target="_blank" rel="noopener">See the report page</a>.</p>`;
@@ -726,7 +726,7 @@ const otherRow = r => `<tr>
   <td>${groupLink(r.committee_id, r.committee?.name || r.committee_id)}</td>
   <td>${vendorLink(r.recipient_name)}<br><small class="msg">${esc(r.disbursement_description)}</small>${memoNote(r)}${itemBtn(r)}</td>
   <td class="amt">${money(r.disbursement_amount)}${r.disbursement_amount < 0 ? `<br><small class="msg">refund or correction</small>` : ""}${rawNote(r)}<br><small>${sourceLink(r)}</small></td></tr>`;
-const otherTable = rows => `<div class="scroll"><table><tr><th>Date</th><th>Group</th><th>Paid to / for</th><th class="amt">Amount</th></tr>${rows.map(otherRow).join("")}</table></div>`;
+const otherTable = rows => `<div class="scroll"><table><tr><th>Date</th><th>Group</th><th data-split="Paid to|Purpose|Note">Paid to / for</th><th class="amt">Amount</th></tr>${rows.map(otherRow).join("")}</table></div>`;
 
 // Which reports to read ad & outreach spending from (see the "Report type" setting).
 // 24/48-hour reports = FEC is_notice=true; regular reports = is_notice=false.
@@ -905,7 +905,7 @@ async function showStateCandidate(st, id, name) {
         <div class="total n"><div>Vendors and people paid</div><div class="num">${vendors.length.toLocaleString()}</div></div>
         <div class="total n"><div>Payments</div><div class="num">${pays.length.toLocaleString()}</div></div>
       </div>
-      <h3>Vendors the campaign paid</h3><div class="limited"><div class="scroll"><table><tr><th>Vendor or person</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      <h3>Vendors the campaign paid</h3><div class="limited"><div class="scroll"><table><tr><th data-split="Vendor or person|City">Vendor or person</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${limitRows(vendors.map(v => `<tr><td>${vendorLink(v.sample.name)}${v.sample.city || v.sample.pst ? `<br><small class="msg">${esc([v.sample.city, v.sample.pst].filter(Boolean).join(", "))}</small>` : ""}</td>
         <td><small class="msg">${esc(v.sample.purpose || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`), 25)}
       </table></div>${showAllBtn(vendors.length, 25, "vendors")}</div>
@@ -913,7 +913,7 @@ async function showStateCandidate(st, id, name) {
       ${limitRows(purposes.map(g => `<tr><td>${esc(g.sample.purpose)}</td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 15)}
       </table></div>${showAllBtn(purposes.length, 15, "purposes")}</div>
       ${purposes.reduce((a, g) => a + g.total, 0) < total - 1 ? `<p class="note">${money(total - purposes.reduce((a, g) => a + g.total, 0))} of payments have no purpose listed.</p>` : ""}` : ""}
-      <h3>Individual payments</h3><div class="limited"><div class="scroll"><table><tr><th>Date</th><th>Paid to</th><th>Purpose</th><th class="amt">Amount</th></tr>
+      <h3>Individual payments</h3><div class="limited"><div class="scroll"><table><tr><th>Date</th><th data-split="Paid to|City">Paid to</th><th>Purpose</th><th class="amt">Amount</th></tr>
       ${limitRows(pays.map(p => `<tr><td>${esc((p.date || "").slice(0, 10))}</td><td>${vendorLink(p.name)}${p.city || p.pst ? `<br><small class="msg">${esc([p.city, p.pst].filter(Boolean).join(", "))}</small>` : ""}</td>
         <td><small class="msg">${esc(p.purpose || "")}</small></td><td class="amt">${money(p.amt)}</td></tr>`), 50)}
       </table></div>${showAllBtn(pays.length, 50, "payments")}</div>
@@ -959,7 +959,7 @@ function stateRace(data, st, id, camp, who) {
       ${spenders.map(g => `<tr><td>${gname(g)}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}</table></div>`
     : `<h3>Groups that spent money for or against ${esc(who)}</h3><div class="scroll"><table><tr><th>Group</th><th class="amt">${tag("S")}<br>For</th><th class="amt">${tag("O")}<br>Against</th>${unk ? `<th class="amt">Not stated</th>` : ""}</tr>
       ${spenders.map(g => `<tr><td>${gname(g)}</td><td class="amt">${g.sup ? money(g.sup) : ""}</td><td class="amt">${g.opp ? money(g.opp) : ""}</td>${unk ? `<td class="amt">${g.unk ? money(g.unk) : ""}</td>` : ""}</tr>`).join("")}</table></div>`) + `
-      <h4>${onlyUnk ? "Outside spending" : "Independent expenditures"}</h4><div class="limited"><div class="scroll"><table><tr><th>Date</th><th>Group</th><th>Paid to</th>${onlyUnk ? "" : "<th>For or against</th>"}<th class="amt">Amount</th></tr>
+      <h4>${onlyUnk ? "Outside spending" : "Independent expenditures"}</h4><div class="limited"><div class="scroll"><table><tr><th>Date</th><th>Group</th><th data-split="${ies.some(x => (x.purpose || "").includes(" · ")) ? "Vendor|Type|Purpose" : "Vendor|Purpose"}">Paid to</th>${onlyUnk ? "" : "<th>For or against</th>"}<th class="amt">Amount</th></tr>
       ${limitRows(ies.slice().sort((a, b) => b.amt - a.amt).map(x => `<tr><td>${esc(x.date)}</td><td><small>${esc(o(x.from)[0])}</small></td><td>${x.vendor ? vendorLink(x.vendor) : ""}<br><small class="msg">${esc(x.purpose || "")}</small></td>${onlyUnk ? "" : `<td>${tag(x.so) || `<small class="msg">Not stated</small>`}</td>`}<td class="amt">${money(x.amt)}</td></tr>`), 15)}
       </table></div>${showAllBtn(ies.length, 15, "expenditures")}</div>
       <p class="note">${st === "TX" ? "From the candidates listed on Texas groups' spending reports. Spending about several candidates is split evenly among them." : `From ${STATE_NAME[st]}'s independent expenditure reports${st === "WA" ? " (including electioneering communications: ads naming a candidate shortly before an election). A report about several candidates is split by the share the group gave each one" : ""}.${st === "VA" ? " A report about several candidates is split among them by the percent the group gave each one." : ""}`}</p>` : "")
@@ -1047,7 +1047,7 @@ async function showIrsGroup(ein, name) {
       ${to.length ? `<h3>Money given to candidates and other groups</h3><div class="limited"><div class="scroll"><table><tr><th>Given to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${limitRows(to.map(g => `<tr><td>${esc(g.sample.name)}${where(g.sample) ? `<br><small class="msg">${esc(where(g.sample))}</small>` : ""}</td><td><small class="msg">${esc(g.sample.purpose || "")}</small></td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 15)}
       </table></div>${showAllBtn(to.length, 15, "recipients")}</div>` : ""}
-      ${pays.length ? `<h3>Individual payments</h3><div class="limited"><div class="scroll"><table><tr><th>Date</th><th>Paid to</th><th>Purpose</th><th class="amt">Amount</th></tr>
+      ${pays.length ? `<h3>Individual payments</h3><div class="limited"><div class="scroll"><table><tr><th>Date</th><th data-split="Paid to|City">Paid to</th><th>Purpose</th><th class="amt">Amount</th></tr>
       ${limitRows(pays.map(p => `<tr><td>${esc((p.date || "").slice(0, 10))}</td><td>${vendorLink(p.name)}${where(p) ? `<br><small class="msg">${esc(where(p))}</small>` : ""}</td>
         <td><small class="msg">${esc(p.purpose || "")}</small></td><td class="amt">${money(p.amt)}<br><small>${irsFilingLink(p)}</small></td></tr>`), 50)}
       </table></div>${showAllBtn(pays.length, 50, "payments")}</div>` : ""}
@@ -3757,7 +3757,7 @@ function resultsTables() {
     const rows = [];
     for (const tr of el.rows) {
       if (tr.querySelector("table") || tr.classList.contains("itemized") || (tr.hidden && !tr.textContent.trim())) continue;
-      rows.push({ head: tr.cells.length > 0 && [...tr.cells].every(c => c.tagName === "TH"), cells: [...tr.cells].map(td => text(td) || text(td, true)) });
+      rows.push({ head: tr.cells.length > 0 && [...tr.cells].every(c => c.tagName === "TH"), cells: [...tr.cells].map(td => text(td) || text(td, true)), split: [...tr.cells].map(td => td.dataset.split || "") });
     }
     if (rows.length) page.tables.push({ heading: name || "Table", rows });
   }
@@ -3791,23 +3791,26 @@ async function resultsXlsx() {
   const col = n => { let s = ""; for (n++; n; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; };
   // Styles (cellXfs order): 0 plain · 1 title bar · 2 grey note · 3 sheet heading · 4 header row · 5 text · 6 text, shaded row
   // 7 dollars · 8 dollars, shaded · 9 link · 10 bold label · 11 big dollars · 12 count · 13 count, shaded · 14 link, shaded
-  const NAVY = "FF2B4C7E", SHADE = "FFF2F5FA";
+  // 15 summary label · 16 summary dollars · 17 summary grey note · 18 total-row label · 19 total-row dollars · 20 date · 21 date, shaded
+  // 22 summary count · 23 total-row blank · 24 "In this file" link
+  const NAVY = "FF2B4C7E", SHADE = "FFF2F5FA", LINE = "FFE3E1DC";
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="2"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0;-&quot;$&quot;#,##0"/><numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0.00;-&quot;$&quot;#,##0.00"/></numFmts>
-<fonts count="7"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="16"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+<numFmts count="3"><numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0;-&quot;$&quot;#,##0"/><numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0.00;-&quot;$&quot;#,##0.00"/><numFmt numFmtId="166" formatCode="mmm d, yyyy"/></numFmts>
+<fonts count="9"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="16"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
 <font><i/><sz val="10"/><color rgb="FF6B6B70"/><name val="Calibri"/></font><font><b/><sz val="13"/><color rgb="${NAVY}"/><name val="Calibri"/></font>
 <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><u/><sz val="11"/><color rgb="FF1F5FBF"/><name val="Calibri"/></font>
-<font><b/><sz val="14"/><color rgb="${NAVY}"/><name val="Calibri"/></font></fonts>
+<font><b/><sz val="14"/><color rgb="${NAVY}"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font>
+<font><sz val="10"/><color rgb="FF6B6B70"/><name val="Calibri"/></font></fonts>
 <fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>
 <fill><patternFill patternType="solid"><fgColor rgb="${NAVY}"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="${SHADE}"/></patternFill></fill></fills>
-<borders count="2"><border/><border><bottom style="thin"><color rgb="FFE3E1DC"/></bottom></border></borders>
+<borders count="3"><border/><border><bottom style="thin"><color rgb="${LINE}"/></bottom></border><border><top style="medium"><color rgb="${NAVY}"/></top><bottom style="medium"><color rgb="${NAVY}"/></bottom></border></borders>
 <cellStyleXfs count="1"><xf/></cellStyleXfs>
-<cellXfs count="15">
+<cellXfs count="25">
 <xf/>
-<xf fontId="1" fillId="2" applyFont="1" applyFill="1"><alignment vertical="center"/></xf>
+<xf fontId="1" fillId="2" applyFont="1" applyFill="1"><alignment vertical="center" indent="1"/></xf>
 <xf fontId="2" applyFont="1"><alignment wrapText="1" vertical="top"/></xf>
-<xf fontId="3" applyFont="1"/>
+<xf fontId="3" applyFont="1"><alignment vertical="bottom"/></xf>
 <xf fontId="4" fillId="2" applyFont="1" applyFill="1"><alignment wrapText="1" vertical="center"/></xf>
 <xf borderId="1" applyBorder="1"><alignment wrapText="1" vertical="top"/></xf>
 <xf fillId="3" borderId="1" applyFill="1" applyBorder="1"><alignment wrapText="1" vertical="top"/></xf>
@@ -3819,30 +3822,49 @@ async function resultsXlsx() {
 <xf numFmtId="3" borderId="1" applyNumberFormat="1" applyBorder="1"><alignment vertical="top"/></xf>
 <xf numFmtId="3" fillId="3" borderId="1" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment vertical="top"/></xf>
 <xf fontId="5" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="top"/></xf>
+<xf borderId="1" applyBorder="1"><alignment wrapText="1" vertical="center"/></xf>
+<xf numFmtId="164" fontId="6" borderId="1" applyNumberFormat="1" applyFont="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
+<xf fontId="8" borderId="1" applyFont="1" applyBorder="1"><alignment wrapText="1" vertical="center"/></xf>
+<xf fontId="7" borderId="2" applyFont="1" applyBorder="1"><alignment vertical="center"/></xf>
+<xf numFmtId="164" fontId="7" borderId="2" applyNumberFormat="1" applyFont="1" applyBorder="1"><alignment vertical="center"/></xf>
+<xf numFmtId="166" borderId="1" applyNumberFormat="1" applyBorder="1"><alignment horizontal="left" vertical="top"/></xf>
+<xf numFmtId="166" fillId="3" borderId="1" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="left" vertical="top"/></xf>
+<xf numFmtId="3" fontId="6" borderId="1" applyNumberFormat="1" applyFont="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
+<xf borderId="2" applyBorder="1"/>
+<xf fontId="5" borderId="1" applyFont="1" applyBorder="1"><alignment vertical="center"/></xf>
 </cellXfs></styleSheet>`;
   const money = t => { const m = String(t).match(/^(-?)\$([\d,]+(?:\.\d+)?)$/); return m ? Number(m[1] + m[2].replace(/,/g, "")) : null; };
   const count = t => /^\d{1,3}(,\d{3})+$|^\d{1,6}$/.test(t) ? Number(t.replace(/,/g, "")) : null;
-  // One sheet's XML. rows: [[{v, s, link}]]; widths: column widths; extra: freeze/filter/merges
-  const sheet = (rows, widths, { freeze = 0, filter = "", merges = [], heights = {} } = {}) => {
-    const links = [];
+  // "2025-10-16" -> an Excel date (days since Dec 30, 1899), so it shows as "Oct 16, 2025" and sorts and filters by date
+  const date = t => { const m = String(t).match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? (Date.UTC(+m[1], m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 864e5 : null; };
+  const isUrl = t => /^https?:\/\/\S+$/.test(t);
+  const FOOT = "&amp;L&amp;8Source: Where the Money Goes · vendorledger.org&amp;R&amp;8Page &amp;P of &amp;N";
+  // One sheet's XML. rows: [[{v, s, link, sheetLink, f}]]; widths: column widths
+  const sheet = (rows, widths, { freeze = 0, filter = "", merges = [], heights = {}, drawing = false } = {}) => {
+    const links = [], inner = [];
     const body = rows.map((r, i) => `<row r="${i + 1}"${heights[i] ? ` ht="${heights[i]}" customHeight="1"` : ""}>${r.map((c, j) => {
       if (!c) return "";
       const ref = col(j) + (i + 1);
       if (c.link) links.push({ ref, url: c.link });
+      if (c.sheetLink) inner.push({ ref, to: c.sheetLink });
+      if (c.f) return `<c r="${ref}" s="${c.s || 0}"><f>${x(c.f)}</f><v>${c.v}</v></c>`;
       return typeof c.v === "number" ? `<c r="${ref}" s="${c.s || 0}"><v>${c.v}</v></c>`
         : `<c r="${ref}" s="${c.s || 0}" t="inlineStr"><is><t xml:space="preserve">${x(String(c.v).slice(0, 32000))}</t></is></c>`;
     }).join("")}</row>`).join("");
     const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>
 <sheetViews><sheetView workbookViewId="0" showGridLines="0">${freeze ? `<pane ySplit="${freeze}" topLeftCell="A${freeze + 1}" activePane="bottomLeft" state="frozen"/>` : ""}</sheetView></sheetViews>
 <cols>${widths.map((w, j) => `<col min="${j + 1}" max="${j + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>
-<sheetData>${body}</sheetData>${filter ? `<autoFilter ref="${filter}"/>` : ""}${merges.length ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : ""}${links.length ? `<hyperlinks>${links.map((l, k) => `<hyperlink ref="${l.ref}" r:id="rId${k + 1}"/>`).join("")}</hyperlinks>` : ""}
-<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
-    const rels = links.length ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${links.map((l, k) => `<Relationship Id="rId${k + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${x(l.url)}" TargetMode="External"/>`).join("")}</Relationships>` : null;
+<sheetData>${body}</sheetData>${filter ? `<autoFilter ref="${filter}"/>` : ""}${merges.length ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : ""}${links.length || inner.length ? `<hyperlinks>${links.map((l, k) => `<hyperlink ref="${l.ref}" r:id="rId${k + 1}"/>`).join("")}${inner.map(l => `<hyperlink ref="${l.ref}" location="${x(`'${l.to.replace(/'/g, "''")}'!A1`)}" display="${x(l.to)}"/>`).join("")}</hyperlinks>` : ""}
+<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.7" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>
+<headerFooter><oddFooter>${FOOT}</oddFooter></headerFooter>${drawing ? `<drawing r:id="rId${links.length + 1}"/>` : ""}</worksheet>`;
+    const relList = links.map((l, k) => `<Relationship Id="rId${k + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${x(l.url)}" TargetMode="External"/>`);
+    if (drawing) relList.push(`<Relationship Id="rId${links.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>`);
+    const rels = relList.length ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relList.join("")}</Relationships>` : null;
     return { xml, rels };
   };
-  const isUrl = t => /^https?:\/\/\S+$/.test(t);
   const sheets = [], used = new Set();
   const name = t => {   // Excel sheet names: 31 characters, no : \ / ? * [ ], each different
     const full = String(t).replace(/[:\\/?*[\]]/g, " ").replace(/\s+/g, " ").trim();
@@ -3851,7 +3873,33 @@ async function resultsXlsx() {
     used.add(n.toLowerCase()); return n;
   };
   used.add("summary");
-  // Summary sheet: the page title in a colored bar, what it shows, the link, then the totals
+
+  // Tidy each table before it becomes a sheet: a column that crams several things into one cell
+  // ("MHB MEDIA · Electioneering communication · TV ADVERTISING") becomes separate columns, and an amount
+  // with a filing link or a note after it ("$155,076 · https://…") becomes the amount plus a Report or Note column.
+  const tidy = t => {
+    if (!t.rows[0]?.head || t.rows.slice(1).some(r => r.head)) return t;   // only simple tables: one header row on top
+    const head = t.rows[0], body = t.rows.slice(1), ncol = Math.max(...t.rows.map(r => r.cells.length));
+    const amtLead = v => v.match(/^(-?\$[\d,]+(?:\.\d+)?) · (.+)$/);
+    const plan = [];   // output columns: { name, j: the column it comes from, get: cell text -> value, extra: may be dropped if empty }
+    for (let j = 0; j < ncol; j++) {
+      const hname = head.cells[j] || "", cells = body.map(r => r.cells[j] || "");
+      const names = (head.split?.[j] || "").split("|").filter(Boolean);
+      if (names.length > 1 && cells.some(v => v.includes(" · "))) {
+        // Fill the named columns in order; anything extra joins the last one
+        names.forEach((n, k) => plan.push({ name: n, j, extra: k > 0, get: v => { const p = v.split(" · "); return k < names.length - 1 ? p[k] || "" : p.slice(k).join(" · "); } }));
+      } else if (cells.some(amtLead) && cells.every(v => !v || money(v) != null || amtLead(v))) {
+        const rest = v => (amtLead(v)?.[2] || "").split(" · ");
+        plan.push({ name: hname, j, get: v => amtLead(v)?.[1] || v });
+        plan.push({ name: "Report", j, extra: true, get: v => rest(v).find(isUrl) || "" });
+        plan.push({ name: "Note", j, extra: true, get: v => rest(v).filter(p => p && !isUrl(p)).join(" · ") });
+      } else plan.push({ name: hname, j, get: v => v });
+    }
+    const keep = plan.filter(p => !p.extra || body.some(r => p.get(r.cells[p.j] || "")));
+    return { ...t, rows: [{ head: true, cells: keep.map(p => p.name) }, ...body.map(r => ({ head: false, cells: keep.map(p => p.get(r.cells[p.j] || "")) }))] };
+  };
+
+  // Summary sheet: the page title in a colored bar, what it shows, the link, the totals, a chart, then what's in the file
   const S = [], W = 4;
   const bar = v => [{ v, s: 1 }, ...Array(W - 1).fill({ v: "", s: 1 })];
   S.push(bar(page.title));
@@ -3859,60 +3907,127 @@ async function resultsXlsx() {
   if (page.headline) S.push([{ v: page.headline, s: 10 }]);
   S.push([{ v: location.href, s: 9, link: location.href }]);
   S.push([{ v: `Downloaded ${new Date().toLocaleString()} from Where the Money Goes (vendorledger.org). Amounts are from campaign finance reports as filed; see each sheet for details.`, s: 2 }]);
-  const merges = [`A1:${col(W - 1)}1`], heights = { 0: 30 };
-  S.forEach((r, i) => { if (i > 0) merges.push(`A${i + 1}:${col(W - 1)}${i + 1}`); if (i > 0 && r[0].v.length > 110) heights[i] = 15 * Math.ceil(r[0].v.length / 110); });
+  const merges = [`A1:${col(W - 1)}1`], heights = { 0: 34 };
+  S.forEach((r, i) => { if (i > 0) merges.push(`A${i + 1}:${col(W - 1)}${i + 1}`); if (i > 0 && r[0].v.length > 120) heights[i] = 15 * Math.ceil(r[0].v.length / 120); });
+  const parts = [];   // summary rows that are pieces of a total (they have a share): charted
   if (page.tiles.length) {
-    S.push([], [{ v: "At a glance", s: 3 }]);
+    S.push([], [{ v: "At a glance", s: 3 }]); heights[S.length - 1] = 22;
     for (const t of page.tiles) {
-      if ("head" in t) { S.push(t.head ? [{ v: t.head, s: 3 }] : []); continue; }
-      const m = money(t.value);
-      S.push([{ v: t.label, s: 10 }, m != null ? { v: m, s: 11 } : { v: t.value, s: 10 }, t.share ? { v: t.share, s: 2 } : null, t.note ? { v: t.note, s: 2 } : null]);
-      if (t.note) heights[S.length - 1] = 15 * Math.ceil(t.note.length / 70);
+      if ("head" in t) { if (t.head) { S.push([{ v: t.head, s: 3 }]); heights[S.length - 1] = 22; } continue; }
+      const m = money(t.value), n = m == null ? count(t.value) : null;
+      S.push([{ v: t.label, s: 15 }, m != null ? { v: m, s: 16 } : n != null ? { v: n, s: 22 } : { v: t.value, s: 16 }, { v: t.share || "", s: 17 }, { v: t.note || "", s: 17 }]);
+      heights[S.length - 1] = Math.max(22, 15 * Math.max(Math.ceil(t.label.length / 50), Math.ceil((t.note || "").length / 66)));
+      if (m != null && t.share) parts.push({ row: S.length, label: t.label, v: m });
     }
   }
-  if (page.tables.length) {
-    S.push([], [{ v: "In this file", s: 3 }]);
-    page.tables.forEach(t => { t.sheet = name(t.heading); S.push([{ v: t.sheet, s: 5 }, { v: `${t.rows.filter(r => !r.head).length.toLocaleString()} rows`, s: 2 }]); });
+  const tables = page.tables.map(tidy);
+  if (tables.length) {
+    S.push([], [{ v: "In this file", s: 3 }]); heights[S.length - 1] = 22;
+    tables.forEach(t => { t.sheet = name(t.heading); S.push([{ v: t.sheet, s: 24, sheetLink: t.sheet }, { v: `${t.rows.filter(r => !r.head).length.toLocaleString()} rows`, s: 17 }, { v: "", s: 17 }, { v: "", s: 17 }]); heights[S.length - 1] = 18; });
   }
-  sheets.push({ name: "Summary", ...sheet(S, [46, 20, 18, 70], { merges, heights }) });
-  // One sheet per table: its heading, then a header row frozen in place with filter buttons
-  for (const t of page.tables) {
+  // The chart: the pieces of the total, or else the top 10 of the first table with names and dollars
+  let chart = null;
+  if (parts.length >= 2) chart = { title: "Where the money went", cats: parts.map(p => p.label), vals: parts.map(p => p.v),
+    catRef: `Summary!$A$${parts[0].row}:$A$${parts.at(-1).row}`, valRef: `Summary!$B$${parts[0].row}:$B$${parts.at(-1).row}`, contiguous: parts.every((p, i) => !i || p.row === parts[i - 1].row + 1) };
+  if (!chart?.contiguous) {
+    chart = null;
+    for (const t of tables) {
+      const body = t.rows.filter(r => !r.head), nc = t.rows[0]?.cells.length || 0;
+      if (!t.rows[0]?.head || body.length < 2) continue;
+      const mc = [...Array(nc).keys()].filter(j => body.filter(r => money(r.cells[j]) != null).length >= body.length * 0.8);
+      const lc = [...Array(nc).keys()].find(j => body.every(r => money(r.cells[j]) == null && count(r.cells[j]) == null && date(r.cells[j]) == null) && body.some(r => r.cells[j]));
+      if (!mc.length || lc == null) continue;
+      const vj = mc.at(-1), top = body.slice(0, 10).filter(r => money(r.cells[vj]) != null);
+      if (top.length < 2) continue;
+      const q = `'${t.sheet.replace(/'/g, "''")}'`;
+      chart = { title: `${t.heading}: top ${top.length}`, cats: top.map(r => r.cells[lc]), vals: top.map(r => money(r.cells[vj])),
+        catRef: `${q}!$${col(lc)}$4:$${col(lc)}$${3 + top.length}`, valRef: `${q}!$${col(vj)}$4:$${col(vj)}$${3 + top.length}` };
+      break;
+    }
+  }
+  const chartAt = S.length + 1, chartRows = chart ? Math.max(10, 4 + chart.cats.length * 2) : 0;
+  sheets.push({ name: "Summary", ...sheet(S, [52, 18, 16, 66], { merges, heights, drawing: !!chart }) });
+
+  // One sheet per table: its heading, then a header row frozen in place with filter buttons, and a total row
+  for (const t of tables) {
     const ncol = Math.max(...t.rows.map(r => r.cells.length));
     const R = [[{ v: t.heading, s: 3 }], [{ v: page.title, s: 2 }]];
     const widths = Array(ncol).fill(8);
     let band = 0, headAt = -1;
+    const simple = t.rows[0]?.head && !t.rows.slice(1).some(r => r.head);
     for (const r of t.rows) {
       if (r.head) { if (headAt < 0) headAt = R.length; R.push(r.cells.map(v => ({ v, s: 4 }))); band = 0; }
       else {
         const sh = band++ % 2 === 1;
         R.push(r.cells.map(v => {
-          const m = money(v), n = m == null ? count(v) : null;
+          const m = money(v), d = m == null ? date(v) : null, n = m == null && d == null ? count(v) : null;
           if (v === "–") return { v: "", s: sh ? 6 : 5 };   // "none" in a dollar column: left blank
-          return m != null ? { v: m, s: sh ? 8 : 7 } : n != null ? { v: n, s: sh ? 13 : 12 } : isUrl(v) ? { v, s: sh ? 14 : 9, link: v } : { v, s: sh ? 6 : 5 };
+          return m != null ? { v: m, s: sh ? 8 : 7 } : d != null ? { v: d, s: sh ? 21 : 20 } : n != null ? { v: n, s: sh ? 13 : 12 }
+            : isUrl(v) ? { v, s: sh ? 14 : 9, link: v } : { v, s: sh ? 6 : 5 };
         }));
       }
-      r.cells.forEach((v, j) => { widths[j] = Math.max(widths[j], Math.min(isUrl(v) ? 30 : 60, String(v).length + 2)); });
+      r.cells.forEach((v, j) => { widths[j] = Math.max(widths[j], Math.min(isUrl(v) ? 30 : date(v) != null ? 14 : 60, String(v).length + 2)); });
     }
-    if (headAt < 0) { headAt = 2; }
-    const last = R.length;
-    sheets.push({ name: t.sheet, ...sheet(R, widths, { freeze: headAt + 1, filter: t.rows[0]?.head ? `A${headAt + 1}:${col(ncol - 1)}${last}` : "", heights: { [headAt]: 30 },
+    if (headAt < 0) headAt = 2;
+    const first = headAt + 2, last = R.length;
+    // Total row: adds up every dollar column (SUBTOTAL, so it follows the filter buttons)
+    const body = t.rows.filter(r => !r.head);
+    const moneyCols = [...Array(ncol).keys()].filter(j => j > 0 && body.some(r => money(r.cells[j]) != null) && body.every(r => !r.cells[j] || r.cells[j] === "–" || money(r.cells[j]) != null));
+    if (simple && moneyCols.length && body.length > 1) {
+      R.push([...Array(ncol).keys()].map(j => j === 0 ? { v: "Total", s: 18 }
+        : moneyCols.includes(j) ? { v: body.reduce((a, r) => a + (money(r.cells[j]) || 0), 0), f: `SUBTOTAL(109,${col(j)}${first}:${col(j)}${last})`, s: 19 } : { v: "", s: 23 }));
+    }
+    sheets.push({ name: t.sheet, headRow: headAt + 1, ...sheet(R, widths, { freeze: headAt + 1, filter: t.rows[0]?.head ? `A${headAt + 1}:${col(ncol - 1)}${last}` : "", heights: { [headAt]: 30, 0: 22 },
       merges: ncol > 1 ? [`A1:${col(ncol - 1)}1`, `A2:${col(ncol - 1)}2`] : [] }) });
   }
-  // The package: the parts Excel needs, zipped (stored, not compressed: simple and safe)
+  if (chart && !chart.catRef.startsWith("Summary")) {   // the chart's rows on a table sheet sit right under its header row
+    const t = sheets.find(s => chart.catRef.startsWith(`'${s.name.replace(/'/g, "''")}'`));
+    if (t) { const r0 = t.headRow + 1, r1 = r0 + chart.cats.length - 1; chart.catRef = chart.catRef.replace(/\$\d+:\$([A-Z]+)\$\d+$/, `$${r0}:$$$1$$${r1}`); chart.valRef = chart.valRef.replace(/\$\d+:\$([A-Z]+)\$\d+$/, `$${r0}:$$$1$$${r1}`); }
+  }
+  const chartXml = !chart ? "" : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<c:roundedCorners val="0"/><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1300" b="1"/></a:pPr><a:r><a:rPr lang="en-US" sz="1300" b="1"><a:solidFill><a:srgbClr val="2B4C7E"/></a:solidFill></a:rPr><a:t>${x(chart.title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>
+<c:autoTitleDeleted val="0"/><c:plotArea><c:layout/><c:barChart><c:barDir val="bar"/><c:grouping val="clustered"/><c:varyColors val="0"/>
+<c:ser><c:idx val="0"/><c:order val="0"/><c:spPr><a:solidFill><a:srgbClr val="2B4C7E"/></a:solidFill></c:spPr>
+<c:dLbls><c:numFmt formatCode="&quot;$&quot;#,##0" sourceLinked="0"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr><c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1000"/></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr><c:dLblPos val="outEnd"/><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>
+<c:cat><c:strRef><c:f>${x(chart.catRef)}</c:f><c:strCache><c:ptCount val="${chart.cats.length}"/>${chart.cats.map((v, i) => `<c:pt idx="${i}"><c:v>${x(v)}</c:v></c:pt>`).join("")}</c:strCache></c:strRef></c:cat>
+<c:val><c:numRef><c:f>${x(chart.valRef)}</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${chart.vals.length}"/>${chart.vals.map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join("")}</c:numCache></c:numRef></c:val></c:ser>
+<c:gapWidth val="50"/><c:axId val="111"/><c:axId val="222"/></c:barChart>
+<c:catAx><c:axId val="111"/><c:scaling><c:orientation val="maxMin"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr><c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1000"/></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr><c:crossAx val="222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>
+<c:valAx><c:axId val="222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/><c:axPos val="t"/><c:numFmt formatCode="&quot;$&quot;#,##0" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="111"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>
+<c:spPr><a:noFill/></c:spPr></c:plotArea><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln><a:solidFill><a:srgbClr val="E3E1DC"/></a:solidFill></a:ln></c:spPr></c:chartSpace>`;
+  const drawingXml = !chart ? "" : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:twoCellAnchor editAs="oneCell">
+<xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${chartAt}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${chartAt + chartRows}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>
+<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>`;
+  // Defined names: filter ranges, and the header row repeated at the top of every printed page
+  const abs = ref => ref.replace(/([A-Z]+)(\d+)/g, "$$$1$$$2");
+  const q = n => `'${x(n.replace(/'/g, "''"))}'`;
+  const defined = sheets.map((s, i) => {
+    if (!i) return "";
+    const f = s.xml.match(/autoFilter ref="([^"]+)"/);
+    return (f ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${q(s.name)}!${abs(f[1])}</definedName>` : "")
+      + (s.headRow ? `<definedName name="_xlnm.Print_Titles" localSheetId="${i}">${q(s.name)}!$${s.headRow}:$${s.headRow}</definedName>` : "");
+  }).join("");
   const files = [
     ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>
 <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`],
+${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}${chart ? `<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/><Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>` : ""}</Types>`],
     ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
     ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${x(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets>
-<definedNames>${sheets.map((s, i) => i && /autoFilter ref="([^"]+)"/.test(s.xml) ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">'${x(s.name.replace(/'/g, "''"))}'!$${s.xml.match(/autoFilter ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/).slice(1).reduce((a, v, k) => a + (k === 2 ? ":$" : k % 2 ? "$" : "") + v, "")}</definedName>` : "").join("")}</definedNames></workbook>`],
+${defined ? `<definedNames>${defined}</definedNames>` : ""}</workbook>`],
     ["xl/_rels/workbook.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((s, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
     ["xl/styles.xml", styles],
     ...sheets.flatMap((s, i) => [[`xl/worksheets/sheet${i + 1}.xml`, s.xml], ...(s.rels ? [[`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, s.rels]] : [])]),
+    ...(chart ? [["xl/drawings/drawing1.xml", drawingXml],
+      ["xl/drawings/_rels/drawing1.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>`],
+      ["xl/charts/chart1.xml", chartXml]] : []),
   ];
   return zipFiles(files);
 }
