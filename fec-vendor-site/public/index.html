@@ -1378,7 +1378,7 @@ async function campaignSpending(id, cycle) {
       : sumBy(pays, r => vendorKey(r.recipient_name), r => r.disbursement_amount);
     const paid = complete ? vendors.reduce((a, v) => a + v.total, 0) + restVendor : pays.reduce((a, r) => a + (r.disbursement_amount || 0), 0);
     setRaceTiles(paid, !complete);
-    el.innerHTML = `<h3>The campaign's own spending</h3>
+    el.innerHTML = `<span hidden data-fec-ids="${esc(used.map(c => c.committee_id).join(" "))}" data-fec-cycle="${cycle}"></span><h3>The campaign's own spending</h3>
       <p class="msg">${cms.slice(0, 3).map(c => groupLink(c.committee_id, c.name)).join(", ")}${cms.length > 3 ? ` and ${cms.length - 3} more` : ""}
         paid <b>${money(paid)}</b> to ${complete ? "vendors and people" : `${vendors.length.toLocaleString()} vendors and people`} in ${cycle - 1}–${cycle}.</p>
       ${renamed ? `<p class="note">The FEC no longer lists ${cms.length > 1 ? "these" : "this"} as a campaign committee, usually because the campaign was turned into a PAC after the race, so it appears under its newer name.</p>` : ""}
@@ -1644,7 +1644,7 @@ async function showGroup(id, name) {
       <div class="scroll"><table><tr><th>Paid to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${restRows.slice(0, 25).map(v => `<tr><td>${esc(v.key)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
       </table></div>`;
-    $("results").innerHTML = html + `</div>`;
+    $("results").innerHTML = html + `<span hidden data-fec-ids="${esc(id)}" data-fec-cycle="${cycle}"></span></div>`;
     appendOrgReports(cycle, r => r.committee_id === id, r => r.committee_id === id);
   } catch (err) { showError($("results"), err); }
 }
@@ -3793,8 +3793,49 @@ function resultsCsv() {
 // A real .xlsx file, built here in the browser (no outside code): a Summary sheet with the page's totals, then one
 // sheet per table with a colored header row that stays put while scrolling, filter buttons, dollar formatting and
 // sensible column widths. Opens in Excel, Google Sheets and Numbers.
+// The FEC's own spending summary for a committee (what its committee page on fec.gov shows), for the spreadsheet only:
+// one lookup per committee, made when someone downloads, never on a page view. Lines missing for a kind of committee are skipped.
+const FEC_SPENT = [
+  ["Total spent", "disbursements", 0],
+  ["Operating expenditures", "operating_expenditures", 1],
+  ["Allocated, federal share", "shared_fed_operating_expenditures", 2],
+  ["Allocated, nonfederal share", "shared_nonfed_operating_expenditures", 2],
+  ["Other federal operating expenditures", "other_fed_operating_expenditures", 2],
+  ["Transfers to affiliated committees", "transfers_to_affiliated_committee", 1],
+  ["Transfers to other authorized committees", "transfers_to_other_authorized_committee", 1],
+  ["Contributions to other committees", "fed_candidate_committee_contributions", 1],
+  ["Independent expenditures", "independent_expenditures", 1],
+  ["Party coordinated expenditures", "coordinated_expenditures_by_party_committee", 1],
+  ["Loans made", "loans_made", 1],
+  ["Loan repayments made", "loan_repayments_made", 1],
+  ["Loan repayments made", "loan_repayments", 1],
+  ["Contribution refunds", "contribution_refunds", 1],
+  ["Refunds to people", "refunded_individual_contributions", 2],
+  ["Refunds to party committees", "refunded_political_party_committee_contributions", 2],
+  ["Refunds to other committees", "refunded_other_political_committee_contributions", 2],
+  ["Other disbursements", "other_disbursements", 1],
+  ["Federal election activity", "fed_election_activity", 1],
+];
+const FEC_CASH = [["Cash on hand at the start", "cash_on_hand_beginning_period"], ["Cash on hand at the end", "last_cash_on_hand_end_period"], ["Debts the committee owes", "last_debts_owed_by_committee"]];
+const fecSpendCache = {};
+async function fecSpending(ids, cycle) {
+  const key = ids.join(",") + "|" + cycle;
+  if (key in fecSpendCache) return fecSpendCache[key];
+  try {
+    const all = (await Promise.all(ids.slice(0, 3).map(id => fec(`/committee/${id}/totals/`, { cycle }).then(d => (d.results || []).find(r => Number(r.cycle) === Number(cycle)) || null)))).filter(Boolean);
+    if (!all.length) return fecSpendCache[key] = null;
+    const sum = {};
+    for (const [, f] of [...FEC_SPENT, ...FEC_CASH]) if (all.some(t => typeof t[f] === "number")) sum[f] = all.reduce((a, t) => a + (t[f] || 0), 0);
+    const dates = all.map(t => [t.coverage_start_date, t.coverage_end_date]);
+    sum.from = dates.map(d => d[0]).filter(Boolean).sort()[0] || ""; sum.to = dates.map(d => d[1]).filter(Boolean).sort().at(-1) || "";
+    return fecSpendCache[key] = sum;
+  } catch { return fecSpendCache[key] = null; }   // the spreadsheet still downloads without it
+}
 async function resultsXlsx() {
   const page = resultsTables();
+  const fecMark = $("results").querySelector("[data-fec-ids]");
+  const fecIds = fecMark ? fecMark.dataset.fecIds.split(" ").filter(Boolean) : [];
+  const spent = fecIds.length ? await fecSpending(fecIds, fecMark.dataset.fecCycle) : null;
   const x = s => String(s ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const col = n => { let s = ""; for (n++; n; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; };
   // Styles (cellXfs order): 0 plain · 1 title bar · 2 grey note · 3 sheet heading · 4 header row · 5 text · 6 text, shaded row
@@ -3814,7 +3855,7 @@ async function resultsXlsx() {
 <fill><patternFill patternType="solid"><fgColor rgb="${NAVY}"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="${SHADE}"/></patternFill></fill></fills>
 <borders count="3"><border/><border><bottom style="thin"><color rgb="${LINE}"/></bottom></border><border><top style="medium"><color rgb="${NAVY}"/></top><bottom style="medium"><color rgb="${NAVY}"/></bottom></border></borders>
 <cellStyleXfs count="1"><xf/></cellStyleXfs>
-<cellXfs count="25">
+<cellXfs count="26">
 <xf/>
 <xf fontId="1" fillId="2" applyFont="1" applyFill="1"><alignment vertical="center" indent="1"/></xf>
 <xf fontId="2" applyFont="1"><alignment wrapText="1" vertical="top"/></xf>
@@ -3840,6 +3881,7 @@ async function resultsXlsx() {
 <xf numFmtId="3" fontId="6" borderId="1" applyNumberFormat="1" applyFont="1" applyBorder="1"><alignment horizontal="right" vertical="center"/></xf>
 <xf borderId="2" applyBorder="1"/>
 <xf fontId="5" borderId="1" applyFont="1" applyBorder="1"><alignment vertical="center"/></xf>
+<xf borderId="1" applyBorder="1"><alignment vertical="top" indent="2"/></xf>
 </cellXfs></styleSheet>`;
   const money = t => { const m = String(t).match(/^(-?)\$([\d,]+(?:\.\d+)?)$/); return m ? Number(m[1] + m[2].replace(/,/g, "")) : null; };
   const count = t => /^\d{1,3}(,\d{3})+$|^\d{1,6}$/.test(t) ? Number(t.replace(/,/g, "")) : null;
@@ -3935,12 +3977,37 @@ async function resultsXlsx() {
       heights[S.length - 1] = Math.max(22, 15 * Math.max(Math.ceil(t.label.length / 50), Math.ceil((t.note || "").length / 66)));
     }
   }
+  const SPENT_TAB = "FEC spending summary";
+  const fecDate = d => d ? new Date(d.slice(0, 10) + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
+  const fecWhen = spent ? `As reported to the FEC${spent.from && spent.to ? `, ${fecDate(spent.from)} to ${fecDate(spent.to)}` : ""}${fecIds.length > 1 ? ` (${fecIds.length} committees added together)` : ""}` : "";
+  if (spent && typeof spent.disbursements === "number") {
+    used.add(SPENT_TAB.toLowerCase());
+    S.push([], [{ v: "Spending reported to the FEC", s: 3 }], [{ v: fecWhen, s: 2 }]); heights[S.length - 2] = 22;
+    for (const [label, f, level] of FEC_SPENT) if (level < 2 && spent[f] && !(level && S.some(r => r[0]?.v === label)))
+      { S.push([{ v: label, s: 15 }, { v: spent[f], s: 16 }, { v: "", s: 17 }, { v: "", s: 17 }]); heights[S.length - 1] = 22; }
+    S.push([{ v: `See every line: ${SPENT_TAB}`, s: 24, sheetLink: SPENT_TAB }]);
+  }
   const tables = page.tables.map(tidy);
   if (tables.length) {
     S.push([], [{ v: "In this file", s: 3 }]); heights[S.length - 1] = 22;
     tables.forEach(t => { t.sheet = name(t.heading); S.push([{ v: t.heading, s: 24, sheetLink: t.sheet }, { v: "", s: 17 }, { v: "", s: 17 }, { v: "", s: 17 }]); merges.push(`A${S.length}:${col(W - 1)}${S.length}`); heights[S.length - 1] = 18; });
   }
   sheets.push({ name: "Summary", ...sheet(S, [52, 18, 16, 66], { merges, heights }) });
+  if (spent && typeof spent.disbursements === "number") {
+    const F = [[{ v: SPENT_TAB, s: 3 }], [{ v: title, s: 2 }], [{ v: fecWhen, s: 2 }]];
+    const prof = `https://www.fec.gov/data/committee/${encodeURIComponent(fecIds[0])}/?cycle=${encodeURIComponent(fecMark.dataset.fecCycle)}`;
+    F.push([{ v: "This committee on fec.gov", s: 9, link: prof }], [], [{ v: "What was spent", s: 4 }, { v: "Amount", s: 4 }]);
+    const seen = new Set();
+    for (const [label, f, level] of FEC_SPENT) {
+      if (typeof spent[f] !== "number" || seen.has(label) || (level === 2 && !spent[f])) continue;
+      seen.add(label);
+      F.push(level === 0 ? [{ v: label, s: 18 }, { v: spent[f], s: 19 }] : [{ v: label, s: level === 2 ? 25 : 5 }, { v: spent[f], s: 7 }]);
+    }
+    const cash = FEC_CASH.filter(([, f]) => typeof spent[f] === "number");
+    if (cash.length) { F.push([], [{ v: "Cash and debts", s: 4 }, { v: "Amount", s: 4 }]); for (const [label, f] of cash) F.push([{ v: label, s: 5 }, { v: spent[f], s: 7 }]); }
+    F.push([], [{ v: "Newly filed reports can take up to 48 hours to show up in the FEC's totals.", s: 2 }]);
+    sheets.push({ name: SPENT_TAB, ...sheet(F, [58, 20], { merges: [] }) });
+  }
 
   // One sheet per table: its heading, then a header row frozen in place with filter buttons, and a total row
   for (const t of tables) {
