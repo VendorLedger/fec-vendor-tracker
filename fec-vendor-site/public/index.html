@@ -236,6 +236,8 @@ if (SIGN_IN) {
   .citebox p { margin: 4px 0 0; user-select: all; overflow-wrap: anywhere; }
   .toolbar .linkbox { flex-basis: 100%; font-size: 13px; padding: 6px 8px; }
   .print-only { display: none; }
+  #csvLine { display: none; margin: -4px 4px 16px; }   /* the plain CSV download, under any results page */
+  #results:has(.toolbar) + #csvLine { display: block; }
   #toTop { position: fixed; right: 18px; bottom: 18px; z-index: 50; padding: 10px 16px; border-radius: 999px; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
   .limited:not(.expanded) .more { display: none; }
   .showall { margin-top: 8px; padding: 6px 12px; font-size: 14px; }
@@ -404,6 +406,7 @@ if (SIGN_IN) {
   </div>
 
   <div id="results"></div>
+  <p id="csvLine" class="note no-print">Need plain data for another program? <button type="button" class="link" data-csv>Download this page as a CSV file</button></p>
   <button type="button" id="toTop" class="no-print" data-newsearch data-home hidden title="Back to the start page">⌂ Home</button>
   <!-- About the data: what each source covers and what's left out. "About the data →" at the top opens it. -->
   <details id="about" class="about no-print"><summary><b>About the data</b></summary>
@@ -2029,7 +2032,7 @@ document.addEventListener("click", e => {
 // A Print button for the top of any results page, plus a line that only appears on paper.
 // How many pages deep the person has gone in this app (0 = the page they opened), for the "← Back" button
 const pageNo = () => Number(history.state?.n) || 0;
-const printBar = () => `${pageNo() > 0 ? `<button type="button" class="link backbtn no-print" data-back title="Go back to the page you were on before">← Back</button>` : ""}<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-cite title="Copy a ready-made citation for this page: title, cycle, data source, date and link">📝 Cite this</button><button class="secondary" data-xlsx title="Download this page as an Excel file: a summary sheet, then one sheet per table, formatted and ready to sort and filter. Opens in Excel, Google Sheets and Numbers.">⬇ Excel</button><button class="secondary" data-csv title="Download the tables on this page as a plain spreadsheet file (CSV)">⬇ CSV</button><button class="secondary" data-print-summary title="Print or save a one-page summary: totals and the top 10 of each main list. To print the whole page, use your browser's Print (⌘P or Ctrl+P).">🖨 Print summary</button></div>`;
+const printBar = () => `${pageNo() > 0 ? `<button type="button" class="link backbtn no-print" data-back title="Go back to the page you were on before">← Back</button>` : ""}<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-cite title="Copy a ready-made citation for this page: title, cycle, data source, date and link">📝 Cite this</button><button class="secondary" data-xlsx title="Download this page as a spreadsheet: a summary sheet, then one sheet per table, formatted and ready to sort and filter. Opens in Excel, Google Sheets (drag it into Google Drive, or File → Import) and Numbers.">⬇ Spreadsheet</button><button class="secondary" data-print-summary title="Print or save a one-page summary: totals and the top 10 of each main list. To print the whole page, use your browser's Print (⌘P or Ctrl+P).">🖨 Print summary</button></div>`;
 // The line printed under the title: when it was printed and where the numbers come from (FEC only unless a list of sources is given)
 const SOURCE_TEXT = {
   fec: "Federal Election Commission campaign finance reports (api.open.fec.gov)",
