@@ -3840,7 +3840,7 @@ async function resultsXlsx() {
   const isUrl = t => /^https?:\/\/\S+$/.test(t);
   const FOOT = "&amp;L&amp;8Source: Where the Money Goes · vendorledger.org&amp;R&amp;8Page &amp;P of &amp;N";
   // One sheet's XML. rows: [[{v, s, link, sheetLink, f}]]; widths: column widths
-  const sheet = (rows, widths, { freeze = 0, filter = "", merges = [], heights = {}, drawing = false } = {}) => {
+  const sheet = (rows, widths, { freeze = 0, filter = "", merges = [], heights = {} } = {}) => {
     const links = [], inner = [];
     const body = rows.map((r, i) => `<row r="${i + 1}"${heights[i] ? ` ht="${heights[i]}" customHeight="1"` : ""}>${r.map((c, j) => {
       if (!c) return "";
@@ -3858,9 +3858,8 @@ async function resultsXlsx() {
 <cols>${widths.map((w, j) => `<col min="${j + 1}" max="${j + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>
 <sheetData>${body}</sheetData>${filter ? `<autoFilter ref="${filter}"/>` : ""}${merges.length ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : ""}${links.length || inner.length ? `<hyperlinks>${links.map((l, k) => `<hyperlink ref="${l.ref}" r:id="rId${k + 1}"/>`).join("")}${inner.map(l => `<hyperlink ref="${l.ref}" location="${x(`'${l.to.replace(/'/g, "''")}'!A1`)}" display="${x(l.to)}"/>`).join("")}</hyperlinks>` : ""}
 <pageMargins left="0.5" right="0.5" top="0.6" bottom="0.7" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>
-<headerFooter><oddFooter>${FOOT}</oddFooter></headerFooter>${drawing ? `<drawing r:id="rId${links.length + 1}"/>` : ""}</worksheet>`;
+<headerFooter><oddFooter>${FOOT}</oddFooter></headerFooter></worksheet>`;
     const relList = links.map((l, k) => `<Relationship Id="rId${k + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${x(l.url)}" TargetMode="External"/>`);
-    if (drawing) relList.push(`<Relationship Id="rId${links.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>`);
     const rels = relList.length ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relList.join("")}</Relationships>` : null;
     return { xml, rels };
@@ -3899,7 +3898,7 @@ async function resultsXlsx() {
     return { ...t, rows: [{ head: true, cells: keep.map(p => p.name) }, ...body.map(r => ({ head: false, cells: keep.map(p => p.get(r.cells[p.j] || "")) }))] };
   };
 
-  // Summary sheet: the page title in a colored bar, what it shows, the link, the totals, a chart, then what's in the file
+  // Summary sheet: the page title in a colored bar, what it shows, the link, the totals, then what's in the file
   const S = [], W = 4;
   const bar = v => [{ v, s: 1 }, ...Array(W - 1).fill({ v: "", s: 1 })];
   S.push(bar(page.title));
@@ -3909,7 +3908,6 @@ async function resultsXlsx() {
   S.push([{ v: `Downloaded ${new Date().toLocaleString()} from Where the Money Goes (vendorledger.org). Amounts are from campaign finance reports as filed; see each sheet for details.`, s: 2 }]);
   const merges = [`A1:${col(W - 1)}1`], heights = { 0: 34 };
   S.forEach((r, i) => { if (i > 0) merges.push(`A${i + 1}:${col(W - 1)}${i + 1}`); if (i > 0 && r[0].v.length > 120) heights[i] = 15 * Math.ceil(r[0].v.length / 120); });
-  const parts = [];   // summary rows that are pieces of a total (they have a share): charted
   if (page.tiles.length) {
     S.push([], [{ v: "At a glance", s: 3 }]); heights[S.length - 1] = 22;
     for (const t of page.tiles) {
@@ -3917,36 +3915,14 @@ async function resultsXlsx() {
       const m = money(t.value), n = m == null ? count(t.value) : null;
       S.push([{ v: t.label, s: 15 }, m != null ? { v: m, s: 16 } : n != null ? { v: n, s: 22 } : { v: t.value, s: 16 }, { v: t.share || "", s: 17 }, { v: t.note || "", s: 17 }]);
       heights[S.length - 1] = Math.max(22, 15 * Math.max(Math.ceil(t.label.length / 50), Math.ceil((t.note || "").length / 66)));
-      if (m != null && t.share) parts.push({ row: S.length, label: t.label, v: m });
     }
   }
   const tables = page.tables.map(tidy);
   if (tables.length) {
     S.push([], [{ v: "In this file", s: 3 }]); heights[S.length - 1] = 22;
-    tables.forEach(t => { t.sheet = name(t.heading); S.push([{ v: t.sheet, s: 24, sheetLink: t.sheet }, { v: `${t.rows.filter(r => !r.head).length.toLocaleString()} rows`, s: 17 }, { v: "", s: 17 }, { v: "", s: 17 }]); heights[S.length - 1] = 18; });
+    tables.forEach(t => { t.sheet = name(t.heading); S.push([{ v: t.heading, s: 24, sheetLink: t.sheet }, { v: "", s: 17 }, { v: "", s: 17 }, { v: "", s: 17 }]); merges.push(`A${S.length}:${col(W - 1)}${S.length}`); heights[S.length - 1] = 18; });
   }
-  // The chart: the pieces of the total, or else the top 10 of the first table with names and dollars
-  let chart = null;
-  if (parts.length >= 2) chart = { title: "Where the money went", cats: parts.map(p => p.label), vals: parts.map(p => p.v),
-    catRef: `Summary!$A$${parts[0].row}:$A$${parts.at(-1).row}`, valRef: `Summary!$B$${parts[0].row}:$B$${parts.at(-1).row}`, contiguous: parts.every((p, i) => !i || p.row === parts[i - 1].row + 1) };
-  if (!chart?.contiguous) {
-    chart = null;
-    for (const t of tables) {
-      const body = t.rows.filter(r => !r.head), nc = t.rows[0]?.cells.length || 0;
-      if (!t.rows[0]?.head || body.length < 2) continue;
-      const mc = [...Array(nc).keys()].filter(j => body.filter(r => money(r.cells[j]) != null).length >= body.length * 0.8);
-      const lc = [...Array(nc).keys()].find(j => body.every(r => money(r.cells[j]) == null && count(r.cells[j]) == null && date(r.cells[j]) == null) && body.some(r => r.cells[j]));
-      if (!mc.length || lc == null) continue;
-      const vj = mc.at(-1), top = body.slice(0, 10).filter(r => money(r.cells[vj]) != null);
-      if (top.length < 2) continue;
-      const q = `'${t.sheet.replace(/'/g, "''")}'`;
-      chart = { title: `${t.heading}: top ${top.length}`, cats: top.map(r => r.cells[lc]), vals: top.map(r => money(r.cells[vj])),
-        catRef: `${q}!$${col(lc)}$4:$${col(lc)}$${3 + top.length}`, valRef: `${q}!$${col(vj)}$4:$${col(vj)}$${3 + top.length}` };
-      break;
-    }
-  }
-  const chartAt = S.length + 1, chartRows = chart ? Math.max(10, 4 + chart.cats.length * 2) : 0;
-  sheets.push({ name: "Summary", ...sheet(S, [52, 18, 16, 66], { merges, heights, drawing: !!chart }) });
+  sheets.push({ name: "Summary", ...sheet(S, [52, 18, 16, 66], { merges, heights }) });
 
   // One sheet per table: its heading, then a header row frozen in place with filter buttons, and a total row
   for (const t of tables) {
@@ -3980,27 +3956,6 @@ async function resultsXlsx() {
     sheets.push({ name: t.sheet, headRow: headAt + 1, ...sheet(R, widths, { freeze: headAt + 1, filter: t.rows[0]?.head ? `A${headAt + 1}:${col(ncol - 1)}${last}` : "", heights: { [headAt]: 30, 0: 22 },
       merges: ncol > 1 ? [`A1:${col(ncol - 1)}1`, `A2:${col(ncol - 1)}2`] : [] }) });
   }
-  if (chart && !chart.catRef.startsWith("Summary")) {   // the chart's rows on a table sheet sit right under its header row
-    const t = sheets.find(s => chart.catRef.startsWith(`'${s.name.replace(/'/g, "''")}'`));
-    if (t) { const r0 = t.headRow + 1, r1 = r0 + chart.cats.length - 1; chart.catRef = chart.catRef.replace(/\$\d+:\$([A-Z]+)\$\d+$/, `$${r0}:$$$1$$${r1}`); chart.valRef = chart.valRef.replace(/\$\d+:\$([A-Z]+)\$\d+$/, `$${r0}:$$$1$$${r1}`); }
-  }
-  const chartXml = !chart ? "" : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<c:roundedCorners val="0"/><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1300" b="1"/></a:pPr><a:r><a:rPr lang="en-US" sz="1300" b="1"><a:solidFill><a:srgbClr val="2B4C7E"/></a:solidFill></a:rPr><a:t>${x(chart.title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>
-<c:autoTitleDeleted val="0"/><c:plotArea><c:layout/><c:barChart><c:barDir val="bar"/><c:grouping val="clustered"/><c:varyColors val="0"/>
-<c:ser><c:idx val="0"/><c:order val="0"/><c:spPr><a:solidFill><a:srgbClr val="2B4C7E"/></a:solidFill></c:spPr>
-<c:dLbls><c:numFmt formatCode="&quot;$&quot;#,##0" sourceLinked="0"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr><c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1000"/></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr><c:dLblPos val="outEnd"/><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>
-<c:cat><c:strRef><c:f>${x(chart.catRef)}</c:f><c:strCache><c:ptCount val="${chart.cats.length}"/>${chart.cats.map((v, i) => `<c:pt idx="${i}"><c:v>${x(v)}</c:v></c:pt>`).join("")}</c:strCache></c:strRef></c:cat>
-<c:val><c:numRef><c:f>${x(chart.valRef)}</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${chart.vals.length}"/>${chart.vals.map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join("")}</c:numCache></c:numRef></c:val></c:ser>
-<c:gapWidth val="50"/><c:axId val="111"/><c:axId val="222"/></c:barChart>
-<c:catAx><c:axId val="111"/><c:scaling><c:orientation val="maxMin"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr><c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1000"/></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr><c:crossAx val="222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>
-<c:valAx><c:axId val="222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/><c:axPos val="t"/><c:numFmt formatCode="&quot;$&quot;#,##0" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="111"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>
-<c:spPr><a:noFill/></c:spPr></c:plotArea><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln><a:solidFill><a:srgbClr val="E3E1DC"/></a:solidFill></a:ln></c:spPr></c:chartSpace>`;
-  const drawingXml = !chart ? "" : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:twoCellAnchor editAs="oneCell">
-<xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${chartAt}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${chartAt + chartRows}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
-<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>
-<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>`;
   // Defined names: filter ranges, and the header row repeated at the top of every printed page
   const abs = ref => ref.replace(/([A-Z]+)(\d+)/g, "$$$1$$$2");
   const q = n => `'${x(n.replace(/'/g, "''"))}'`;
@@ -4014,7 +3969,7 @@ async function resultsXlsx() {
     ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>
 <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}${chart ? `<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/><Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>` : ""}</Types>`],
+${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`],
     ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
     ["xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -4024,10 +3979,6 @@ ${defined ? `<definedNames>${defined}</definedNames>` : ""}</workbook>`],
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((s, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
     ["xl/styles.xml", styles],
     ...sheets.flatMap((s, i) => [[`xl/worksheets/sheet${i + 1}.xml`, s.xml], ...(s.rels ? [[`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, s.rels]] : [])]),
-    ...(chart ? [["xl/drawings/drawing1.xml", drawingXml],
-      ["xl/drawings/_rels/drawing1.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>`],
-      ["xl/charts/chart1.xml", chartXml]] : []),
   ];
   return zipFiles(files);
 }
