@@ -3901,10 +3901,14 @@ async function resultsXlsx() {
   // Summary sheet: the page title in a colored bar, what it shows, the link, the totals, then what's in the file
   const S = [], W = 4;
   const bar = v => [{ v, s: 1 }, ...Array(W - 1).fill({ v: "", s: 1 })];
-  S.push(bar(page.title));
+  // "KRISHNADASAN DEBORAH M (Deb Krishnadasan)": the everyday name goes in the title, the name as filed on a line below
+  const filed = page.title.match(/^([^a-z()]+) \(([^()]*[a-z][^()]*)\)$/);
+  const title = filed ? filed[2] : page.title;
+  S.push(bar(title));
+  if (filed) S.push([{ v: `Filed as ${filed[1]}`, s: 2 }]);
   if (page.sub) S.push([{ v: page.sub, s: 2 }]);
   if (page.headline) S.push([{ v: page.headline, s: 10 }]);
-  S.push([{ v: location.href, s: 9, link: location.href }]);
+  S.push([{ v: "View this page on vendorledger.org", s: 9, link: location.href }]);
   S.push([{ v: `Downloaded ${new Date().toLocaleString()} from Where the Money Goes (vendorledger.org). Amounts are from campaign finance reports as filed; see each sheet for details.`, s: 2 }]);
   const merges = [`A1:${col(W - 1)}1`], heights = { 0: 34 };
   S.forEach((r, i) => { if (i > 0) merges.push(`A${i + 1}:${col(W - 1)}${i + 1}`); if (i > 0 && r[0].v.length > 120) heights[i] = 15 * Math.ceil(r[0].v.length / 120); });
@@ -3927,7 +3931,7 @@ async function resultsXlsx() {
   // One sheet per table: its heading, then a header row frozen in place with filter buttons, and a total row
   for (const t of tables) {
     const ncol = Math.max(...t.rows.map(r => r.cells.length));
-    const R = [[{ v: t.heading, s: 3 }], [{ v: page.title, s: 2 }]];
+    const R = [[{ v: t.heading, s: 3 }], [{ v: title, s: 2 }]];
     const widths = Array(ncol).fill(8);
     let band = 0, headAt = -1;
     const simple = t.rows[0]?.head && !t.rows.slice(1).some(r => r.head);
@@ -3942,7 +3946,7 @@ async function resultsXlsx() {
             : isUrl(v) ? { v, s: sh ? 14 : 9, link: v } : { v, s: sh ? 6 : 5 };
         }));
       }
-      r.cells.forEach((v, j) => { widths[j] = Math.max(widths[j], Math.min(isUrl(v) ? 30 : date(v) != null ? 14 : 60, String(v).length + 2)); });
+      r.cells.forEach((v, j) => { widths[j] = Math.max(widths[j], Math.min(isUrl(v) ? 30 : date(v) != null ? 14 : 45, String(v).length + 2)); });
     }
     if (headAt < 0) headAt = 2;
     const first = headAt + 2, last = R.length;
