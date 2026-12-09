@@ -3471,6 +3471,10 @@ const isSelfPayment = r => {
   const to = vkey(r.recipient_name), from = vkey(r.committee?.name);
   if (!to || !from) return false;
   if (to === from) return true;
+  // ActBlue's and WinRed's own committees (ActBlue Texas, WinRed PAC) paying their parent company: fees moved inside the platform
+  // (payer: "ActBlue", "ActBlue Texas", "WinRed", "WinRed PAC"; a group merely named "Win Red States" isn't one of them)
+  const plat = n => (/^(ACT ?BLUE|WIN ?RED)\b/.exec(n) || [""])[0].replace(" ", "");
+  if (plat(from) && plat(from) === plat(to) && /^(ACT ?BLUE( [A-Z]+){0,3}|WIN ?RED( PAC)?)$/.test(from)) return true;
   const first = from.split(" ")[0];
   return first.length >= 3 && to.split(" ")[0] === first && (OWN_ACCOUNT.test(to) || /RECAPTURE/i.test(r.disbursement_description || ""));
 };
