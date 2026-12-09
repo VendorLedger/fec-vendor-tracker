@@ -3340,11 +3340,23 @@ function fromTopFile(t, min, split = false) {
 // pro-Democratic = supporting a Democrat or opposing a Republican, and the reverse for pro-Republican.
 function groupLeans(ieRows) {
   const lean = new Map();
+  // California and Washington use top-two general elections, so two candidates of the same party can face each other.
+  // In such a race, attacking a Democrat (or Republican) doesn't show which side a group is on. A race counts as
+  // one-party when every candidate that outside ads mention in its general election is from the same party.
+  const raceOf = id => /^[HS]\d(CA|WA)/.test(id || "") ? id[0] + id.slice(2, 4) + (id[0] === "H" ? id.slice(4, 6) : "") : null;
+  const raceCands = new Map();
+  for (const r of ieRows) {
+    const race = /^G/.test(r.election_type || "") && raceOf(r.candidate_id);
+    if (!race || !r.candidate_party) continue;
+    if (!raceCands.has(race)) raceCands.set(race, new Map());
+    raceCands.get(race).set(r.candidate_id, r.candidate_party);
+  }
+  const oneParty = r => { const m = raceCands.get(raceOf(r.candidate_id)); return !!m && m.size >= 2 && [...m.values()].every(p => p === r.candidate_party); };
   for (const r of ieRows) {
     const party = r.candidate_party, so = r.support_oppose_indicator;
     // Attacking a Republican only signals "pro-Democratic" in a general election;
     // in a primary or runoff it is usually one Republican's allies attacking another.
-    const general = /^[GS]/.test(r.election_type || "");
+    const general = /^[GS]/.test(r.election_type || "") && !(so === "O" && oneParty(r));
     const side = (so === "S" && party === "DEM") || (so === "O" && party === "REP" && general) ? "dem"
                : (so === "S" && party === "REP") || (so === "O" && party === "DEM" && general) ? "rep" : null;
     if (!side) continue;
@@ -3374,6 +3386,8 @@ const CONDUITS = { C00401224: "ActBlue", C00694323: "WinRed" };
 const conduitOk = r => !CONDUITS[r.committee_id] || String(r.line_number || "").toUpperCase().endsWith("21B");
 // Sides that are known for certain: ActBlue serves Democrats, WinRed serves Republicans.
 const KNOWN_SIDE = { C00401224: "dem", C00694323: "rep" };
+// A group that registered with the FEC as Democratic or Republican is taken at its word, before guessing from its spending
+const regSide = c => c?.party === "DEM" ? "dem" : c?.party === "REP" ? "rep" : null;
 
 // Groups often work through several committees: e.g. SMP (a PAC) funds WinSenate, which runs the ads.
 // The FEC record for each committee names its affiliate, so link those into one "group family".
@@ -3405,6 +3419,8 @@ function getFecSides(cycle) {
     const leans = familyLeans(ieReal, bReal.filter(isTransfer), fam);
     return id => {
       if (KNOWN_SIDE[id]) return KNOWN_SIDE[id];
+      const own = t.cm[id] && regSide({ party: t.cm[id][2] });
+      if (own) return own;
       const l = leans.get(fam.root(id));
       return l && l.dem !== l.rep ? (l.dem > l.rep ? "dem" : "rep") : null;
     };
@@ -3502,7 +3518,8 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     const fam = buildFamilies([...ieReal.map(r => r.committee), ...bReal.map(r => r.committee), ...bReal.map(r => r.recipient_committee)]);
     const leansFam = familyLeans(ieReal, bReal.filter(isTransfer), fam);
     const leans = new Map([...ieReal, ...bReal].map(r => [r.committee_id, leansFam.get(fam.root(r.committee_id))]).filter(([, l]) => l));
-    const keepGroup = id => !oneSide || (KNOWN_SIDE[id] ? KNOWN_SIDE[id] === want : (l => l && (want === "dem" ? l.dem > l.rep : l.rep > l.dem))(leansFam.get(fam.root(id))));
+    const ownSide = new Map([...ieReal, ...other.rows].map(r => [r.committee_id, regSide(r.committee)]).filter(([, s]) => s));
+    const keepGroup = id => !oneSide || (KNOWN_SIDE[id] ? KNOWN_SIDE[id] === want : ownSide.has(id) ? ownSide.get(id) === want : (l => l && (want === "dem" ? l.dem > l.rep : l.rep > l.dem))(leansFam.get(fam.root(id))));
     // A family's label: its biggest members' names, e.g. "SMP / WINSENATE"
     const memberSpend = new Map();
     const famLabel = root => { const ns = [...fam.members(root)].sort((a, b) => (memberSpend.get(b) || 0) - (memberSpend.get(a) || 0)).map(fam.name).filter(Boolean); return ns.slice(0, 3).join(" / ") + (ns.length > 3 ? ` + ${ns.length - 3} more` : ""); };
@@ -3514,7 +3531,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
       ...applyMemos(otherRows, "disbursement_amount", "recipient_name").map(r => ({ name: r.recipient_name, amt: r.disbursement_amount, n: r._n, pur: r.disbursement_description, gid: r.committee_id, gname: r.committee?.name, date: r.disbursement_date, st: r._st || null })),
       ...ecBig.map(r => ({ name: r.payee_name, amt: r.amount, gid: r.committee_id, gname: r.committee_name, date: r.disbursement_date })),
     ].filter(p => keepGroup(p.gid)).map(p => ({ ...p, kind: "outside" }));
-    const unknownSum = oneSide && who.outside ? sumAmt(otherRows.filter(r => !leansFam.get(fam.root(r.committee_id)))) : 0;
+    const unknownSum = oneSide && who.outside ? sumAmt(otherRows.filter(r => !ownSide.has(r.committee_id) && !leansFam.get(fam.root(r.committee_id)))) : 0;
     // Issue ads from organizations whose side can't be told (they file no for/against spending)
     const ecUnknown = oneSide && who.outside ? ecBig.filter(r => !leans.has(r.committee_id)) : [];
     const ecUnknownSum = ecUnknown.reduce((a, r) => a + (r.amount || 0), 0);
