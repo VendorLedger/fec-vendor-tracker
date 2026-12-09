@@ -3847,6 +3847,7 @@ document.addEventListener("click", e => {
     try { history.pushState({ n: pageNo() + 1 }, "", `${location.pathname}?${g.dataset.goto}`); } catch (err) { /* opened as a file */ }
     window.scrollTo({ top: 0, behavior: "smooth" });
     restore();
+    if (g.classList.contains("sh-card")) $("q").value = "";   // a Start here example: leave the search box empty for the reader's own search
   }
 });
 // ---------- Where to go next: 3 or 4 suggested next questions on each detail page ----------
