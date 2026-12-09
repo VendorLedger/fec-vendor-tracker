@@ -86,6 +86,7 @@ if (SIGN_IN) {
   .stlist abbr { text-decoration: none; cursor: help; letter-spacing: .02em; }
   .about { margin: 18px 0 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
   .about summary { cursor: pointer; }
+  .guide h3 { font-size: 15px; margin: 16px 0 4px; } .guide p { margin: 6px 0; line-height: 1.55; }
   .about ul { padding-left: 18px; } .about li { margin: 6px 0; }   /* the long list of states may wrap onto a second line */
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
   .tabs { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
@@ -340,7 +341,7 @@ if (SIGN_IN) {
       <span><span class="src irs">IRS</span> 527 political groups</span>
       <span><span class="src npo">990</span> nonprofits</span>
       <span class="wrap"><span class="src state">State</span> <span class="stlist"><abbr title="Alaska">AK</abbr> <abbr title="Arizona">AZ</abbr> <abbr title="California">CA</abbr> <abbr title="Colorado">CO</abbr> <abbr title="Florida">FL</abbr> <abbr title="Georgia (from January 2024)">GA</abbr> <abbr title="Illinois">IL</abbr> <abbr title="Indiana">IN</abbr> <abbr title="Iowa">IA</abbr> <abbr title="Maine">ME</abbr> <abbr title="Maryland">MD</abbr> <abbr title="Massachusetts">MA</abbr> <abbr title="Michigan">MI</abbr> <abbr title="Minnesota">MN</abbr> <abbr title="Nevada">NV</abbr> <abbr title="New Jersey">NJ</abbr> <abbr title="New Mexico">NM</abbr> <abbr title="New York">NY</abbr> <abbr title="North Carolina">NC</abbr> <abbr title="Ohio">OH</abbr> <abbr title="Pennsylvania">PA</abbr> <abbr title="Texas">TX</abbr> <abbr title="Virginia">VA</abbr> <abbr title="Washington">WA</abbr> <abbr title="Wisconsin">WI</abbr></span></span>
-      <span><a href="#about" data-about>About the data →</a></span></span></p>
+      <span><a href="#guide" data-about="guide">How to read the numbers</a> · <a href="#about" data-about>About the data →</a></span></span></p>
 
   <div class="card">
     <div class="tabs" id="tabs">
@@ -434,13 +435,64 @@ if (SIGN_IN) {
       <button type="button" class="sh-card" data-goto="view=top&amp;cycle=2026&amp;who=camp%2Coutside%2Cparty%2Cirs%2Cnpo%2Cstate&amp;side=all">
         <b>Who gets paid the most?</b><span>The biggest vendors across every campaign and group.</span><em>Try it: Top vendors, 2025–26 →</em></button>
     </div>
-    <p class="sh-foot">New to campaign finance data? <a href="#about" data-about>What's counted and what isn't</a> · Or search by name with the box above.</p>
+    <p class="sh-foot">New to campaign finance data? <a href="#guide" data-about="guide">How to read the numbers</a> · Or search by name with the box above.</p>
   </div>
 
   <div id="results"></div>
   <p id="csvLine" class="note no-print">Need plain data for another program? <button type="button" class="link" data-csv>Download this page as a CSV file</button></p>
   <button type="button" id="toTop" class="no-print" data-newsearch data-home hidden title="Back to the start page">⌂ Home</button>
   <!-- About the data: what each source covers and what's left out. "About the data →" at the top opens it. -->
+  <!-- How to read the numbers: what a total means, what's left out, how sides are judged. Opened from the header and the examples box. -->
+  <details id="guide" class="about guide no-print"><summary><b>How to read the numbers</b></summary>
+    <p>A short guide to what the totals on this site mean, so you can use them with confidence.</p>
+    <h3>What a total is</h3>
+    <p>Every number is a sum of payments that campaigns and political groups reported paying to someone: a firm, a consultant, a staff member or a store. Totals cover a two-year election cycle (for example, January 2025 to December 2026).</p>
+    <h3>What's counted</h3>
+    <ul>
+      <li>Payments for goods and services: ads, mail, polling, salaries, rent, software, travel and so on.</li>
+      <li>Fees paid to fundraising platforms such as ActBlue and WinRed (their processing fees, not the donations they pass along).</li>
+      <li>Outside groups' ad spending (independent expenditures), including the 24- and 48-hour reports filed right before elections.</li>
+    </ul>
+    <h3>What's left out</h3>
+    <ul>
+      <li>Money given or transferred to other candidates, parties and PACs. That's a gift, not a purchase. It shows up on a group's page under “Money sent to other groups,” not in vendor totals.</li>
+      <li>Loans and loan repayments, and refunds to donors.</li>
+      <li>A committee moving money between its own accounts, including ActBlue's and WinRed's own committees paying their parent company.</li>
+      <li>Older versions of amended reports (only the newest version counts).</li>
+      <li>Lump-sum lines with no vendor named, such as “unitemized expenses.”</li>
+      <li>Payments that look like copies of the same spending reported to two agencies.</li>
+    </ul>
+    <h3>“Democratic side” and “Republican side”</h3>
+    <p>Most groups don't state a party, so the site works out each payer's side:</p>
+    <ul>
+      <li>Candidates and parties: the party on record with the FEC or the state.</li>
+      <li>PACs and other groups: the party they registered with, or else whom their ads support or oppose and which candidates and parties they give money to or get money from.</li>
+      <li>Business and trade PACs that fund both parties don't decide a candidate's side.</li>
+      <li>When the evidence is thin or mixed, the payer counts as “unknown side” and is left out of one-side totals, but it's still in “Paid by both parties.”</li>
+    </ul>
+    <p>Sides are an informed estimate, not a label the group chose. Check a group's own page before describing it by party.</p>
+    <h3>Vendor names</h3>
+    <ul>
+      <li>Committees type vendor names themselves, so one firm can appear many ways (“ActBlue,” “ActBlue Technical Services,” “Act Blue”). On a vendor's page, tick or untick spellings to decide what counts.</li>
+      <li>Top vendors joins common spellings of the same firm, but a firm filed under quite different names can still appear on more than one row.</li>
+      <li>Pay that went through a payroll company or a credit card is counted under that company in Top vendors. A vendor's own page notes when its total includes such payments.</li>
+    </ul>
+    <h3>Purposes and topics</h3>
+    <p>Committees write their own descriptions of what a payment was for, and many are vague (“consulting,” “services”). Topic searches look for sets of words and, for some topics, a list of known companies. Treat them as a guide, not a complete count.</p>
+    <h3>How current it is</h3>
+    <ul>
+      <li>Federal (FEC) results come live from the FEC. Campaigns report quarterly or monthly, so the latest weeks may be missing until the next report.</li>
+      <li>527 groups, nonprofits and state data come from files the site downloads regularly. Each results page says how current they are.</li>
+      <li>Nonprofit (990) figures are yearly totals for a nonprofit's top-paid contractors, not individual payments.</li>
+      <li>State data covers 25 states for 2023–2024 and 2025–2026, and each state reports a little differently. Georgia starts January 2024.</li>
+    </ul>
+    <h3>Before you publish</h3>
+    <ul>
+      <li>Open the individual payments and the original filing. Reports can be late, amended or mislabeled.</li>
+      <li>Use “Cite this” for a ready-made citation and “Copy link” to share the exact view you're looking at.</li>
+      <li>Call the campaign or vendor. A payment's purpose line is the committee's own description.</li>
+    </ul>
+  </details>
   <details id="about" class="about no-print"><summary><b>About the data</b></summary>
     <p>Where the Money Goes brings together public records of what political campaigns and groups paid to vendors, consultants and staff:</p>
     <ul>
@@ -459,9 +511,10 @@ if (SIGN_IN) {
 <script>
 // "About the data →" at the top opens the About the data section at the bottom
 document.addEventListener("click", e => {
-  if (!e.target.closest("[data-about]")) return;
+  const l = e.target.closest("[data-about]");
+  if (!l) return;
   e.preventDefault();
-  const a = document.getElementById("about");
+  const a = document.getElementById(l.dataset.about || "about");   // data-about="guide" opens How to read the numbers
   a.open = true; a.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 const API = "https://api.open.fec.gov/v1";
