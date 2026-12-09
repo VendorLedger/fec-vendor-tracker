@@ -777,8 +777,9 @@ for (const id of ["cycle", "tabs", "who"]) $(id).addEventListener("change", () =
 let fecNamesP = null;
 const nameWords = s => String(s).toUpperCase().replace(/['’.]/g, "").replace(/[^A-Z0-9]+/g, " ").trim().split(" ").filter(Boolean);
 function getFecNames() {
+  // A failed load (say, before sign-in has finished) isn't kept, so the next search tries again
   return fecNamesP ||= loadGz("irs-data/fec_names.json.gz").then(d => d && { ...d, cw: d.c.map(r => nameWords(r[1])), mw: d.m.map(r => nameWords(r[1])) })
-    .catch(() => null);
+    .catch(() => null).then(d => { if (!d) fecNamesP = null; return d; });
 }
 async function findFecNames(kind, q) {
   const d = await getFecNames();
