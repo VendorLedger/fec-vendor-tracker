@@ -854,12 +854,17 @@ const warmed = new Set();
 function warmUp() {
   const m = mode(), cycle = $("cycle").value, who = getWho();
   if (m === "candidate" || m === "group") getFecNames();
-  const want = m === "candidate" ? ["state"] : m === "group" ? ["irs", "state"]
-    : m === "bystate" ? ["state"] : m === "vendor" || m === "top" || m === "spenders" || m === "purpose" ? ["irs", "npo", "state"].filter(k => who[k]) : [];
+  // State data: name searches start with the small lists of committees and vendor names; only topic searches need every state file
+  const want = m === "candidate" ? ["cmtes"] : m === "group" ? ["irs", "cmtes"]
+    : m === "vendor" ? ["irs", "npo", "vnames"].filter(k => who[k === "vnames" ? "state" : k])
+    : m === "top" || m === "spenders" ? ["irs", "npo"].filter(k => who[k])
+    : m === "purpose" ? ["irs", "npo", "state"].filter(k => who[k]) : [];
   for (const k of want) {
     if (warmed.has(k + cycle)) continue;
     warmed.add(k + cycle);
-    const load = { irs: () => getIrs(cycle), npo: () => Promise.all([get990(cycle), m === "vendor" ? get990Staff(cycle) : null]), state: () => getStates(cycle) }[k];
+    const load = { irs: () => getIrs(cycle), npo: () => Promise.all([get990(cycle), m === "vendor" ? get990Staff(cycle) : null]), state: () => getStates(cycle),
+      cmtes: () => STATE_CYCLES.includes(Number(cycle)) ? getStateCmtes(cycle) : Promise.resolve(),
+      vnames: () => STATE_CYCLES.includes(Number(cycle)) ? Promise.all([getVnames(cycle), getStateCmtes(cycle)]) : Promise.resolve() }[k];
     load().catch(() => {});   // a missing file just shows its usual message when searching
   }
 }
@@ -1001,7 +1006,14 @@ async function findStateCandidates(q, cycle, groups = false) {
   if (!STATE_CYCLES.includes(Number(cycle))) return null;
   const words = stWords(q).map(w => new RegExp(`\\b${w}\\b`));
   if (!words.length) return [];
-  const data = await getStates(cycle);
+  const test = c => (c.kind === "camp") !== groups && words.every(w => w.test(String(c.org).toUpperCase()));
+  // The committee list has each committee's total already added up (tools/build_state_index.py), so no state file is needed
+  if (!stateCache[cycle]) {
+    const list = await getStateCmtes(cycle);
+    if (list?.length && list[0].total !== undefined)
+      return list.filter(test).map(c => ({ st: c.st, id: c.id, org: c.org, side: c.side, total: c.total, count: c.count })).sort((a, b) => b.total - a.total);
+  }
+  const data = await statesFor(cycle, test);
   const found = new Map();
   for (const r of data.rows) {
     if ((r.kind === "camp") === groups) continue;
@@ -1042,7 +1054,7 @@ async function showStateCandidate(st, id, name) {
     if (!STATE_CYCLES.includes(Number(cycle))) {
       return $("results").innerHTML = `<div class="card"><h2>${esc(name)} ${srcBadge("state")}</h2><p>State data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only. Pick one of those cycles above and search again.</p></div>`;
     }
-    const data = await getStates(cycle);
+    const data = await getStates(cycle, [st]);
     const all = data.rows.filter(r => r.st === st && r.id === id);
     const pays = all.filter(r => !stSkip(r)).sort((a, b) => (b.amt || 0) - (a.amt || 0));
     const org = all[0]?.org || name, side = all[0]?.side;
@@ -2399,7 +2411,7 @@ async function showVendor(q) {
       who.irs ? getIrs(cycle) : null,
       who.npo ? get990(cycle) : null,
       who.npo ? get990Staff(cycle) : null,
-      who.state ? getStates(cycle) : null,
+      who.state ? getStateVendors(cycle, keys) : null,
     ]);
     if (!otherWanted) await fecP;   // nothing to show before the FEC answers
     if (fecErr && !otherWanted) throw fecErr;
@@ -2994,29 +3006,99 @@ document.addEventListener("change", e => {
 });
 const STATE_KIND = { camp: "candidate campaign", party: "party committee", outside: "PAC or group" };
 const stateCache = {};
-function getStates(cycle) {
-  if (!stateCache[cycle]) {
-    stateCache[cycle] = Promise.all(STATES.map(st => STATE_CYCLES.includes(Number(cycle)) ? loadGz(`irs-data/state_${st}_${cycle}.json.gz`).catch(() => null) : null)).then(files => {
+// getStates(cycle) loads all 25 state files (about 45 MB a cycle); getStates(cycle, ["TX"]) loads only the states named.
+// Once everything is loaded, that's used for any states asked for.
+function getStates(cycle, sts = STATES) {
+  if (stateCache[cycle]) return stateCache[cycle];
+  const ck = sts === STATES ? cycle : `${cycle}:${sts.join(",")}`;
+  if (!stateCache[ck]) {
+    stateCache[ck] = Promise.all(sts.map(st => STATE_CYCLES.includes(Number(cycle)) ? loadGz(`irs-data/state_${st}_${cycle}.json.gz`).catch(() => null) : null)).then(files => {
       const rows = [], about = [], gifts = [], ies = [], orgs = {}, raceStates = new Set(), noIes = new Set();
       files.forEach((d, i) => {
         if (!d) return;
-        about.push({ st: STATES[i], asOf: d.as_of, built: d.built_from });
+        about.push({ st: sts[i], asOf: d.as_of, built: d.built_from });
         // Race pages: gifts between committees and independent expenditures for or against a candidate
-        orgs[STATES[i]] = d.orgs;
-        if (d.gifts) raceStates.add(STATES[i]);
-        if (d.no_ies) noIes.add(STATES[i]);   // files with no outside spending about candidates (CO, IN, NV, AK, NJ, NY)
-        for (const [from, to, amt] of d.gifts || []) gifts.push({ st: STATES[i], from, to, amt });
-        for (const [from, to, so, amt, date, vendor, purpose] of d.ies || []) ies.push({ st: STATES[i], from, to, so, amt, date, vendor, purpose });
+        orgs[sts[i]] = d.orgs;
+        if (d.gifts) raceStates.add(sts[i]);
+        if (d.no_ies) noIes.add(sts[i]);   // files with no outside spending about candidates (CO, IN, NV, AK, NJ, NY)
+        for (const [from, to, amt] of d.gifts || []) gifts.push({ st: sts[i], from, to, amt });
+        for (const [from, to, so, amt, date, vendor, purpose] of d.ies || []) ies.push({ st: sts[i], from, to, so, amt, date, vendor, purpose });
         for (const [id, name, city, pst, amt, date, purpose] of d.rows) {
           const o = d.orgs[id] || [];
-          rows.push({ st: STATES[i], id, org: o[0] || id, kind: o[1] || "outside", side: o[2] || null, name, city, pst, amt, date, purpose });
+          rows.push({ st: sts[i], id, org: o[0] || id, kind: o[1] || "outside", side: o[2] || null, name, city, pst, amt, date, purpose });
         }
       });
       for (const r of rows) mk(r.name);   // work out each vendor name's match key now, while loading, so searches are quick
       return { rows, about, gifts, ies, orgs, raceStates, noIes, missing: !about.length };
     });
   }
-  return stateCache[cycle];
+  return stateCache[ck];
+}
+// Small index files (tools/build_state_index.py) so searches load only the states or pieces they need.
+// state_cmtes_<cycle>: every state committee that paid anyone, for candidate and group name searches.
+const cmteCache = {};
+function getStateCmtes(cycle) {
+  return cmteCache[cycle] ||= loadGz(`irs-data/state_cmtes_${cycle}.json.gz`).catch(() => null)
+    .then(d => d && d.c.map(([st, id, o, total, count]) => ({ st, id, org: (o || [])[0] || id, kind: (o || [])[1] || "outside", side: (o || [])[2] || null, total, count })));
+}
+// The state data for just the states that have a committee passing test(); everything if the list isn't there.
+async function statesFor(cycle, test) {
+  if (stateCache[cycle] || !STATE_CYCLES.includes(Number(cycle))) return getStates(cycle);
+  const c = await getStateCmtes(cycle);
+  if (!c) return getStates(cycle);
+  const want = new Set(c.filter(test).map(x => x.st));
+  return getStates(cycle, STATES.filter(st => want.has(st)));
+}
+// Vendor searches: state_vnames_<cycle> lists every vendor name in the state files, in about 2,700 small blocks.
+// Only the blocks with a matching name are downloaded: the site sends just those bytes of state_vrows_<cycle>_<N>.bin,
+// usually well under 1 MB in all, instead of all 25 state files (about 45 MB). Blocks already downloaded are kept.
+const vnameCache = {}, vblockCache = {}, wholeFile = {};
+const getVnames = cycle => vnameCache[cycle] ||= loadGz(`irs-data/state_vnames_${cycle}.json.gz`).catch(() => null)
+  .then(d => { if (!d) delete vnameCache[cycle]; return d; });
+const unpack = bytes => new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+// Bytes start..end-1 of a file. Asks for one range at a time (the site doesn't do several in one request).
+// A server that ignores ranges (like a simple local one) sends the whole file: it's kept and cut up here.
+let noRanges = false;
+async function getBytes(url, start, end) {
+  if (noRanges && !wholeFile[url]) wholeFile[url] = fetch(url).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error("Part of the state data couldn't be loaded. Try the search again in a moment."))).then(b => new Uint8Array(b));
+  if (wholeFile[url]) return (await wholeFile[url]).subarray(start, end);
+  const r = await fetch(url, { headers: { Range: `bytes=${start}-${end - 1}` } });
+  if (r.status === 401) throw new Error("Please sign in again: reload the page.");
+  if (r.status === 206) return new Uint8Array(await r.arrayBuffer());
+  if (!r.ok) throw new Error("Part of the state data couldn't be loaded. Try the search again in a moment.");
+  noRanges = true;
+  wholeFile[url] ||= r.arrayBuffer().then(b => new Uint8Array(b));
+  return (await wholeFile[url]).subarray(start, end);
+}
+async function getStateVendors(cycle, keys) {
+  if (stateCache[cycle] || !STATE_CYCLES.includes(Number(cycle))) return getStates(cycle);
+  const [idx, cm] = await Promise.all([getVnames(cycle), getStateCmtes(cycle)]);
+  if (!idx || !cm) return getStates(cycle);   // index files not on the site: load every state file, as before
+  const orgOf = cm.byKey ||= new Map(cm.map(c => [c.st + "|" + c.id, c]));
+  const want = [];
+  idx.b.forEach((names, i) => { if (names.some(n => keys.some(k => mk(n).includes(k)))) want.push(i); });
+  // Blocks not downloaded yet, as runs of neighbours in the same file (gaps of up to 3 blocks are fetched too: fewer requests)
+  const runs = [];
+  for (const i of want.filter(i => !vblockCache[cycle + "_" + i])) {
+    const [f, s, n] = idx.blocks[i], last = runs[runs.length - 1];
+    if (last && last.f === f && i - last.lastI <= 3) { last.end = s + n; last.lastI = i; last.ids.push(i); }
+    else runs.push({ f, start: s, end: s + n, lastI: i, ids: [i] });
+  }
+  // The first request goes alone (if the server sends whole files, that's then known before asking again), then 8 at a time
+  for (let j = 0; j < runs.length; j += j ? 8 : 1) {
+    await Promise.all(runs.slice(j, j + (j ? 8 : 1)).map(async run => {
+      const bytes = await getBytes(`irs-data/state_vrows_${cycle}_${run.f}.bin`, run.start, run.end);
+      for (const i of run.ids) {
+        const [, s, n] = idx.blocks[i];
+        vblockCache[cycle + "_" + i] = JSON.parse(await unpack(bytes.subarray(s - run.start, s - run.start + n)))
+          .map(([st, id, name, city, pst, amt, date, purpose]) => {
+            const o = orgOf.get(st + "|" + id) || {};
+            return { st, id, org: o.org || id, kind: o.kind || "outside", side: o.side || null, name, city, pst, amt, date, purpose };
+          });
+      }
+    }));
+  }
+  return { rows: want.flatMap(i => vblockCache[cycle + "_" + i]), about: idx.about, missing: !idx.about.length };
 }
 // Same last checks as the 527 data: no vendor named, or paying itself
 const stSkip = p => irsNoName(p) || isSelfPayment({ recipient_name: p.name, committee: { name: p.org }, disbursement_description: p.purpose });
@@ -3303,7 +3385,7 @@ async function showTop(opts = {}) {
     let state = null;
     if (who.state) {
       $("topStatus").textContent = `Loading state reports (${step()})…`;
-      state = await getStates(cycle);
+      state = await getStates(cycle, opts.state ? [opts.state] : STATES);   // Top by state needs only that state's file
     }
     renderTop({ ...data, camp, party, irs, npo, state }, cycle, min, $("side").value, who, opts);
   } catch (err) { showError($("results"), err); }
