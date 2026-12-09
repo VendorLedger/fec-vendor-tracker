@@ -202,6 +202,14 @@ if (SIGN_IN) {
   details.key input { width: 100%; margin-top: 6px; }
   details.key .adv { margin-top: 10px; }
   .examples { margin: 14px 0 0; font-size: 14px; line-height: 1.8; }
+  .starthere .sh-title { font-size: 18px; font-weight: 600; margin: 0 0 2px; }
+  .starthere .sh-sub, .starthere .sh-foot { font-size: 14px; color: var(--muted); margin: 0 0 12px; }
+  .starthere .sh-foot { margin: 12px 0 0; }
+  .sh-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 600px) { .sh-grid { grid-template-columns: minmax(0, 1fr); } }
+  .sh-card { display: flex; flex-direction: column; gap: 4px; text-align: left; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font: inherit; cursor: pointer; }
+  .sh-card:hover, .sh-card:focus-visible { border-color: var(--accent); background: var(--accent-bg); }
+  .sh-card b { font-size: 15px; } .sh-card span { font-size: 13px; color: var(--muted); } .sh-card em { font-size: 13px; font-style: normal; color: var(--accent); margin-top: 4px; }
   .exq { margin: 4px 0 0; padding-left: 18px; columns: 2 300px; column-gap: 28px; }
   .exq li { break-inside: avoid; margin: 2px 0; } .exq button.link { text-align: left; vertical-align: top; padding: 0; }
   .lede { font-size: 17px; line-height: 1.5; margin: 12px 0 4px; color: var(--ink); }
@@ -332,6 +340,23 @@ if (SIGN_IN) {
       <span><span class="src npo">990</span> nonprofits</span>
       <span class="wrap"><span class="src state">State</span> <span class="stlist"><abbr title="Alaska">AK</abbr> <abbr title="Arizona">AZ</abbr> <abbr title="California">CA</abbr> <abbr title="Colorado">CO</abbr> <abbr title="Florida">FL</abbr> <abbr title="Georgia (from January 2024)">GA</abbr> <abbr title="Illinois">IL</abbr> <abbr title="Indiana">IN</abbr> <abbr title="Iowa">IA</abbr> <abbr title="Maine">ME</abbr> <abbr title="Maryland">MD</abbr> <abbr title="Massachusetts">MA</abbr> <abbr title="Michigan">MI</abbr> <abbr title="Minnesota">MN</abbr> <abbr title="Nevada">NV</abbr> <abbr title="New Jersey">NJ</abbr> <abbr title="New Mexico">NM</abbr> <abbr title="New York">NY</abbr> <abbr title="North Carolina">NC</abbr> <abbr title="Ohio">OH</abbr> <abbr title="Pennsylvania">PA</abbr> <abbr title="Texas">TX</abbr> <abbr title="Virginia">VA</abbr> <abbr title="Washington">WA</abbr> <abbr title="Wisconsin">WI</abbr></span></span>
       <span><a href="#about" data-about>About the data →</a></span></span></p>
+
+  <!-- Start here: four everyday questions, each opening a real, filled-in search (shown only on the empty start page) -->
+  <div class="card starthere no-print" id="startHere">
+    <p class="sh-title">Start here</p>
+    <p class="sh-sub">Pick a question. Each one opens a real search you can change afterward.</p>
+    <div class="sh-grid">
+      <button type="button" class="sh-card" data-goto="view=candidate&amp;id=S8GA00180&amp;name=Jon+Ossoff&amp;cycle=2026&amp;who=camp%2Coutside%2Cparty%2Cirs%2Cnpo%2Cstate&amp;side=all">
+        <b>Who did a candidate pay?</b><span>Every vendor a campaign paid, biggest first.</span><em>Try it: Jon Ossoff, 2025–26 →</em></button>
+      <button type="button" class="sh-card" data-goto="view=vendor&amp;q=Mothership&amp;cycle=2026&amp;who=camp%2Coutside%2Cparty%2Cirs%2Cnpo%2Cstate&amp;side=all">
+        <b>Who does a firm work for?</b><span>All the campaigns and groups that paid one vendor.</span><em>Try it: Mothership Strategies →</em></button>
+      <button type="button" class="sh-card" data-goto="view=purpose&amp;topic=Political+tech+tools&amp;cycle=2026&amp;who=camp%2Coutside%2Cparty%2Cirs%2Cnpo%2Cstate&amp;side=all">
+        <b>Who gets paid for a kind of work?</b><span>Texting, TV ads, polling, mail and more.</span><em>Try it: political tech tools →</em></button>
+      <button type="button" class="sh-card" data-goto="view=bystate&amp;state=TX&amp;cycle=2026&amp;side=rep">
+        <b>Who's being paid in my state?</b><span>Top vendors in state and federal races in 25 states.</span><em>Try it: Texas, Republican side →</em></button>
+    </div>
+    <p class="sh-foot">New to campaign finance data? <a href="#about" data-about>What's counted and what isn't</a> · Or search by name with the tabs below.</p>
+  </div>
 
   <div class="card">
     <div class="tabs" id="tabs">
@@ -3943,7 +3968,11 @@ window.addEventListener("scroll", showToTop, { passive: true });
 // The New search button next to Search shows only while there are results to clear
 new MutationObserver(() => { $("newSearch").hidden = !$("results").childElementCount; showToTop(); }).observe($("results"), { childList: true });
 // The example searches show only on the empty start page
-const showExamples = () => { $("examples").hidden = ["top", "spenders", "bystate", "dems28", "purpose"].includes(mode()) || !!($("results").childElementCount || $("picks").childElementCount); };
+const showExamples = () => {
+  const busy = !!($("results").childElementCount || $("picks").childElementCount);
+  $("examples").hidden = ["top", "spenders", "bystate", "dems28", "purpose"].includes(mode()) || busy;
+  $("startHere").hidden = busy || mode() !== "candidate" || !!new URLSearchParams(location.search).get("view");   // the empty start page only
+};
 $("tabs").addEventListener("change", showExamples);
 for (const id of ["results", "picks"]) new MutationObserver(showExamples).observe($(id), { childList: true });
 showExamples();
