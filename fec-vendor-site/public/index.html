@@ -301,6 +301,15 @@ if (SIGN_IN) {
     h3 { font-size: 16px; margin-top: 20px; }
     #toTop { right: 10px; bottom: 10px; padding: 8px 13px; }
   }
+  /* Short definitions: terms with a dotted underline (and an info mark in headers and labels) show a small pop-up */
+  .term { border-bottom: 1px dotted currentColor; cursor: help; }
+  .term:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 2px; }
+  .term.mark::after { content: "i"; display: inline-block; width: 13px; height: 13px; margin-left: 3px; border-radius: 50%;
+    font: italic 700 10px/13px Georgia, serif; text-align: center; color: #fff; background: #7a8699; vertical-align: 1px; }
+  #defpop { position: fixed; z-index: 50; max-width: 300px; padding: 8px 10px; border-radius: 6px; background: #1f2a3a; color: #fff;
+    font-size: 13px; line-height: 1.4; font-weight: 400; text-align: left; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  #defpop b { display: block; margin-bottom: 2px; }
+  @media print { .term { border-bottom: 0; } .term.mark::after, #defpop { display: none !important; } }
 </style>
 </head>
 <body>
@@ -353,9 +362,9 @@ if (SIGN_IN) {
         <label><input type="checkbox" id="whoCamp" checked> Campaigns</label>
         <label><input type="checkbox" id="whoOutside" checked> Outside groups</label>
         <label><input type="checkbox" id="whoParty" checked> Party committees</label>
-        <label title="Political groups that report to the IRS on Form 8872 instead of the FEC, mostly for state and local races"><input type="checkbox" id="whoIrs" checked> 527 groups <span class="src irs">IRS</span></label>
-        <label title="Nonprofits that did political activity (such as 501(c)(4) groups and unions): their top paid contractors from IRS Form 990"><input type="checkbox" id="whoNpo" checked> Nonprofits <span class="src npo">990</span></label>
-        <label title="Candidates, parties and PACs in state and local races in Alaska, Arizona, California, Colorado, Florida, Georgia, Illinois, Indiana, Iowa, Maine, Maryland, Massachusetts, Michigan, Minnesota, Nevada, New Jersey, New Mexico, New York, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin, from each state's own campaign finance reports (2023–2026)"><input type="checkbox" id="whoState" checked> State reports <span class="src state">State</span></label>
+        <label><input type="checkbox" id="whoIrs" checked> 527 groups <span class="src irs">IRS</span></label>
+        <label><input type="checkbox" id="whoNpo" checked> Nonprofits <span class="src npo">990</span></label>
+        <label><input type="checkbox" id="whoState" checked> State reports <span class="src state">State</span></label>
       </span>
       <select id="stPick" hidden aria-label="State"></select>
       <select id="side" hidden>
@@ -4211,6 +4220,88 @@ document.addEventListener("click", async e => {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 });
+
+// ---------- Short definitions ----------
+// Terms reporters may not know get a dotted underline (and an "i" in headers and labels); hovering, tapping or tabbing
+// to one shows a one- or two-sentence definition. Terms are found by their exact wording wherever the page shows them,
+// including in the ready-made Top vendors boards, so nothing else needs changing.
+const DEFS = {
+  outside: ["Outside groups", "Super PACs, PACs, unions and other groups that spend on elections but aren't a candidate's campaign or a party."],
+  superpac: ["Super PAC", "Can raise unlimited money from people, companies and unions. It can run ads for or against candidates, but can't give to them or plan with their campaigns."],
+  pac: ["PAC", "A political action committee: it raises money in limited amounts and can give it directly to candidates and parties."],
+  hybrid: ["PAC with a super PAC account", "Also called a hybrid PAC: one account gives limited amounts to candidates, the other works like a super PAC with unlimited money."],
+  single: ["Single-candidate group", "A group that only runs ads or outreach about one candidate."],
+  adsonly: ["Group or person (ads only)", "A group or person that isn't a registered PAC but reported paying for ads for or against candidates. Many are nonprofits that don't name their donors."],
+  ec: ["Electioneering filer", "Reported TV or radio ads that name a federal candidate shortly before an election without openly saying to vote for or against them."],
+  ie: ["Ads for and against", "Independent expenditures: ads, mail and other outreach that openly back or oppose a candidate, paid for without working with the campaign."],
+  coord: ["Coordinated spending", "Money a party spends for its candidate while working with the campaign. The law caps how much."],
+  irs: ["527 groups", "Political groups that report to the IRS (Form 8872) instead of the FEC, mostly for state and local races."],
+  npo: ["Nonprofits", "Groups such as 501(c)(4)s and unions. They can do some political work without naming donors, and report once a year to the IRS on Form 990."],
+  state: ["State reports", "Spending by candidates, parties and PACs in state and local races, from each state's own campaign finance reports."],
+};
+const TERM_TEXT = {
+  "Outside groups": "outside", "From outside groups": "outside", "outside groups": "outside",
+  "Super PAC": "superpac", "PAC with a super PAC account": "hybrid", "Single-candidate group": "single",
+  "Group or person (ads only)": "adsonly", "Electioneering filer": "ec",
+  "Ads for": "ie", "Ads against": "ie", "Coordinated": "coord", "Coordinated with campaign": "coord",
+  "527 groups": "irs", "From 527 groups": "irs", "Nonprofits": "npo", "From nonprofits": "npo", "From state reports": "state", "State reports": "state",
+};
+const TERM_SKIP = new Set(["BUTTON", "A", "SELECT", "OPTION", "SCRIPT", "STYLE", "TEXTAREA", "INPUT", "TITLE"]);
+function markTerms(root) {
+  if (!root || root.nodeType !== 1 || root.closest?.(".term, #defpop, [data-noterms]")) return;
+  const found = [];
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const key = TERM_TEXT[n.nodeValue.trim()];
+    if (!key) continue;
+    let bad = false;
+    for (let e = n.parentElement; e && e !== document.body; e = e.parentElement) if (TERM_SKIP.has(e.tagName) || e.classList.contains("term") || e.id === "defpop") { bad = true; break; }
+    if (!bad) found.push([n, key]);
+  }
+  for (const [n, key] of found) {
+    const text = n.nodeValue, lead = text.match(/^\s*/)[0], tail = text.match(/\s*$/)[0];
+    const s = document.createElement("span");
+    s.className = "term" + (n.parentElement.closest("th, label, .total") ? " mark" : "");
+    s.tabIndex = 0; s.dataset.def = key; s.setAttribute("role", "button");
+    s.setAttribute("aria-label", `${text.trim()}: what this means`);
+    s.textContent = text.trim();
+    n.replaceWith(document.createTextNode(lead), s, document.createTextNode(tail));
+  }
+}
+const defPop = document.createElement("div");
+defPop.id = "defpop"; defPop.setAttribute("role", "tooltip"); defPop.hidden = true;
+document.body.appendChild(defPop);
+let defFor = null;
+function showDef(el) {
+  const d = DEFS[el.dataset.def];
+  if (!d) return;
+  defFor = el;
+  defPop.innerHTML = `<b>${esc(d[0])}</b>${esc(d[1])}`;
+  defPop.hidden = false;
+  el.setAttribute("aria-describedby", "defpop");
+  const r = el.getBoundingClientRect(), w = defPop.offsetWidth, h = defPop.offsetHeight;
+  const left = Math.max(8, Math.min(r.left, innerWidth - w - 8));
+  const top = r.bottom + 6 + h > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6;
+  defPop.style.left = left + "px"; defPop.style.top = top + "px";
+}
+function hideDef() { if (defFor) defFor.removeAttribute("aria-describedby"); defFor = null; defPop.hidden = true; }
+document.addEventListener("click", e => {
+  const t = e.target.closest?.(".term");
+  if (t) { e.preventDefault(); e.stopPropagation(); defFor === t ? hideDef() : showDef(t); return; }   // inside a label, don't tick the box
+  if (!e.target.closest?.("#defpop")) hideDef();
+}, true);
+document.addEventListener("mouseover", e => { const t = e.target.closest?.(".term"); if (t && matchMedia("(hover: hover)").matches) showDef(t); });
+document.addEventListener("mouseout", e => { const t = e.target.closest?.(".term"); if (t && t === defFor && !t.contains(e.relatedTarget)) hideDef(); });
+document.addEventListener("focusin", e => { if (e.target.classList?.contains("term")) showDef(e.target); });
+document.addEventListener("focusout", e => { if (e.target === defFor) hideDef(); });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") hideDef();
+  if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("term")) { e.preventDefault(); defFor === e.target ? hideDef() : showDef(e.target); }
+});
+addEventListener("scroll", hideDef, { passive: true, capture: true });   // also when a table scrolls inside the page
+markTerms(document.body);
+new MutationObserver(list => { for (const m of list) for (const n of m.addedNodes) markTerms(n.nodeType === 3 ? n.parentElement : n); })
+  .observe(document.body, { childList: true, subtree: true });
 </script>
 </body>
 </html>
