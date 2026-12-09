@@ -756,6 +756,7 @@ updateSourceSummary();
 const warmed = new Set();
 function warmUp() {
   const m = mode(), cycle = $("cycle").value, who = getWho();
+  if (m === "candidate" || m === "group") getFecNames();
   const want = m === "candidate" ? ["state"] : m === "group" ? ["irs"]
     : m === "bystate" ? ["state"] : m === "vendor" || m === "top" || m === "spenders" || m === "purpose" ? ["irs", "npo", "state"].filter(k => who[k]) : [];
   for (const k of want) {
@@ -768,6 +769,49 @@ function warmUp() {
 $("q").addEventListener("focus", warmUp);
 $("q").addEventListener("input", warmUp);
 for (const id of ["cycle", "tabs", "who"]) $(id).addEventListener("change", () => setTimeout(warmUp));
+
+// ---------- The app's own list of FEC candidate and group names ----------
+// irs-data/fec_names.json.gz, built from the FEC's bulk files (tools/build_names.py), best-known names first.
+// Searching it costs no FEC lookup. When it has no match (say, someone who filed after the list was built),
+// the search asks the FEC as before, and "Check the FEC for newer filers" asks the FEC on request.
+let fecNamesP = null;
+const nameWords = s => String(s).toUpperCase().replace(/['’.]/g, "").replace(/[^A-Z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+function getFecNames() {
+  return fecNamesP ||= loadGz("irs-data/fec_names.json.gz").then(d => d && { ...d, cw: d.c.map(r => nameWords(r[1])), mw: d.m.map(r => nameWords(r[1])) })
+    .catch(() => null);
+}
+async function findFecNames(kind, q) {
+  const d = await getFecNames();
+  if (d) {
+    const rows = kind === "c" ? d.c : d.m, ws = kind === "c" ? d.cw : d.mw, qw = nameWords(q), id = q.trim().toUpperCase(), out = [];
+    const byId = rows.find(r => r[0] === id);
+    if (byId) out.push(byId);
+    // Whole-word matches first ("Harris" before "Harrison"), then names that only start with the words typed
+    for (const whole of [true, false])
+      for (let i = 0; i < rows.length && out.length < 8 && qw.length; i++)
+        if (rows[i] !== byId && !out.includes(rows[i]) && qw.every(w => ws[i].some(x => whole ? x === w : x.startsWith(w)))) out.push(rows[i]);
+    if (out.length) return { fromFile: d.built, list: out.map(r => kind === "c" ? { id: r[0], name: r[1], office_sought: r[2], state: r[3] } : { id: r[0], name: r[1] }) };
+  }
+  return { list: (await fec(kind === "c" ? "/names/candidates/" : "/names/committees/", { q })).results.slice(0, 8) };
+}
+function fedPicks(kind, list, fecErr, fromFile, q) {
+  const what = kind === "c" ? "federal candidates" : "FEC groups";
+  const more = fromFile ? `<p class="msg" style="margin:4px 0 0"><small>From the FEC's list as of ${esc(new Date(fromFile + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }))}.</small>
+    <button type="button" class="secondary" data-fecnow="${kind}" data-q="${esc(q)}" style="padding:2px 8px;font-size:.85em">Check the FEC for newer filers</button></p>` : "";
+  return `<div id="fedpicks">` + (list.length ? `<p class="pickhead">${kind === "c" ? "Federal candidates" : "Groups that report to the FEC"} ${srcBadge("fec")}:</p>` + list.map(c => kind === "c"
+      ? `<button class="pick" data-cand="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)} <small>· ${esc(officeName[c.office_sought] || c.office_sought)}${c.state ? " · " + esc(c.state) : ""}</small></button>`
+      : `<button class="pick" data-group="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)} <small>· ${esc(c.id)}</small></button>`).join("") + more
+    : `<p class="msg" style="margin:12px 0 0">${fecErr ? `The FEC didn't answer, so ${what} can't be shown right now.` : `No ${what} found.`}</p>`) + `</div>`;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-fecnow]");
+  if (!b) return;
+  const kind = b.dataset.fecnow, q = b.dataset.q;
+  b.disabled = true; b.textContent = "Checking the FEC…";
+  let list = [], fecErr = null;
+  try { list = (await fec(kind === "c" ? "/names/candidates/" : "/names/committees/", { q })).results.slice(0, 8); } catch (err) { fecErr = err; }
+  if ($("fedpicks")) $("fedpicks").outerHTML = fedPicks(kind, list, fecErr, null, q);
+});
 
 // ---------- Search box ----------
 $("searchForm").addEventListener("submit", async e => {
@@ -786,13 +830,11 @@ $("searchForm").addEventListener("submit", async e => {
       // Federal candidates come from the FEC; state candidates from the state files (loaded at the same time)
       const token = ++candSearchNo, cycle = $("cycle").value;
       const stP = findStateCandidates(q, cycle).catch(() => undefined);
-      let list = [], fecErr = null;
-      try { list = (await fec("/names/candidates/", { q })).results.slice(0, 8); } catch (err) { fecErr = err; }
+      let list = [], fecErr = null, fromFile = null;
+      try { ({ list, fromFile } = await findFecNames("c", q)); } catch (err) { fecErr = err; }
       if (token !== candSearchNo) return;   // a newer search started
       const hintFirst = GROUPISH.test(q);
-      $("picks").innerHTML = (hintFirst ? switchHint(q, "group") : "") + (list.length ? `<p class="pickhead">Federal candidates ${srcBadge("fec")}:</p>` + list.map(c =>
-        `<button class="pick" data-cand="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)} <small>· ${esc(officeName[c.office_sought] || c.office_sought)}${c.state ? " · " + esc(c.state) : ""}</small></button>`).join("")
-        : `<p class="msg" style="margin:12px 0 0">${fecErr ? "The FEC didn't answer, so federal candidates can't be shown right now." : "No federal candidates found."}</p>`)
+      $("picks").innerHTML = (hintFirst ? switchHint(q, "group") : "") + fedPicks("c", list, fecErr, fromFile, q)
         + `<div id="stpicks"><p class="msg">Looking in state races…</p></div>`;
       const st = await stP;
       if (token !== candSearchNo || !$("stpicks")) return;
@@ -803,12 +845,10 @@ $("searchForm").addEventListener("submit", async e => {
       const token = ++candSearchNo, cycle = $("cycle").value;
       const irsP = findIrsGroups(q, cycle).catch(() => undefined);
       const npoP = findNonprofits(q).catch(() => undefined);
-      let list = [], fecErr = null;
-      try { list = (await fec("/names/committees/", { q })).results.slice(0, 8); } catch (err) { fecErr = err; }
+      let list = [], fecErr = null, fromFile = null;
+      try { ({ list, fromFile } = await findFecNames("m", q)); } catch (err) { fecErr = err; }
       if (token !== candSearchNo) return;
-      $("picks").innerHTML = (list.length ? `<p class="pickhead">Groups that report to the FEC ${srcBadge("fec")}:</p>` + list.map(c =>
-        `<button class="pick" data-group="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)} <small>· ${esc(c.id)}</small></button>`).join("")
-        : `<p class="msg" style="margin:12px 0 0">${fecErr ? "The FEC didn't answer, so FEC groups can't be shown right now." : "No FEC groups found."}</p>`)
+      $("picks").innerHTML = fedPicks("m", list, fecErr, fromFile, q)
         + `<div id="irspicks"><p class="msg">Looking in 527 groups…</p></div><div id="npopicks"><p class="msg">Looking in nonprofits…</p></div>`;
       const irs = await irsP;
       if (token !== candSearchNo || !$("irspicks")) return;
