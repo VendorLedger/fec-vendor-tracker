@@ -582,8 +582,13 @@ const SRC = {
 };
 const srcBadge = s => `<span class="src ${s}" title="${SRC[s].title}">${SRC[s].label}</span>`;
 // IRS-only groups have no FEC page, so show their name as plain text instead of a clickable FEC link
-const payerLink = (id, name, showSrc) => /^(irs|npo|st):/.test(String(id)) ? `${esc(name)} ${srcBadge(String(id).startsWith("st:") ? "state" : String(id).slice(0, 3))}`
-  : groupLink(id, name) + (showSrc ? ` ${srcBadge("fec")}` : "");
+// Every payer's name opens its own page: FEC groups, 527 groups ("irs:EIN"), nonprofits ("npo:EIN") and state committees ("st:ST:id")
+const payerLink = (id, name, showSrc) => {
+  const m = String(id).match(/^(irs|npo|st):(.*)$/);
+  if (!m) return groupLink(id, name) + (showSrc ? ` ${srcBadge("fec")}` : "");
+  const attr = m[1] === "irs" ? `data-irsgroup="${esc(m[2])}"` : m[1] === "npo" ? `data-npo="${esc(m[2])}"` : `data-stcand="${esc(m[2].replace(":", "|"))}"`;
+  return `<button class="link" ${attr} data-name="${esc(name)}">${esc(name)}</button> ${srcBadge(m[1] === "st" ? "state" : m[1])}`;
+};
 // Links to the original filing, so anyone can check a payment against the record it came from.
 // data-csv is what the downloaded spreadsheet shows in place of the link text.
 // FEC: the FEC's own page for the report (the same link its API gives as html_url), or the PDF when the FEC gave one.
@@ -950,7 +955,7 @@ async function showStateCandidate(st, id, name) {
     const total = pays.reduce((a, p) => a + (p.amt || 0), 0);
     const race = stateRace(data, st, id, total, org);
     let html = `<div class="card">${printBar()}<h2>${esc(org)} ${srcBadge("state")}</h2>${printStamp(["state"])}
-      <p class="msg" style="margin:0">State campaign committee · ${esc(STATE_NAME[st] || st)}${party ? ` · ${party}` : ""} · ${cycle - 1}–${cycle} election cycle</p>${race.top}`;
+      <p class="msg" style="margin:0">State ${esc(STATE_KIND[all[0]?.kind] || "committee")} · ${esc(STATE_NAME[st] || st)}${party ? ` · ${party}` : ""} · ${cycle - 1}–${cycle} election cycle</p>${race.top}`;
     if (!pays.length) {
       $("results").innerHTML = html + `<p>No payments to vendors found for this committee in ${cycle - 1}–${cycle}. Try the other cycle.</p>${race.lists}${stateNote(data, cycle)}</div>`;
       return;
@@ -962,7 +967,7 @@ async function showStateCandidate(st, id, name) {
         <div class="total n"><div>Vendors and people paid</div><div class="num">${vendors.length.toLocaleString()}</div></div>
         <div class="total n"><div>Payments</div><div class="num">${pays.length.toLocaleString()}</div></div>
       </div>
-      <h3>Vendors the campaign paid</h3><div class="limited"><div class="scroll"><table><tr><th data-split="Vendor or person|City">Vendor or person</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      <h3>Vendors the ${all[0]?.kind === "camp" ? "campaign" : "committee"} paid</h3><div class="limited"><div class="scroll"><table><tr><th data-split="Vendor or person|City">Vendor or person</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${limitRows(vendors.map(v => `<tr><td>${vendorLink(v.sample.name)}${v.sample.city || v.sample.pst ? `<br><small class="msg">${esc([v.sample.city, v.sample.pst].filter(Boolean).join(", "))}</small>` : ""}</td>
         <td><small class="msg">${esc(v.sample.purpose || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`), 25)}
       </table></div>${showAllBtn(vendors.length, 25, "vendors")}</div>
@@ -1957,7 +1962,7 @@ async function showDems28() {
         ...p.cs.map(c => [`${groupLink(c.id, c.t.committee_name || c.id)} ${srcBadge("fec")}<br><span class="msg">${esc(c.what)}</span>`,
           money(c.t.receipts), money(c.t.disbursements),
           money(c.t.last_cash_on_hand_end_period) + (c.t.coverage_end_date ? `<br><small class="msg">as of ${asOf(c.t.coverage_end_date)}</small>` : "")]),
-        ...p.ss.map(c => [`${esc(c.org)} ${srcBadge("state")}<br><span class="msg">${esc(STATE_NAME[c.st])} · ${esc(c.what)}</span>`,
+        ...p.ss.map(c => [`<button class="link" data-stcand="${esc(c.st + "|" + c.id)}" data-name="${esc(c.org)}">${esc(c.org)}</button> ${srcBadge("state")}<br><span class="msg">${esc(STATE_NAME[c.st])} · ${esc(c.what)}</span>`,
           dash, `${money(c.amt)}<br><small class="msg">paid to vendors</small>`, dash]),
         ...p.ns.map(g => [`<a href="#d28npo-sec">${esc(g.name)}</a> ${srcBadge("npo")}<br><span class="msg">nonprofit · ${esc(yearEnding(g.last.end))} tax return</span>`,
           `${money(g.last.rev)}<br><small class="msg">revenue</small>`, `${money(g.last.exp)}<br><small class="msg">expenses</small>`, dash]),
@@ -2463,7 +2468,7 @@ async function showVendor(q) {
         <div class="limited"><div class="scroll"><table><tr><th>Date</th>${showSrc ? "<th>Source</th>" : ""}<th>Paid by</th><th>Paid to / for</th><th>Type</th><th class="amt">Amount</th></tr>
         ${limitRows(active.map(p => `<tr>
           <td>${p.src === "npo" ? `<small class="msg">${esc(yearEnding(p.date))}</small>` : esc((p.date || "").slice(0, 10))}</td>${showSrc ? `<td>${srcBadge(p.src)}</td>` : ""}
-          <td>${p.src !== "fec" ? esc(p.gname) : groupLink(p.gid, p.gname || p.gid)}${partyTag(p.party)}<br><small class="msg">${KIND[p.kind].one}${p.sub ? ` · ${esc(p.sub)}` : ""}</small></td>
+          <td>${p.src !== "fec" ? payerLink(p.gid, p.gname).replace(/ <span class="src[^]*$/, "") : groupLink(p.gid, p.gname || p.gid)}${partyTag(p.party)}<br><small class="msg">${KIND[p.kind].one}${p.sub ? ` · ${esc(p.sub)}` : ""}</small></td>
           <td>${vendorLink(p.name)}<br><small class="msg">${esc(p.desc || "")}</small>${memoNote(p.r)}${p.src === "fec" ? itemBtn(p.r) : ""}</td>
           <td><small class="msg">${esc(p.how)}${p.src === "irs" ? "<br>IRS Form 8872" : p.src === "npo" ? "<br>IRS Form 990" : p.src === "state" ? `<br>${esc(p.sub.split(" ")[0])} state report` : ""}${p.cand ? `<br>${p.so ? (p.so === "O" ? "Against " : "For ") : "About "}${esc(p.cand)}` : ""}</small></td>
           <td class="amt">${p.staff && !p.amt && p.rel ? `–<br><b>${money(p.rel)}</b> <small class="msg">paid by related groups (not added: some may be in the payments above, and some may come from groups that don't report to the FEC)</small>` : money(p.amt)}${p.amt < 0 ? `<br><small class="msg">refund or correction</small>` : ""}${p.trimmed ? `<br><small class="msg">${money(p.trimmed)} less, already counted from FEC reports</small>` : ""}<br><small>${filingLink(p)}</small></td></tr>`), 75)}
