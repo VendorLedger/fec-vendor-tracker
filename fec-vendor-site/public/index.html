@@ -105,6 +105,8 @@ if (SIGN_IN) {
   .plbl { display: block; font-weight: 600; font-size: 13px; color: var(--muted); margin: 0 0 8px; }
   .pchips button { background: var(--card); }
   .pchips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .techpick { align-items: center; margin-top: 10px; padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--card); border-radius: 8px; }
+  .techpick button { font-size: 13px; }
   .pchips button { padding: 5px 12px; border-radius: 99px; border: 1px solid var(--line); color: inherit; font: inherit; font-size: 14px; font-weight: 400; cursor: pointer; }
   .pchips button:hover { border-color: var(--accent); }
   .pcallout { background: var(--bg); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; padding: 10px 14px; margin: 14px 0 4px; }
@@ -353,6 +355,7 @@ if (SIGN_IN) {
       <div class="ppanel">
         <span class="plbl">Pick a topic</span>
         <div class="pchips" id="purposeGroups" role="group" aria-label="Topics"><span class="msg">Loading topics…</span></div>
+        <div class="pchips techpick" id="techPick" role="group" aria-label="Which political tech companies" hidden></div>
         <p class="msg" id="purposeWords" style="margin:8px 0 0; font-size:13px" hidden></p>
         <p class="msg" style="margin:8px 0 0; font-size:13px">Topics search a set of words. Committees write their own purposes, so treat results as a guide.</p>
       </div>
@@ -411,8 +414,8 @@ if (SIGN_IN) {
         <li><button class="link" data-ex="top" data-vcycle="2026">Which firms were paid the most in 2025–2026?</button></li>
         <li><button class="link" data-ex="spenders" data-vcycle="2026">Which campaigns and groups spent the most?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="List rental &amp; list buying" data-vcycle="2026">Who rents out donor lists, and who pays for them?</button></li>
-        <li><button class="link" data-ex="purpose" data-topic="Political tech tools: Democratic side" data-vcycle="2026">Which Democratic-side tech tools get paid, and by whom?</button></li>
-        <li><button class="link" data-ex="purpose" data-topic="Political tech tools: Republican side" data-vcycle="2026">And which Republican-side tech tools?</button></li>
+        <li><button class="link" data-ex="purpose" data-topic="Political tech tools: Democratic side" data-vcycle="2026">Which tech companies that work with Democrats get paid, and by whom?</button></li>
+        <li><button class="link" data-ex="purpose" data-topic="Political tech tools: Republican side" data-vcycle="2026">And the tech companies that work with Republicans?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="TV &amp; radio" data-vcycle="2026">Who gets paid for TV and radio ads?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="Canvassing" data-vcycle="2026">Who gets paid to knock on doors?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="Polling &amp; research" data-vcycle="2026">Who does the polling?</button></li>
@@ -488,10 +491,17 @@ const placeholders = {
   purpose: "e.g. door knocking, lit drop",
 };
 const mode = () => document.querySelector('input[name=mode]:checked').value;
+// Side menu wording: on vendor lists the side is the payer's, so say so
+const SIDE_OPT = { dem: ["Democratic side only", "Paid by Democratic side"], rep: ["Republican side only", "Paid by Republican side"], all: ["Both parties", "Paid by both parties"] };
+// The three political tech topics share one button; a second row picks which companies
+const TECH = /^Political tech tools: /;
+const TECH_PICK = { "Political tech tools: Democratic side": "Companies that work with Democrats", "Political tech tools: Republican side": "Companies that work with Republicans", "Political tech tools: both parties or unclear": "Used by both parties, or unclear" };
+const topicLabel = n => TECH.test(n || "") ? "Political tech tools — " + (TECH_PICK[n] || n.replace(TECH, "")).replace(/^Companies that work/, "companies that work").replace(/^Used/, "used") : n;
 function setMode(m) {
   document.querySelector(`input[name=mode][value=${m}]`).checked = true;
   const bySt = m === "bystate", top = m === "top" || m === "spenders" || bySt, pur = m === "purpose", noQ = top || m === "dems28";
-  $("q").hidden = noQ; $("q").required = !noQ && !pur; $("side").hidden = !(top || pur || m === "vendor"); $("who").hidden = !(m === "top" || m === "spenders" || pur || m === "vendor");
+  $("q").hidden = noQ; $("q").required = !noQ && !pur; $("side").hidden = !(top || pur || m === "vendor");
+  for (const o of $("side").options) o.textContent = m === "spenders" ? SIDE_OPT[o.value][0] : SIDE_OPT[o.value][1]; $("who").hidden = !(m === "top" || m === "spenders" || pur || m === "vendor");
   $("stPick").hidden = !bySt; $("byStateNote").hidden = !bySt;
   $("purposeNote").hidden = !pur;
   if (pur) loadPurposeGroups();
@@ -3053,7 +3063,11 @@ function loadPurposeGroups() {
     .then(j => { purposeNotes = j?.notes || {}; purposeVendors = j?.vendors || {}; purposeVendorsNot = j?.vendors_not || {}; return j?.groups || {}; }).catch(() => ({}));
   purposeGroups.then(g => {
     const names = topicNames = Object.keys(g);
-    $("purposeGroups").innerHTML = names.length ? names.map(n => `<button type="button" data-pgroup="${esc(n)}" aria-pressed="false">${esc(n)}</button>`).join("") : `<span class="msg">No topics available right now.</span>`;
+    const tech = names.filter(n => TECH.test(n));
+    $("purposeGroups").innerHTML = names.length ? names.map(n => TECH.test(n) ? (n === tech[0] ? `<button type="button" data-pgroup="${esc(n)}" data-ptech aria-pressed="false">Political tech tools</button>` : "")
+      : `<button type="button" data-pgroup="${esc(n)}" aria-pressed="false">${esc(n)}</button>`).join("") : `<span class="msg">No topics available right now.</span>`;
+    $("techPick").innerHTML = tech.length ? `<span class="plbl" style="margin:0">Which tool companies?</span> ${tech.map(n => `<button type="button" data-pgroup="${esc(n)}" aria-pressed="false">${esc(TECH_PICK[n] || n.replace(TECH, ""))}</button>`).join("")}
+      <span class="msg" style="flex-basis:100%;font-size:13px">This picks the companies. The “Paid by” menu below picks which side's committees paid them.</span>` : "";
     pickTopic(pickedTopic);
   });
   return purposeGroups;
@@ -3062,7 +3076,9 @@ function loadPurposeGroups() {
 let pickedTopic = null, topicNames = [];
 function pickTopic(name) {
   pickedTopic = name || null;
-  for (const b of document.querySelectorAll("[data-pgroup]")) b.setAttribute("aria-pressed", String(b.dataset.pgroup === pickedTopic));
+  const tech = TECH.test(pickedTopic || "");
+  for (const b of document.querySelectorAll("[data-pgroup]")) b.setAttribute("aria-pressed", String("ptech" in b.dataset ? tech : b.dataset.pgroup === pickedTopic));
+  $("techPick").hidden = !tech;
   purposeGroups?.then(g => {
     const words = pickedTopic && g[pickedTopic];
     $("purposeWords").hidden = !words;
@@ -3075,7 +3091,7 @@ document.addEventListener("click", async e => {
   const b = e.target.closest("[data-pgroup]");
   if (!b) return;
   $("q").value = "";
-  await showPurpose(null, b.dataset.pgroup);
+  await showPurpose(null, "ptech" in b.dataset && TECH.test(pickedTopic || "") ? pickedTopic : b.dataset.pgroup);
   const h = $("results").querySelector(".card h2");
   if (h && h.getBoundingClientRect().top > innerHeight * 0.5) h.scrollIntoView({ behavior: "smooth", block: "start" });
 });
@@ -3626,10 +3642,10 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const sw = { dem: { adj: "Democratic", pl: "Democrats", one: "a Democrat", other: "Republicans", parties: "DNC, DSCC and DCCC" },
                rep: { adj: "Republican", pl: "Republicans", one: "a Republican", other: "Democrats", parties: "RNC, NRSC and NRCC" } }[want] || {};
   const stName = opts.state ? ALL_STATE_NAME[opts.state] || opts.state : "";
-  let html = `<div class="card">${printBar()}<h2>${opts.match ? `Purpose: ${esc(opts.title)}${oneSide ? ` (${sw.adj} side)` : ""}` : opts.state ? `Top by state: ${esc(stName)}${oneSide ? ` (${sw.adj} side)` : ""}` : `Top vendors${oneSide ? `: ${sw.adj} side` : ""}`}</h2>${printStamp([...new Set(kinds.map(k => KIND[k].src))])}
+  let html = `<div class="card">${printBar()}<h2>${opts.match ? `Purpose: ${esc(topicLabel(opts.title))}${oneSide ? ` · paid by ${sw.adj}-side committees` : ""}` : opts.state ? `Top by state: ${esc(stName)}${oneSide ? ` (${sw.adj} side)` : ""}` : `Top vendors${oneSide ? `: ${sw.adj} side` : ""}`}</h2>${printStamp([...new Set(kinds.map(k => KIND[k].src))])}
     ${opts.state ? `<p class="msg" style="margin:0 0 4px"><label class="ptopic no-print">State:<select data-pstate>${ALL_STATES.map(c => `<option value="${c}"${c === opts.state ? " selected" : ""}>${esc(ALL_STATE_NAME[c])}</option>`).join("")}</select></label></p>` : ""}
     ${opts.topic && purposeNotes[opts.topic] ? `<p class="msg" style="margin:0 0 4px">${esc(purposeNotes[opts.topic])}</p>` : ""}
-    ${opts.match ? `<p class="msg" style="margin:0 0 4px">${topicNames.length ? `<label class="ptopic no-print">Topic:<select data-ptopic>${opts.topic ? "" : `<option selected disabled>Your own words</option>`}${topicNames.map(n => `<option${n === opts.topic ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label> · ` : ""}Searches for: ${esc(purposeTerms(opts.q).map(t => t.toLowerCase()).join(", "))}</p>` : ""}
+    ${opts.match ? `<p class="msg" style="margin:0 0 4px">${topicNames.length ? `<label class="ptopic no-print">Topic:<select data-ptopic>${opts.topic ? "" : `<option selected disabled>Your own words</option>`}${topicNames.map(n => `<option value="${esc(n)}"${n === opts.topic ? " selected" : ""}>${esc(topicLabel(n))}</option>`).join("")}</select></label> · ` : ""}Searches for: ${esc(purposeTerms(opts.q).map(t => t.toLowerCase()).join(", "))}</p>` : ""}
     <p class="msg" style="margin:0">${cycle - 1}–${cycle} cycle${data.fecAsOf && (who.camp || who.outside || who.party) ? ` · FEC data through ${esc(data.fecAsOf)}` : ""}</p>`;
   if (!vList.length) { $("results").innerHTML = html + `<p>No payments found.</p></div>`; return; }
   // At a glance, in the same style as the candidate, vendor and group pages: one total, a bar and a tile for each kind of payer
