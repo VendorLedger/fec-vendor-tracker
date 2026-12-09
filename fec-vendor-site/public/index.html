@@ -105,8 +105,6 @@ if (SIGN_IN) {
   .plbl { display: block; font-weight: 600; font-size: 13px; color: var(--muted); margin: 0 0 8px; }
   .pchips button { background: var(--card); }
   .pchips { display: flex; gap: 6px; flex-wrap: wrap; }
-  .techpick { align-items: center; margin-top: 10px; padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--card); border-radius: 8px; }
-  .techpick button { font-size: 13px; }
   .pchips button { padding: 5px 12px; border-radius: 99px; border: 1px solid var(--line); color: inherit; font: inherit; font-size: 14px; font-weight: 400; cursor: pointer; }
   .pchips button:hover { border-color: var(--accent); }
   .pcallout { background: var(--bg); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; padding: 10px 14px; margin: 14px 0 4px; }
@@ -355,7 +353,6 @@ if (SIGN_IN) {
       <div class="ppanel">
         <span class="plbl">Pick a topic</span>
         <div class="pchips" id="purposeGroups" role="group" aria-label="Topics"><span class="msg">Loading topics…</span></div>
-        <div class="pchips techpick" id="techPick" role="group" aria-label="Which political tech companies" hidden></div>
         <p class="msg" id="purposeWords" style="margin:8px 0 0; font-size:13px" hidden></p>
         <p class="msg" style="margin:8px 0 0; font-size:13px">Topics search a set of words. Committees write their own purposes, so treat results as a guide.</p>
       </div>
@@ -414,8 +411,7 @@ if (SIGN_IN) {
         <li><button class="link" data-ex="top" data-vcycle="2026">Which firms were paid the most in 2025–2026?</button></li>
         <li><button class="link" data-ex="spenders" data-vcycle="2026">Which campaigns and groups spent the most?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="List rental &amp; list buying" data-vcycle="2026">Who rents out donor lists, and who pays for them?</button></li>
-        <li><button class="link" data-ex="purpose" data-topic="Political tech tools: Democratic side" data-vcycle="2026">Which tech companies that work with Democrats get paid, and by whom?</button></li>
-        <li><button class="link" data-ex="purpose" data-topic="Political tech tools: Republican side" data-vcycle="2026">And the tech companies that work with Republicans?</button></li>
+        <li><button class="link" data-ex="purpose" data-topic="Political tech tools" data-vcycle="2026">Which political tech tools get paid, and by whom?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="TV &amp; radio" data-vcycle="2026">Who gets paid for TV and radio ads?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="Canvassing" data-vcycle="2026">Who gets paid to knock on doors?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="Polling &amp; research" data-vcycle="2026">Who does the polling?</button></li>
@@ -3062,12 +3058,9 @@ function loadPurposeGroups() {
   purposeGroups = fetch("purpose-groups.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null)
     .then(j => { purposeNotes = j?.notes || {}; purposeVendors = j?.vendors || {}; purposeVendorsNot = j?.vendors_not || {}; return j?.groups || {}; }).catch(() => ({}));
   purposeGroups.then(g => {
-    const names = topicNames = Object.keys(g);
-    const tech = names.filter(n => TECH.test(n));
-    $("purposeGroups").innerHTML = names.length ? names.map(n => TECH.test(n) ? (n === tech[0] ? `<button type="button" data-pgroup="${esc(n)}" data-ptech aria-pressed="false">Political tech tools</button>` : "")
-      : `<button type="button" data-pgroup="${esc(n)}" aria-pressed="false">${esc(n)}</button>`).join("") : `<span class="msg">No topics available right now.</span>`;
-    $("techPick").innerHTML = tech.length ? `<span class="plbl" style="margin:0">Which tool companies?</span> ${tech.map(n => `<button type="button" data-pgroup="${esc(n)}" aria-pressed="false">${esc(TECH_PICK[n] || n.replace(TECH, ""))}</button>`).join("")}
-      <span class="msg" style="flex-basis:100%;font-size:13px">This picks the companies. The “Paid by” menu below picks which side's committees paid them.</span>` : "";
+    // The three older political tech lists stay reachable through old links, but only the combined topic gets a button
+    const names = topicNames = Object.keys(g).filter(n => !TECH.test(n));
+    $("purposeGroups").innerHTML = names.length ? names.map(n => `<button type="button" data-pgroup="${esc(n)}" aria-pressed="false">${esc(n)}</button>`).join("") : `<span class="msg">No topics available right now.</span>`;
     pickTopic(pickedTopic);
   });
   return purposeGroups;
@@ -3076,14 +3069,14 @@ function loadPurposeGroups() {
 let pickedTopic = null, topicNames = [];
 function pickTopic(name) {
   pickedTopic = name || null;
-  const tech = TECH.test(pickedTopic || "");
-  for (const b of document.querySelectorAll("[data-pgroup]")) b.setAttribute("aria-pressed", String("ptech" in b.dataset ? tech : b.dataset.pgroup === pickedTopic));
-  $("techPick").hidden = !tech;
+  for (const b of document.querySelectorAll("[data-pgroup]")) b.setAttribute("aria-pressed", String(b.dataset.pgroup === pickedTopic));
   purposeGroups?.then(g => {
     const words = pickedTopic && g[pickedTopic];
     $("purposeWords").hidden = !words;
-    const firms = (purposeVendors[pickedTopic] || []).map(n => n.replace(/^=/, "")).join(", ");
-    if (words) $("purposeWords").textContent = words.length ? `Searches for: ${words.join(", ")}${firms ? `. Also counts every payment to: ${firms}` : ""}` : `Counts every payment to: ${firms}`;
+    const list = (purposeVendors[pickedTopic] || []).map(n => n.replace(/^=/, ""));
+    // A long company list folds away so it doesn't push the search box down
+    const firms = list.length > 25 ? `<details style="display:inline"><summary style="display:inline;cursor:pointer;text-decoration:underline">${list.length} companies (show the list)</summary> ${esc(list.join(", "))}</details>` : esc(list.join(", "));
+    if (words) $("purposeWords").innerHTML = words.length ? `Searches for: ${esc(words.join(", "))}${list.length ? `. Also counts every payment to: ${firms}` : ""}` : `Counts every payment to: ${firms}`;
   });
 }
 // Picking a topic at the top: show the results, then bring them into view
@@ -3091,7 +3084,7 @@ document.addEventListener("click", async e => {
   const b = e.target.closest("[data-pgroup]");
   if (!b) return;
   $("q").value = "";
-  await showPurpose(null, "ptech" in b.dataset && TECH.test(pickedTopic || "") ? pickedTopic : b.dataset.pgroup);
+  await showPurpose(null, b.dataset.pgroup);
   const h = $("results").querySelector(".card h2");
   if (h && h.getBoundingClientRect().top > innerHeight * 0.5) h.scrollIntoView({ behavior: "smooth", block: "start" });
 });
