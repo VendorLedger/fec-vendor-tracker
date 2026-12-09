@@ -411,7 +411,8 @@ if (SIGN_IN) {
         <li><button class="link" data-ex="top" data-vcycle="2026">Which firms were paid the most in 2025–2026?</button></li>
         <li><button class="link" data-ex="spenders" data-vcycle="2026">Which campaigns and groups spent the most?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="List rental &amp; list buying" data-vcycle="2026">Who rents out donor lists, and who pays for them?</button></li>
-        <li><button class="link" data-ex="purpose" data-topic="Political tech tools" data-vcycle="2026">Which political tech tools get paid, and by whom?</button></li>
+        <li><button class="link" data-ex="purpose" data-topic="Political tech tools: Democratic side" data-vcycle="2026">Which Democratic-side tech tools get paid, and by whom?</button></li>
+        <li><button class="link" data-ex="purpose" data-topic="Political tech tools: Republican side" data-vcycle="2026">And which Republican-side tech tools?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="TV &amp; radio" data-vcycle="2026">Who gets paid for TV and radio ads?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="Canvassing" data-vcycle="2026">Who gets paid to knock on doors?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="Polling &amp; research" data-vcycle="2026">Who does the polling?</button></li>
@@ -3065,8 +3066,8 @@ function pickTopic(name) {
   purposeGroups?.then(g => {
     const words = pickedTopic && g[pickedTopic];
     $("purposeWords").hidden = !words;
-    if (words) $("purposeWords").textContent = `Searches for: ${words.join(", ")}`
-      + (purposeVendors[pickedTopic]?.length ? `. Also counts every payment to: ${purposeVendors[pickedTopic].map(n => n.replace(/^=/, "")).join(", ")}` : "");
+    const firms = (purposeVendors[pickedTopic] || []).map(n => n.replace(/^=/, "")).join(", ");
+    if (words) $("purposeWords").textContent = words.length ? `Searches for: ${words.join(", ")}${firms ? `. Also counts every payment to: ${firms}` : ""}` : `Counts every payment to: ${firms}`;
   });
 }
 // Picking a topic at the top: show the results, then bring them into view
@@ -3090,8 +3091,11 @@ async function showPurpose(q, name) {
   const groups = await loadPurposeGroups();
   if (name && !groups[name]) name = null;
   if (name) q = groups[name].join(", ");
-  const byWords = purposeMatcher(q), byName = name ? vendorMatcher(purposeVendors[name] || [], purposeVendorsNot[name] || []) : null;
-  const match = byName ? (pur, who) => (byWords && byWords(pur)) || byName(who) : byWords;
+  if (name && !q && !(purposeVendors[name] || []).length) name = null;
+  // vendors_not: companies left out of this topic even when the purpose words match (they belong to another topic)
+  const byWords = purposeMatcher(q), byName = name ? vendorMatcher(purposeVendors[name] || []) : null;
+  const notName = name ? vendorMatcher(purposeVendorsNot[name] || []) : null;
+  const match = byName ? (pur, who) => !(notName && notName(who)) && ((byWords && byWords(pur)) || byName(who)) : byWords;
   if (!match) { $("q").focus(); return; }
   pickTopic(name);
   return showTop({ q, match, topic: name, title: name || purposeTerms(q).map(t => t.toLowerCase()).join(", ") });
