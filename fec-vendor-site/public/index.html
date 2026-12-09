@@ -411,6 +411,7 @@ if (SIGN_IN) {
         <li><button class="link" data-ex="top" data-vcycle="2026">Which firms were paid the most in 2025–2026?</button></li>
         <li><button class="link" data-ex="spenders" data-vcycle="2026">Which campaigns and groups spent the most?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="List rental &amp; list buying" data-vcycle="2026">Who rents out donor lists, and who pays for them?</button></li>
+        <li><button class="link" data-ex="purpose" data-topic="Political tech tools" data-vcycle="2026">Which political tech tools get paid, and by whom?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="TV &amp; radio" data-vcycle="2026">Who gets paid for TV and radio ads?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="Canvassing" data-vcycle="2026">Who gets paid to knock on doors?</button></li>
         <li><button class="link" data-ex="purpose" data-topic="Polling &amp; research" data-vcycle="2026">Who does the polling?</button></li>
@@ -3030,13 +3031,25 @@ function purposeMatcher(q) {
   const seen = new Map();   // the same purpose text repeats many times, so each is tested once
   return t => { if (!t) return false; let v = seen.get(t); if (v === undefined) { v = rx.test(purPrep(t)); seen.set(t, v); } return v; };
 }
+// Some topics also count every payment to certain companies, whatever the purpose says (campaign software firms often
+// write just "data services"). A company counts when its name, without a leading "The", starts with one of the names.
+const vendPrep = n => String(n || "").toUpperCase().replace(/[^A-Z0-9&]+/g, " ").trim().replace(/^THE /, "") + " ";
+function vendorMatcher(names, not = []) {
+  // A name starting with "=" must be the whole company name (=ZOOM: not ZOOM MEDIA GROUP)
+  const exact = new Set(names.filter(n => n.startsWith("=")).map(n => vendPrep(n.slice(1))));
+  const yes = names.filter(n => !n.startsWith("=")).map(n => vendPrep(n)), no = not.map(n => vendPrep(n));
+  if (!yes.length && !exact.size) return null;
+  const seen = new Map();
+  return n => { if (!n) return false; let v = seen.get(n); if (v === undefined) { const s = vendPrep(n); v = (exact.has(s) || yes.some(y => s.startsWith(y))) && !no.some(x => s.startsWith(x)); seen.set(n, v); } return v; };
+}
 // How a purpose is shown next to a vendor: tidied, without the "NON-CONTRIBUTION ACCOUNT:" some super PACs put first
 const purposeLabel = t => String(t || "").replace(/^\s*NON[- ]?CONTRIBUTION( ACCOUNT)?\s*:?/i, "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 60) || "no purpose listed";
 // Word groups come from purpose-groups.json (edit that file to change them)
-let purposeGroups = null;
+let purposeGroups = null, purposeVendors = {}, purposeVendorsNot = {}, purposeNotes = {};
 function loadPurposeGroups() {
   if (purposeGroups) return purposeGroups;
-  purposeGroups = fetch("purpose-groups.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null).then(j => j?.groups || {}).catch(() => ({}));
+  purposeGroups = fetch("purpose-groups.json", { cache: "no-cache" }).then(r => r.ok ? r.json() : null)
+    .then(j => { purposeNotes = j?.notes || {}; purposeVendors = j?.vendors || {}; purposeVendorsNot = j?.vendors_not || {}; return j?.groups || {}; }).catch(() => ({}));
   purposeGroups.then(g => {
     const names = topicNames = Object.keys(g);
     $("purposeGroups").innerHTML = names.length ? names.map(n => `<button type="button" data-pgroup="${esc(n)}" aria-pressed="false">${esc(n)}</button>`).join("") : `<span class="msg">No topics available right now.</span>`;
@@ -3052,7 +3065,8 @@ function pickTopic(name) {
   purposeGroups?.then(g => {
     const words = pickedTopic && g[pickedTopic];
     $("purposeWords").hidden = !words;
-    if (words) $("purposeWords").textContent = `Searches for: ${words.join(", ")}`;
+    if (words) $("purposeWords").textContent = `Searches for: ${words.join(", ")}`
+      + (purposeVendors[pickedTopic]?.length ? `. Also counts every payment to: ${purposeVendors[pickedTopic].map(n => n.replace(/^=/, "")).join(", ")}` : "");
   });
 }
 // Picking a topic at the top: show the results, then bring them into view
@@ -3076,7 +3090,8 @@ async function showPurpose(q, name) {
   const groups = await loadPurposeGroups();
   if (name && !groups[name]) name = null;
   if (name) q = groups[name].join(", ");
-  const match = purposeMatcher(q);
+  const byWords = purposeMatcher(q), byName = name ? vendorMatcher(purposeVendors[name] || [], purposeVendorsNot[name] || []) : null;
+  const match = byName ? (pur, who) => (byWords && byWords(pur)) || byName(who) : byWords;
   if (!match) { $("q").focus(); return; }
   pickTopic(name);
   return showTop({ q, match, topic: name, title: name || purposeTerms(q).map(t => t.toLowerCase()).join(", ") });
@@ -3553,7 +3568,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const { ie, other, ec, cc, camp, party, want, oneSide, sumAmt, fake, fakeSum, partySide, campReal, campVendor, campTransferSum, partyB, partyVendor, partyTransferSum, partyF, partyIE, ieReal, bReal, conduitSum, fam, leansFam, leans, keepGroup, memberSpend, famLabel, transferSum, otherRows, ecBig, outsidePay, unknownSum, ecUnknown, ecUnknownSum, ccRows, ccOrgs, irsBig, irsVendorRows, irsTransferSum, irsUnknown, irsUnknownSum, irsUnknownTop, irsKeep, irsDup, npoBig, npoUnknown, npoUnknownSum, npoUnknownTop, npoKeep, npoCut, stBig, stUnknown, stUnknownSum, stUnknownTop, stKeep, stDup } = P;
   // Purpose search: keep only payments whose purpose matches (copies of FEC payments were already left out above, using every payment)
   // Top by state: keep only payments tied to that state
-  const payments = filtered ? P.allPayments.filter(p => (!opts.match || opts.match(p.pur)) && (!opts.state || p.st === opts.state)) : P.allPayments;
+  const payments = filtered ? P.allPayments.filter(p => (!opts.match || opts.match(p.pur, p.name)) && (!opts.state || p.st === opts.state)) : P.allPayments;
   const vendors = new Map(), groups = new Map();
   for (const p of payments) {
     const k = mk(p.name), n = p.n ?? 1;
@@ -3592,6 +3607,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const stName = opts.state ? ALL_STATE_NAME[opts.state] || opts.state : "";
   let html = `<div class="card">${printBar()}<h2>${opts.match ? `Purpose: ${esc(opts.title)}${oneSide ? ` (${sw.adj} side)` : ""}` : opts.state ? `Top by state: ${esc(stName)}${oneSide ? ` (${sw.adj} side)` : ""}` : `Top vendors${oneSide ? `: ${sw.adj} side` : ""}`}</h2>${printStamp([...new Set(kinds.map(k => KIND[k].src))])}
     ${opts.state ? `<p class="msg" style="margin:0 0 4px"><label class="ptopic no-print">State:<select data-pstate>${ALL_STATES.map(c => `<option value="${c}"${c === opts.state ? " selected" : ""}>${esc(ALL_STATE_NAME[c])}</option>`).join("")}</select></label></p>` : ""}
+    ${opts.topic && purposeNotes[opts.topic] ? `<p class="msg" style="margin:0 0 4px">${esc(purposeNotes[opts.topic])}</p>` : ""}
     ${opts.match ? `<p class="msg" style="margin:0 0 4px">${topicNames.length ? `<label class="ptopic no-print">Topic:<select data-ptopic>${opts.topic ? "" : `<option selected disabled>Your own words</option>`}${topicNames.map(n => `<option${n === opts.topic ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></label> · ` : ""}Searches for: ${esc(purposeTerms(opts.q).map(t => t.toLowerCase()).join(", "))}</p>` : ""}
     <p class="msg" style="margin:0">${cycle - 1}–${cycle} cycle${data.fecAsOf && (who.camp || who.outside || who.party) ? ` · FEC data through ${esc(data.fecAsOf)}` : ""}</p>`;
   if (!vList.length) { $("results").innerHTML = html + `<p>No payments found.</p></div>`; return; }
@@ -3649,6 +3665,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     A vendor's total here is only what it was paid for ${esc(stName)} races, not everything it was paid.</p>` : ""}
     ${opts.match ? `<p class="note"><b>How Purpose search works:</b> a payment counts when the purpose written on the report contains one of the words, as a whole word or with a usual ending (<i>canvass</i> also finds canvassing; <i>meta</i> doesn't find metal).
     Reports describe the same work in different ways, and often vaguely (such as "consulting" or "media buy"), so some payments for this work are missed and a few that only mention a word are included. Check a vendor's payments before relying on a total.
+    ${opts.topic && purposeVendors[opts.topic]?.length ? `This topic also counts every payment to these companies, whatever the purpose says: ${esc(purposeVendors[opts.topic].map(n => n.replace(/^=/, "")).join(", "))}.` : ""}
     Not searched, because no purpose is listed: party coordinated spending, issue ads that mention a candidate, and Iowa and Nevada state payments.
     ${useNotices(cycle) ? "" : "For this cycle ad spending comes from regular reports, which list no purpose, so an ad payment is searched only when it matches a 24/48-hour report (about two-thirds of the money)."}
     FEC payments under ${money(25000)} are kept as totals per committee and vendor with their 3 most common purposes; any others are counted under the most common one.</p>` : ""}
@@ -3779,7 +3796,7 @@ function nextSteps(res) {
   // Vendors: who else hired the biggest one
   const vh = head(/^(Vendors|The campaign's own spending|Where the money went|Top paid contractors|Top 5 vendors)/);
   const v = after(vh, "[data-vendor]");
-  if (v && kind !== "vendor") out.push(`Who else hired its biggest vendor, <button type="button" class="link" data-vendor="${esc(v.dataset.vendor)}">${esc(short(v.textContent))}</button>?`);
+  if (v && kind !== "vendor") out.push(`Who else hired ${kind === "cand" || kind === "stcmte" && /camp/.test(res.querySelector("h2 ~ p.msg")?.textContent || "") ? "the campaign's" : "its"} biggest vendor, <button type="button" class="link" data-vendor="${esc(v.dataset.vendor)}">${esc(short(v.textContent))}</button>?`);
   // Outside money about a candidate, or the candidates a group spent about
   if (kind === "cand") { const h = head(/^Groups that spent money/); if (h) out.push(`Which outside groups spent for or against them? ${jump(h, "See the list")}`); }
   if (kind === "group" || kind === "irs") {
