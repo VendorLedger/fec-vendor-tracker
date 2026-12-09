@@ -1885,6 +1885,33 @@ const DEMS_2028 = {
 // A person's federal committees for a cycle: some committees belonged to someone else before
 // (Harris's 2024 committee was Joe Biden's campaign until July 2024, so it's left out before then)
 const d28Cmtes = (p, cycle) => p.cmtes.filter(c => !c[2] || Number(cycle) >= c[2]);
+// Democrats who have filed with the FEC to run for president in 2028: one lookup (the site's server keeps a copy for a while),
+// listing those who raised more than $5,000 and counting the rest. Names that match someone on Ballotpedia's list are marked.
+async function pres28FiledHtml() {
+  const MIN = 5000;
+  let d;
+  try {
+    d = await fec("/candidates/totals/", { election_year: 2028, office: "P", party: "DEM", election_full: true, is_active_candidate: true, sort: "-receipts", per_page: 100 });
+  } catch (err) {
+    return `<div class="card"><h2>Already filed for president</h2><p class="msg">The FEC didn't answer, so the list of Democrats who filed can't be shown right now.</p></div>`;
+  }
+  const over = d.results.filter(r => (r.receipts || 0) > MIN), all = d.pagination?.count || d.results.length;
+  // Same last and first name as someone on Ballotpedia's list ("NEWSOM, GAVIN" = "Gavin Newsom")
+  const listed = new Set(DEMS_2028.people.map(p => { const w = nameWords(p.name); return w[w.length - 1] + "|" + w[0]; }));
+  const known = r => { const [last, first = ""] = String(r.name).split(","); return listed.has(nameWords(last).pop() + "|" + (nameWords(first)[0] || "")); };
+  const day = s => s ? new Date(s.slice(0, 10) + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "–";
+  return `<div class="card"><h2>Already filed for president</h2>
+    <p class="msg" style="margin:0">Democrats who filed with the FEC to run for president in 2028 ${srcBadge("fec")}</p>
+    <p class="note">${all.toLocaleString("en-US")} Democrats have filed so far. Most are little-known people who never raise money, so this lists only those who have raised more than $5,000.
+    ${over.some(known) ? "People who are also on Ballotpedia's list below are marked." : "None of them is on Ballotpedia's list below."}</p>
+    ${over.length ? `<div class="scroll"><table><tr><th>Candidate</th><th>Filed</th><th class="amt">Raised</th><th class="amt">Spent</th><th class="amt">Cash on hand</th></tr>
+      ${over.map(r => `<tr><td><button class="link" data-cand="${esc(r.candidate_id)}" data-name="${esc(r.name)}">${esc(r.name)}</button>${known(r) ? ` <small class="msg">· on Ballotpedia's list</small>` : ""}</td>
+        <td>${day(r.last_f2_date || r.first_file_date)}</td><td class="amt">${money(r.receipts)}</td><td class="amt">${money(r.disbursements)}</td>
+        <td class="amt">${money(r.cash_on_hand_end_period)}${r.coverage_end_date ? `<br><small class="msg">as of ${day(r.coverage_end_date)}</small>` : ""}</td></tr>`).join("")}
+    </table></div>` : `<p class="msg">No Democrat who filed has raised more than $5,000 yet.</p>`}
+    <p class="note">Filed is the date of each person's latest statement of candidacy. Money is from the FEC's totals for the 2028 presidential race (2025 onward). <a href="https://www.fec.gov/data/candidates/president/?election_year=2028&party=DEM" target="_blank">See every Democrat who filed on FEC.gov</a>.</p></div>`;
+}
+
 async function showDems28() {
   remember("dems28");
   const cycle = $("cycle").value;
@@ -1894,6 +1921,7 @@ async function showDems28() {
     // Money raised and spent: one lookup per kind of committee covers everyone
     const tot = {};
     const npo = loadGz("irs-data/dems28_990.json.gz").catch(() => null);
+    const filedP = pres28FiledHtml();
     const stP = STATE_CYCLES.includes(Number(cycle)) ? getStates(cycle).catch(() => null) : Promise.resolve(null);
     await Promise.all(["presidential", "house-senate", "pac"].map(async type => {
       const data = await fec(`/totals/${type}/`, { committee_id: ids, cycle, per_page: 100 });
@@ -1942,7 +1970,8 @@ async function showDems28() {
     };
     d28state = { stInfo };
     const stNote = !STATE_CYCLES.includes(Number(cycle)) ? ` State committees are only available for ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")}.` : "";
-    $("results").innerHTML = `<div class="card">${printBar()}<h2>Possible 2028 Democratic presidential candidates</h2>${printStamp(["fec", "state", "npo"])}
+    const filedHtml = await filedP;
+    $("results").innerHTML = filedHtml.replace('<div class="card">', `<div class="card">${printBar()}`) + `<div class="card"><h2>Possible 2028 Democratic presidential candidates</h2>${printStamp(["fec", "state", "npo"])}
       <p class="msg" style="margin:0">${cycle - 1}–${cycle} election cycle · federal committees ${srcBadge("fec")}, state committees ${srcBadge("state")} and tied nonprofits ${srcBadge("npo")}</p>
       <p class="note">People listed by <a href="${DEMS_2028.source}" target="_blank">Ballotpedia</a> as possible candidates for the 2028 Democratic nomination (as of ${DEMS_2028.asOf}),
       with each person's federal campaign committee and the PACs they sponsor, their state committees, and nonprofits tied to them, each on its own line.
