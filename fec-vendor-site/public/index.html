@@ -219,6 +219,9 @@ if (SIGN_IN) {
   .jump { font-size: 15px; margin: 10px 0 4px; line-height: 1.9; }
   .jump b { margin-right: 4px; }
   .jump .link { margin-right: 2px; }
+  .nextbox { margin-top: 18px; padding: 12px 16px; border-radius: 8px; background: #eef3fa; font-size: 15px; }
+  .nextbox h3 { margin: 0 0 6px; font-size: 16px; }
+  .nextbox ul { margin: 0; padding-left: 20px; line-height: 1.9; }
   .trynext { margin-top: 18px; padding: 10px 14px; border-radius: 8px; background: #eef3fa; font-size: 15px; }
   .toolbar button { padding: 6px 12px; font-size: 14px; }
   .csv-only { display: none !important; }
@@ -3750,15 +3753,77 @@ document.addEventListener("click", e => {
   if (e.target.closest("[data-back]")) { history.back(); return; }
   const j = e.target.closest("[data-jump]");
   if (j) document.getElementById(j.dataset.jump)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  // "Where to go next" links that open another view: the same page for another cycle, or Top by state
+  const g = e.target.closest("[data-goto]");
+  if (g) {
+    try { history.pushState({ n: pageNo() + 1 }, "", `${location.pathname}?${g.dataset.goto}`); } catch (err) { /* opened as a file */ }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    restore();
+  }
 });
+// ---------- Where to go next: 3 or 4 suggested next questions on each detail page ----------
+// Built from the web address (what page this is) and the page itself (its biggest vendor, biggest payer, sections),
+// so it needs no lookups of its own.
+function nextSteps(res) {
+  const p = new URLSearchParams(location.search), view = p.get("view"), cycle = Number(p.get("cycle")) || Number($("cycle").value);
+  const kind = view === "candidate" ? (p.get("st") ? "stcmte" : p.get("id") ? "cand" : "")
+    : view === "group" ? (p.get("npo") ? "npo" : p.get("ein") ? "irs" : p.get("id") ? "group" : "")
+    : view === "vendor" && p.get("q") ? "vendor" : "";
+  if (!kind || !res.querySelector("table")) return [];   // not a detail page, or still loading
+  const heads = [...res.querySelectorAll("h3")].filter(h => !h.closest(".nextbox"));
+  const head = re => heads.find(h => re.test(h.textContent.trim()));
+  const after = (h, sel) => h && [...res.querySelectorAll(sel)].find(el => h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING && !el.closest(".nextbox"));
+  const jump = (h, text) => h && `<button type="button" class="link" data-jump="${h.id}">${text}</button> ↑`;
+  const out = [];
+  const short = s => { s = String(s || "").trim(); return s.length > 45 ? s.slice(0, 42) + "…" : s; };
+  // Vendors: who else hired the biggest one
+  const vh = head(/^(Vendors|The campaign's own spending|Where the money went|Top paid contractors|Top 5 vendors)/);
+  const v = after(vh, "[data-vendor]");
+  if (v && kind !== "vendor") out.push(`Who else hired its biggest vendor, <button type="button" class="link" data-vendor="${esc(v.dataset.vendor)}">${esc(short(v.textContent))}</button>?`);
+  // Outside money about a candidate, or the candidates a group spent about
+  if (kind === "cand") { const h = head(/^Groups that spent money/); if (h) out.push(`Which outside groups spent for or against them? ${jump(h, "See the list")}`); }
+  if (kind === "group" || kind === "irs") {
+    const h = head(/^(Candidates supported or opposed|Paid for ads)/), g = head(/^Money given to/);
+    if (h) out.push(`Which candidates did it back or attack? ${jump(h, "See them")}`);
+    else if (g) out.push(`Who did it give money to? ${jump(g, "See the list")}`);
+  }
+  // A vendor page: the client that paid it the most
+  if (kind === "vendor") {
+    const c = res.querySelector("table [data-group], table [data-irsgroup], table [data-stcand], table [data-npo]");
+    if (c) { const attr = ["group", "irsgroup", "stcand", "npo"].find(k => c.dataset[k]);
+      out.push(`What else did its biggest client, <button type="button" class="link" data-${attr}="${esc(c.dataset[attr])}" data-name="${esc(c.dataset.name || c.textContent)}">${esc(short(c.textContent))}</button>, pay for?`); }
+    const h = head(/^What the money was for/); if (h) out.push(`What was it paid for? ${jump(h, "See the purposes")}`);
+  }
+  // The state's biggest spenders, for House and Senate candidates and state committees
+  const st = kind === "stcmte" ? p.get("st") : kind === "cand" && /^[HS]/.test(p.get("id")) ? p.get("id").slice(2, 4) : "";
+  if (st && ALL_STATE_NAME[st]) {
+    const q = new URLSearchParams({ view: "bystate", state: st, cycle: String(cycle), side: $("side").value || "dem" });
+    out.push(`Who spent the most in ${ALL_STATE_NAME[st]}? <button type="button" class="link" data-goto="${esc(q.toString())}">Top by state: ${ALL_STATE_NAME[st]}</button>`);
+  }
+  // The same page in another cycle (the one before, or after if this is the first year the data covers)
+  if (kind !== "npo") {
+    const ok = c => kind === "stcmte" ? STATE_CYCLES.includes(c) : kind === "irs" ? c >= 2020 && c <= 2026 : c >= 2010 && c <= 2026;
+    const other = ok(cycle - 2) ? cycle - 2 : ok(cycle + 2) ? cycle + 2 : 0;
+    if (other) { const q = new URLSearchParams(p); q.set("cycle", String(other));
+      out.push(`How does this compare with ${other - 1}–${other}? <button type="button" class="link" data-goto="${esc(q.toString())}">Same page, ${other - 1}–${other}</button>`); }
+  }
+  // The original record
+  const id = p.get("id");
+  const src = kind === "cand" ? [`https://www.fec.gov/data/candidate/${encodeURIComponent(id)}/`, "FEC.gov"]
+    : kind === "group" ? [`https://www.fec.gov/data/committee/${encodeURIComponent(id)}/`, "FEC.gov"]
+    : kind === "npo" ? [`https://projects.propublica.org/nonprofits/organizations/${encodeURIComponent(p.get("npo"))}`, "ProPublica Nonprofit Explorer"] : null;
+  if (src) out.push(`Check the original filings on <a href="${src[0]}" target="_blank" rel="noopener">${src[1]}</a>.`);
+  return out.slice(0, 4);
+}
 // Results load in pieces (some sections arrive later), so these are refreshed whenever the results change.
 let guideTimer = 0;
 function updateGuides() {
   const res = $("results"), card = res.querySelector(".card");
   // Jump to: a link to each section, when a page has 3 or more
-  const heads = card ? [...res.querySelectorAll("h3")].filter(h => !h.closest("details, .jump, .trynext, .csv-only") && !h.classList.contains("csv-only") && !h.hidden && h.textContent.trim()) : [];
+  const heads = card ? [...res.querySelectorAll("h3")].filter(h => !h.closest("details, .jump, .trynext, .nextbox, .csv-only") && !h.classList.contains("csv-only") && !h.hidden && h.textContent.trim()) : [];
   heads.forEach((h, i) => { if (!h.id) h.id = `sec-${i + 1}`; });
-  const jumpHtml = heads.length >= 3 ? `<b>Jump to:</b> ${heads.map(h => `<button type="button" class="link" data-jump="${h.id}">${esc(h.textContent.trim().replace(/\s*\(.*?\)/g, "").replace(/:$/, ""))}</button>`).join(" · ")}` : "";
+  const steps = card ? nextSteps(res) : [];
+  const jumpHtml = heads.length >= 3 ? `<b>Jump to:</b> ${heads.map(h => `<button type="button" class="link" data-jump="${h.id}">${esc(h.textContent.trim().replace(/\s*\(.*?\)/g, "").replace(/:$/, ""))}</button>`).join(" · ")}${steps.length ? ` · <button type="button" class="link" data-jump="nextbox">Where to go next ↓</button>` : ""}` : "";
   let jump = res.querySelector(".jump");
   if (!jumpHtml) jump?.remove();
   else {
@@ -3776,6 +3841,16 @@ function updateGuides() {
     has("[data-group]") && "a group to see everything it spent",
     has("[data-cand]") && "a candidate to see their campaign's vendors and who spent for or against them",
   ].filter(Boolean);
+  let box = res.querySelector(".nextbox");
+  if (!steps.length) box?.remove();
+  else {
+    const boxHtml = `<h3>Where to go next</h3><ul>${steps.map(s => `<li>${s}</li>`).join("")}</ul>`;
+    if (!box) { box = document.createElement("div"); box.className = "nextbox no-print"; box.id = "nextbox"; }
+    if (box.innerHTML !== boxHtml) box.innerHTML = boxHtml;
+    if (res.lastElementChild !== box) res.append(box);
+    res.querySelector(".trynext")?.remove();
+    return;
+  }
   const tipHtml = tips.length ? `<b>Try next:</b> click ${tips.length > 1 ? tips.slice(0, -1).join(", ") + ", or " + tips[tips.length - 1] : tips[0]}. ${pageNo() > 0 ? "Use <b>← Back</b> at the top to return." : ""}` : "";
   let tip = res.querySelector(".trynext");
   if (!tipHtml) tip?.remove();
