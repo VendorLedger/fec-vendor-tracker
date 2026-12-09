@@ -44,6 +44,38 @@ const answer = (body, status, seconds, note, store) => new Response(body, {
   },
 });
 
+// ---------- Usage counts, so we know how close the site comes to the FEC's hourly limit ----------
+// One small record per hour in the "fec-usage" storage: how many lookups went to the FEC, how many were answered from
+// saved copies, how often the FEC refused, and the key's own limit and lowest "remaining" figure that hour (the FEC
+// sends both with every answer). Answers Netlify's servers hand out from their own copies never reach this code, so
+// they aren't counted. Two requests at the same instant can each miss the other's count, so the numbers are slightly low.
+// The site owner can see the last 7 days at /api/fec/_usage: only the sign-in account whose ID is in the Netlify
+// setting USAGE_VIEWER (a Clerk user ID like user_2abc...). Anyone else gets "Not found", and so does everyone if it isn't set.
+const hourKey = (t = Date.now()) => "h-" + new Date(t).toISOString().slice(0, 13);   // e.g. h-2026-12-09T15 (UTC)
+async function tally(event, res) {
+  try {
+    const usage = getStore("fec-usage"), k = hourKey();
+    const r = (await usage.get(k, { type: "json" })) || {};
+    r[event] = (r[event] || 0) + 1;
+    const limit = Number(res?.headers.get("x-ratelimit-limit")), left = Number(res?.headers.get("x-ratelimit-remaining"));
+    if (limit) r.keyLimit = limit;
+    if (res && res.headers.get("x-ratelimit-remaining") !== null && !isNaN(left)) r.lowestLeft = Math.min(r.lowestLeft ?? left, left);
+    await usage.setJSON(k, r);
+  } catch { /* counting trouble never stops a search */ }
+}
+async function usageReport() {
+  const usage = getStore("fec-usage"), since = hourKey(Date.now() - 7 * 24 * HOUR * 1000);
+  const { blobs } = await usage.list({ prefix: "h-" });
+  const keys = blobs.map(b => b.key).filter(k => k >= since).sort().reverse();   // newest first
+  const hours = (await Promise.all(keys.map(async k => ({ hour: k.slice(2) + ":00 UTC", ...((await usage.get(k, { type: "json" }).catch(() => null)) || {}) }))));
+  return json({
+    about: "Per hour: fec = new lookups sent to the FEC; saved = answered from a saved copy; refused = the FEC said no " +
+      "(usually its hourly limit); older = an older saved copy sent because the FEC said no; personCap = someone hit the " +
+      "per-person limit; keyLimit = the key's hourly limit as the FEC reports it; lowestLeft = fewest lookups the key had left that hour.",
+    hours,
+  });
+}
+
 export default async (req) => {
   const key = Netlify.env.get("FEC_API_KEY");
   const url = new URL(req.url);
@@ -51,6 +83,10 @@ export default async (req) => {
 
   // The page checks this to learn whether the site has a key built in
   if (path === "/_status" || path === "/_status/") return json({ shared: !!key });
+  if (path === "/_usage" || path === "/_usage/") {
+    const owner = Netlify.env.get("USAGE_VIEWER"), user = req.headers.get("x-signed-in-user");
+    return owner && user && user === owner ? usageReport() : json({ error: "Not found" }, 404);
+  }
   if (!key) return json({ error: "This site has no FEC_API_KEY set." }, 503);
   // Only pass through ordinary FEC lookups
   if (req.method !== "GET" || !/^\/[a-z0-9_\/-]+$/i.test(path)) return json({ error: "Not allowed" }, 400);
@@ -68,7 +104,7 @@ export default async (req) => {
   try {
     store = getStore("fec-answers");
     saved = await store.getWithMetadata(name, { type: "text" });
-    if (saved && Date.now() - (saved.metadata?.at || 0) < seconds * 1000) return answer(saved.data, 200, seconds, "fresh", "read");
+    if (saved && Date.now() - (saved.metadata?.at || 0) < seconds * 1000) { await tally("saved"); return answer(saved.data, 200, seconds, "fresh", "read"); }
     note = saved ? "old" : "none";
   } catch (e) { store = null; saved = null; note = "read-error " + String(e?.message || e).slice(0, 120); }   // storage trouble never stops a search
 
@@ -80,6 +116,7 @@ export default async (req) => {
       const slot = `${user.replace(/[^\w-]/g, "")}-${Math.floor(Date.now() / (HOUR * 1000))}`;
       const used = Number(await counts.get(slot)) || 0;
       if (used >= PER_PERSON) {
+        await tally("personCap");
         if (saved?.data) return answer(saved.data, 200, 600, "older", note + ", person-limit");
         return json({ error: `You've used your ${PER_PERSON} FEC lookups for this hour. Searches you've already run still work, and so do the 527, nonprofit and state results. Try new FEC searches again after the hour turns over.` }, 429);
       }
@@ -91,6 +128,7 @@ export default async (req) => {
     res = await fetch(`${FEC}${path}?${params}`, { headers: { "X-Api-Key": key } });
     body = await res.text();
   } catch { res = null; }
+  await tally(res && res.ok ? "fec" : "refused", res);
   if (res && res.ok) {
     if (store) {
       try { await store.set(name, body, { metadata: { at: Date.now() } }); note += ", saved"; }
@@ -100,7 +138,7 @@ export default async (req) => {
   }
 
   // 3. The FEC said no (hourly limit used up, or it's down): an older saved copy beats an error
-  if (saved?.data) return answer(saved.data, 200, 600, "older", note);
+  if (saved?.data) { await tally("older"); return answer(saved.data, 200, 600, "older", note); }
   return answer(body || JSON.stringify({ error: "The FEC didn't answer." }), res ? res.status : 502, 0);
 };
 
