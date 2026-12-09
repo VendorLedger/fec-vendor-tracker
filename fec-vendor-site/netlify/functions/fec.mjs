@@ -44,35 +44,42 @@ const answer = (body, status, seconds, note, store) => new Response(body, {
   },
 });
 
-// ---------- Usage counts, so we know how close the site comes to the FEC's hourly limit ----------
-// One small record per hour in the "fec-usage" storage: how many lookups went to the FEC, how many were answered from
-// saved copies, how often the FEC refused, and the key's own limit and lowest "remaining" figure that hour (the FEC
-// sends both with every answer). Answers Netlify's servers hand out from their own copies never reach this code, so
-// they aren't counted. Two requests at the same instant can each miss the other's count, so the numbers are slightly low.
+// ---------- Usage counts, so we know how close the site comes to the FEC's limit ----------
+// Each lookup leaves one tiny note in the "fec-usage" storage. Everything is in the note's name (hour, what happened,
+// and the key's limit and "remaining" figure, which the FEC sends with every answer), so there's nothing to read back
+// and add to: a page sends about 18 lookups at once, and separate notes can't overwrite each other's counts.
+// Answers Netlify's servers hand out from their own copies never reach this code, so they aren't counted.
 // The site owner can see the last 7 days at /api/fec/_usage: only the sign-in account whose ID is in the Netlify
 // setting USAGE_VIEWER (a Clerk user ID like user_2abc...). Anyone else gets "Not found", and so does everyone if it isn't set.
-const hourKey = (t = Date.now()) => "h-" + new Date(t).toISOString().slice(0, 13);   // e.g. h-2026-12-09T15 (UTC)
+const hourOf = (t = Date.now()) => new Date(t).toISOString().slice(0, 13);   // e.g. 2026-12-09T15 (UTC)
 async function tally(event, res) {
   try {
-    const usage = getStore("fec-usage"), k = hourKey();
-    const r = (await usage.get(k, { type: "json" })) || {};
-    r[event] = (r[event] || 0) + 1;
-    const limit = Number(res?.headers.get("x-ratelimit-limit")), left = Number(res?.headers.get("x-ratelimit-remaining"));
-    if (limit) r.keyLimit = limit;
-    if (res && res.headers.get("x-ratelimit-remaining") !== null && !isNaN(left)) r.lowestLeft = Math.min(r.lowestLeft ?? left, left);
-    await usage.setJSON(k, r);
+    const limit = res?.headers.get("x-ratelimit-limit") ?? "", left = res?.headers.get("x-ratelimit-remaining") ?? "";
+    const clean = v => String(v).replace(/[^0-9]/g, "").slice(0, 9);
+    const name = `ev/${hourOf()}/${event}/${clean(limit)}-${clean(left)}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    await getStore("fec-usage").set(name, "1");
   } catch { /* counting trouble never stops a search */ }
 }
 async function usageReport() {
-  const usage = getStore("fec-usage"), since = hourKey(Date.now() - 7 * 24 * HOUR * 1000);
-  const { blobs } = await usage.list({ prefix: "h-" });
-  const keys = blobs.map(b => b.key).filter(k => k >= since).sort().reverse();   // newest first
-  const hours = (await Promise.all(keys.map(async k => ({ hour: k.slice(2) + ":00 UTC", ...((await usage.get(k, { type: "json" }).catch(() => null)) || {}) }))));
+  const usage = getStore({ name: "fec-usage", consistency: "strong" });
+  const since = hourOf(Date.now() - 7 * 24 * HOUR * 1000), byHour = new Map(), old = [];
+  const { blobs } = await usage.list({ prefix: "ev/" });
+  for (const { key } of blobs) {
+    const [, hour, event, lim] = key.split("/");
+    if (hour < since) { old.push(key); continue; }
+    const r = byHour.get(hour) || { hour: hour + ":00 UTC" };
+    r[event] = (r[event] || 0) + 1;
+    const [limit, left] = (lim || "").split("-");
+    if (limit) r.keyLimit = Number(limit);
+    if (left !== undefined && left !== "") r.lowestLeft = Math.min(r.lowestLeft ?? Number(left), Number(left));
+    byHour.set(hour, r);
+  }
+  await Promise.all(old.slice(0, 500).map(k => usage.delete(k).catch(() => {})));   // tidy up notes over 7 days old
   return json({
-    about: "Per hour: fec = new lookups sent to the FEC; saved = answered from a saved copy; refused = the FEC said no " +
-      "(usually its hourly limit); older = an older saved copy sent because the FEC said no; personCap = someone hit the " +
-      "per-person limit; keyLimit = the key's hourly limit as the FEC reports it; lowestLeft = fewest lookups the key had left that hour.",
-    hours,
+    about: "Per hour (UTC): fec = new lookups sent to the FEC; saved = answered from a saved copy; refused = the FEC said no " +
+      "(usually its limit); older = an older saved copy sent because the FEC said no; personCap = someone hit the " +
+      "per-person limit; keyLimit = the key's limit as the FEC reports it; lowestLeft = fewest lookups the key had left that hour.",
+    hours: [...byHour.values()].sort((a, b) => b.hour.localeCompare(a.hour)),
   });
 }
 
