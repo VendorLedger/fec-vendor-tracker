@@ -345,6 +345,11 @@ if (SIGN_IN) {
   #printSheet .ps-more { font-size: 8.5pt; margin: 1px 0 0; }
   #printSheet tr.ps-rest td { font-style: italic; color: #555; }
   #printSheet tr.ps-total td { border-top: 1.5px solid #333; font-weight: 700; }
+  #printSheet .ps-src { margin-top: 10px; font-size: 8.5pt; border: 1px solid #ccc; border-radius: 4px; padding: 4px 8px; }
+  #printSheet .ps-src h3 { font-size: 9.5pt; margin: 0 0 2px; }
+  #printSheet .ps-src ul { margin: 0; padding-left: 16px; }
+  #printSheet .ps-src li { margin: 1px 0; }
+  #printSheet .ps-src p { margin: 3px 0 0; color: #555; }
   #printSheet .ps-foot { font-size: 8.5pt; margin-top: 10px; border-top: 1px solid #ccc; padding-top: 4px; }
   #printSheet .ps-detail { break-before: page; }
   #printSheet .ps-detail h3 { margin-top: 14px; }
@@ -2343,6 +2348,42 @@ const SOURCE_TEXT = {
   npo: "IRS Form 990 tax returns from nonprofits (top contractors and staff pay)",
   state: () => `campaign finance reports filed with the election and ethics offices of ${STATES.length} states`,
 };
+// The office each state's records come from, for the printed "Where this data comes from" box
+const STATE_OFFICE = { AK: "Alaska Public Offices Commission", AZ: "Arizona Secretary of State", CA: "California Secretary of State (Cal-Access)",
+  CO: "Colorado Secretary of State (TRACER)", FL: "Florida Division of Elections", GA: "Georgia Government Transparency and Campaign Finance Commission",
+  IL: "Illinois State Board of Elections", IN: "Indiana Election Division", IA: "Iowa Ethics and Campaign Disclosure Board",
+  KY: "Kentucky Registry of Election Finance", ME: "Maine Commission on Governmental Ethics and Election Practices",
+  MD: "Maryland Campaign Finance System, Maryland State Board of Elections", MA: "Massachusetts Office of Campaign and Political Finance",
+  MI: "Michigan Bureau of Elections", MN: "Minnesota Campaign Finance and Public Disclosure Board", NV: "Nevada Secretary of State",
+  NJ: "New Jersey Election Law Enforcement Commission", NM: "New Mexico Secretary of State", NY: "New York State Board of Elections",
+  NC: "North Carolina State Board of Elections", OH: "Ohio Secretary of State", PA: "Pennsylvania Department of State",
+  TX: "Texas Ethics Commission", VA: "Virginia Department of Elections", WA: "Washington Public Disclosure Commission", WI: "Wisconsin Ethics Commission" };
+function sourceBox(root, stampText) {
+  const has = new Set();
+  for (const k of ["fec", "irs", "npo", "state"]) if (root.querySelector(`.src.${k}:not(.csv-only *)`)) has.add(k);
+  if (/Federal Election/.test(stampText)) has.add("fec");
+  if (/8872/.test(stampText)) has.add("irs");
+  if (/Form 990/.test(stampText)) has.add("npo");
+  if (/states?\b/.test(stampText)) has.add("state");
+  // which states: the page's own state, plus any state marked on a state committee, like "Texas Majority PAC (TX)"
+  const sts = new Set();
+  const q = new URLSearchParams(location.search);
+  for (const k of ["state", "st"]) if (STATES.includes(q.get(k))) sts.add(q.get(k));
+  root.querySelectorAll(".src.state").forEach(b => {
+    for (const m of (b.closest("td, li, h2, p")?.textContent || "").matchAll(/\(([A-Z]{2})\)/g)) if (STATES.includes(m[1])) sts.add(m[1]);
+  });
+  const stList = [...sts].sort();
+  const items = [];
+  if (has.has("fec")) items.push(`<b>Federal Election Commission (FEC):</b> reports filed by federal candidates' campaigns, parties, PACs and super PACs, including itemized spending and independent expenditures (ads for or against candidates), from the FEC's public data (api.open.fec.gov).`);
+  if (has.has("irs")) items.push(`<b>IRS Form 8872:</b> reports from 527 political groups that file with the IRS instead of the FEC, from the IRS's bulk download.`);
+  if (has.has("npo")) items.push(`<b>IRS Form 990:</b> nonprofits' yearly tax returns, from the IRS's e-filed returns: the highest-paid contractors, officer and staff pay, money given to PACs and campaigns, and grants over $5,000 to other organizations (Schedule I). Totals follow each nonprofit's tax year, not the election cycle, and the latest returns are often a year or two behind. Nonprofit search and filing links: ProPublica Nonprofit Explorer.`);
+  if (has.has("state")) items.push(`<b>State campaign finance reports</b> (2023–2026) ${stList.length && stList.length <= 4
+    ? `from the ${stList.map(s => STATE_OFFICE[s]).join("; ")}`
+    : `from the campaign finance offices of ${STATES.length} states (listed at vendorledger.org under "About the data")`}. State and federal reports are kept separate, so a dollar isn't counted twice.`);
+  if (!items.length) return "";
+  return `<div class="ps-src"><h3>Where this data comes from</h3><ul>${items.map(x => `<li>${x}</li>`).join("")}</ul>
+    <p>All figures are as reported by the filers. Reports can be late, amended or mislabeled, and vendor names are matched by spelling. Check the original filing before publishing.</p></div>`;
+}
 const printStamp = (srcs = ["fec"]) => `<p class="print-only note">Printed ${new Date().toLocaleString()} · ${srcs.length > 1 ? "Sources" : "Source"}:
   ${srcs.map(s => typeof SOURCE_TEXT[s] === "function" ? SOURCE_TEXT[s]() : SOURCE_TEXT[s]).join("; ")}.</p>`;
 // Long tables show their first rows on screen with a "Show all" button; printing always includes every row.
@@ -2463,7 +2504,9 @@ function buildPrintSheet() {
   const main = secs.slice(0, 4);
   const counts = SHEET_ROWS[Math.max(0, main.length - 1)];
   const cap = s => SHEET_MAX.find(([re]) => re.test(s.heading))?.[1] ?? 99;
-  const fact = main.map((s, i) => sheetTable(s, Math.min(counts[i], cap(s), s.rows.length), true)).join("");
+  // rows per list at a given scale; page 1 then grows the scale until it's full (see below)
+  const factRows = k => main.map((s, i) => Math.min(Math.round(counts[i] * k), cap(s), s.rows.length));
+  const factLists = k => main.map((s, i) => sheetTable(s, factRows(k)[i], true)).join("");
   const largest = [...root.querySelectorAll("h3.csv-only")].find(h => /largest payments/i.test(h.textContent));
   let largestHtml = "";
   if (largest) {
@@ -2473,7 +2516,8 @@ function buildPrintSheet() {
       largestHtml = sheetTable({ heading: "Largest single payments", msg: "", table: tbl, rows, all: rows.length }, 3, true);
     }
   }
-  const showsAll = secs.every(s => s.all <= (main.includes(s) ? Math.min(counts[main.indexOf(s)], cap(s)) : 0));
+  const srcBoxHtml = sourceBox(root, source?.textContent || "");
+  const printed = (source?.textContent.trim().match(/^Printed [^·]+/) || [`Printed ${new Date().toLocaleString()} `])[0].trim();
   const detail = secs.map(s => sheetTable(s, Math.min(DETAIL_ROWS, s.rows.length))).join("");
   let sheet = $("printSheet");
   if (!sheet) { sheet = document.createElement("div"); sheet.id = "printSheet"; document.body.appendChild(sheet); }
@@ -2482,20 +2526,41 @@ function buildPrintSheet() {
   tilesClone?.querySelectorAll(".totals").forEach(x => { const n = x.querySelectorAll(":scope > .total").length; x.style.setProperty("--ps-cols", n <= 4 ? n : Math.ceil(n / 2)); });
   if (tilesClone?.matches(".totals")) { const n = tilesClone.querySelectorAll(":scope > .total").length; tilesClone.style.setProperty("--ps-cols", n <= 4 ? n : Math.ceil(n / 2)); }
   tilesClone?.querySelectorAll("button.link").forEach(b => b.replaceWith(document.createTextNode(b.textContent)));
-  sheet.innerHTML = `<div class="ps-fact">
+  const factInner = k => `
       ${h2 ? `<h2>${esc(h2.textContent.trim())}</h2>` : ""}
       ${line ? `<p class="msg ps-line">${esc(printText(line))}</p>` : ""}
       ${tilesClone ? tilesClone.outerHTML : ""}
-      ${fact}${largestHtml}
-      <p class="note ps-foot">${source ? esc(source.textContent.trim()) + " · " : ""}Fact sheet. Full page: ${esc(location.href)}</p>
-    </div>
+      ${factLists(k)}${largestHtml}${srcBoxHtml}
+      <p class="note ps-foot">${esc(printed)} · Fact sheet. Full page: ${esc(location.href)}</p>`;
+  sheet.innerHTML = `<div class="ps-fact">${factInner(1)}</div>
     <div class="ps-detail"><h2>${esc(h2?.textContent.trim() || "")}: detail</h2>${detail}
       <p class="note ps-foot">Top ${DETAIL_ROWS} of each list. Everything else, plus every payment: ${esc(location.href)} (or ⬇ Spreadsheet).</p></div>`;
   // Measure at the printed width; shrink the fact sheet if it would run past one page.
   sheet.classList.add("ps-measure");
-  const page = 9.5 * 96, f = sheet.querySelector(".ps-fact"), d = sheet.querySelector(".ps-detail");
-  const fh = f.getBoundingClientRect().height;
-  if (fh > page) f.style.zoom = Math.max(0.6, page / fh).toFixed(3);
+  const page = 9.7 * 96, f = sheet.querySelector(".ps-fact"), d = sheet.querySelector(".ps-detail");
+  let fh = f.getBoundingClientRect().height, k = 1;
+  // Room to spare: show more rows of each list, a step at a time, until page 1 is full
+  for (let next = 1.25; fh < page && next <= 5; next += 0.25) {
+    const was = factRows(k).join(), now = factRows(next);
+    if (now.join() === was) continue;
+    f.innerHTML = factInner(next);
+    const h = f.getBoundingClientRect().height;
+    if (h > page) { f.innerHTML = factInner(k); break; }
+    k = next; fh = h;
+  }
+  const shown = factRows(k);
+  const showsAll = secs.every(s => s.all <= (main.includes(s) ? shown[main.indexOf(s)] : 0));
+  // Too tall: shrink it just enough. A shrunk sheet is also wider, so fewer lines wrap and it ends up shorter than a simple
+  // ratio predicts; measure a few sizes and keep the largest that still fits on the page.
+  if (fh > page) {
+    let lo = 0.6, hi = 1;
+    for (let i = 0; i < 7; i++) {
+      const z = (lo + hi) / 2;
+      f.style.zoom = z.toFixed(3);
+      if (f.getBoundingClientRect().height <= page) lo = z; else hi = z;
+    }
+    f.style.zoom = lo.toFixed(3);
+  }
   const pages = 1 + Math.max(1, Math.ceil(d.getBoundingClientRect().height / page));
   sheet.classList.remove("ps-measure");
   return { pages, extra: !showsAll && secs.length > 0 };
