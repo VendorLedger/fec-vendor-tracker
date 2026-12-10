@@ -703,25 +703,36 @@ const byAmount = rows => [...rows].sort((a, b) => (b.disbursement_amount || 0) -
 const PAYS_MAX = 500;
 const KIND_WORD = { vendor: "Vendor or person", gift: "Sent to another group", other: "Other (transfer, refund or loan)" };
 // more: where each committee's next page of payments starts; raw: the payment lines as loaded, before breakdown lines
-// are folded in (see applyMemos). When the spreadsheet or CSV is downloaded, every payment is loaded, up to 2,500 lines
-// (topUpPays), so the 500 largest list is full and the cards tab includes small charges.
+// are folded in (see applyMemos). When the spreadsheet or CSV is downloaded, more pages are loaded (topUpPays): enough to
+// fill the 500 largest list, or, for a committee missing from the ready-made card files below, every payment up to 2,500
+// lines so the cards tab includes small charges.
 const PAYS_ALL = 2500;
 let paysTopUp = null;
-const paysCsv = (rows, ids, cycle, kindOf, more = [], raw = null, partial = false) => { const top = byAmount(rows).slice(0, PAYS_MAX);
+const paysCsv = (rows, ids, cycle, kindOf, more = [], raw = null, partial = false, bulk = null) => { const top = byAmount(rows).slice(0, PAYS_MAX);
   paysTopUp = more.some(Boolean) && raw ? { raw, ids, cycle, kindOf, more: more.filter(Boolean) } : null;
   return `<h3 class="csv-only">${top.length.toLocaleString()} largest payments</h3>
   <div class="csv-only" data-pays-list data-sample data-note="These are the largest payments this site loaded, of every kind (the Kind column says which), not every payment. For the full list, see the FEC's website:"
-    data-note-link="https://www.fec.gov/data/disbursements/?${ids.map(i => `committee_id=${encodeURIComponent(i)}`).join("&")}&two_year_transaction_period=${cycle}">${otherTable(top, r => KIND_WORD[kindOf(r)] || "")}</div>${viaCsv(rows, partial || more.some(Boolean))}`; };
+    data-note-link="https://www.fec.gov/data/disbursements/?${ids.map(i => `committee_id=${encodeURIComponent(i)}`).join("&")}&two_year_transaction_period=${cycle}">${otherTable(top, r => KIND_WORD[kindOf(r)] || "")}</div>${viaCsv(rows, partial || more.some(Boolean), bulk)}`; };
+// irs-data/fec_via_<cycle>_<n>.json.gz (tools/build_fec_via.py, rebuilt weekly): for each committee, every vendor paid
+// through a card, payroll company or other go-between, added up from all the breakdown lines in the FEC's bulk spending
+// file, however small. 16 files per cycle, by committee number % 16. Returns null if none of ids is in them.
+async function viaBulk(ids, cycle) {
+  const files = await Promise.all([...new Set(ids.map(id => Number(id.slice(1)) % 16))].map(n => loadGz(`irs-data/fec_via_${cycle}_${n}.json.gz`).catch(() => null)));
+  const found = ids.map(id => files.find(f => f?.c?.[id])?.c[id]).filter(Boolean);
+  return found.length ? { as_of: files.find(Boolean).as_of, v: found.flatMap(d => d.v), r: found.flatMap(d => d.r) } : null;
+}
 async function topUpPays() {
   const t = paysTopUp, div = $("results").querySelector("[data-pays-list]");
   paysTopUp = null;
   if (!t || !div) return;
+  const bulk = await viaBulk(t.ids, t.cycle);
+  const enough = raw => bulk ? applyMemos(raw, "disbursement_amount", "recipient_name").length >= PAYS_MAX : raw.length >= PAYS_ALL;
   const have = new Set(t.raw.map(r => r.sub_id).filter(Boolean));
   let raw = t.raw, partial = false;
   const lines = t.more.reduce((a, m) => a + (m.total || 0), 0);
   for (const m of t.more) {
     let after = m.after;
-    while (after && raw.length < PAYS_ALL) {
+    while (after && !enough(raw)) {
       const d = await fec(m.path, { ...m.params, ...after, per_page: 100 }).catch(() => null);
       if (!d) { partial = true; break; }
       raw = raw.concat((d.results || []).filter(r => !have.has(r.sub_id)));
@@ -731,33 +742,49 @@ async function topUpPays() {
   }
   const tmp = document.createElement("div");
   const floor = Math.min(...raw.filter(r => !r.raw).map(r => r.disbursement_amount || 0));
-  tmp.innerHTML = paysCsv(applyMemos(raw, "disbursement_amount", "recipient_name"), t.ids, t.cycle, t.kindOf, [], null, partial ? { lines, floor } : false);
+  tmp.innerHTML = paysCsv(applyMemos(raw, "disbursement_amount", "recipient_name"), t.ids, t.cycle, t.kindOf, [], null, partial ? { lines, floor } : false, bulk);
   paysTopUp = null;
   if (div.previousElementSibling?.matches("h3.csv-only")) div.previousElementSibling.remove();
   $("results").querySelectorAll("[data-pays-extra]").forEach(x => x.remove());
   div.replaceWith(...tmp.children);
 }
 // Vendors paid through a credit card, payroll company or other go-between (memo lines, see applyMemos), each vendor added
-// up across all those payments, for the download only. Uses every payment loaded, not just the 500 listed.
-const viaCsv = (rows, partial = false) => {
-  const nm = s => String(s || "").toUpperCase().replace(/[^A-Z0-9 ]/g, " ").replace(/\b(INC|LLC|CORP|CO|COM|THE)\b/g, " ").replace(/\s+/g, " ").trim();
+// up across all those payments, for the download only. bulk (see viaBulk): the full totals from the FEC's bulk file;
+// breakdown lines the FEC processed after that file was made are added from the payments loaded.
+const viaKey = s => { const k = String(s || "").toUpperCase().replace(/[^A-Z0-9 ]/g, " ").replace(/\b(INC|LLC|CORP|CO|COM|THE)\b/g, " ").replace(/\s+/g, " ").trim();
+  return k.includes(" ") ? k.replace(/( [A-Z])+$/, "") : k; };   // "Lau, Roger W." and "LAU, ROGER" are one person
+const viaCsv = (rows, partial = false, bulk = null) => {
+  const nm = viaKey;
   const m = new Map();
+  const add = (name, via, purpose, n, amt) => {
+    const k = nm(name) || name;
+    const g = m.get(k) || { name, via: new Map(), purpose: purpose || "", n: 0, total: 0 };
+    g.n += n; g.total += amt;
+    for (const v of String(via || "").split("; ").filter(Boolean)) if (!g.via.has(nm(v))) g.via.set(nm(v), v);
+    if (!g.purpose && purpose) g.purpose = purpose;
+    m.set(k, g);
+  };
+  let restRows = [];
+  if (bulk) {
+    for (const [name, via, n, amt, purpose] of bulk.v) add(name, via, purpose, n, amt);
+    restRows = bulk.r.map(([via, n, amt]) => ({ via, n, amt }));
+  }
   for (const r of rows) {
     if (r.memo_code !== "X" || !r._via || r._for) continue;
-    const k = nm(r.recipient_name) || r.recipient_name;
-    const g = m.get(k) || { name: r.recipient_name, via: new Map(), purpose: r.disbursement_description || "", n: 0, total: 0 };
-    g.n++; g.total += r.disbursement_amount || 0;
-    g.via.set(nm(r._via), r._via);
-    if (!g.purpose && r.disbursement_description) g.purpose = r.disbursement_description;
-    m.set(k, g);
+    if (bulk && !r.raw && !(r.load_date && String(r.load_date).slice(0, 10) > bulk.as_of)) continue;   // already in the bulk file (r.raw: a report the FEC hasn't processed yet)
+    add(r.recipient_name, r._via, r.disbursement_description, 1, r.disbursement_amount || 0);
   }
   if (!m.size) return "";
   const list = [...m.values()].sort((a, b) => b.total - a.total);
-  const rest = rows.filter(r => r._remainder), restSum = rest.reduce((a, r) => a + (r.disbursement_amount || 0), 0);
+  if (!bulk) restRows = rows.filter(r => r._remainder).map(r => ({ via: r.recipient_name, n: 1, amt: r.disbursement_amount || 0 }));
+  const restSum = restRows.reduce((a, r) => a + r.amt, 0), restN = restRows.reduce((a, r) => a + r.n, 0);
+  const note = bulk ? ` From every breakdown line in the FEC's bulk spending file (updated ${bulk.as_of}), plus any in reports the FEC processed since then among the payments this site loaded.`
+    : partial?.lines ? ` This committee reported ${partial.lines.toLocaleString()} payment lines; only the ${PAYS_ALL.toLocaleString()} largest (down to ${money(partial.floor)}) were loaded, so smaller charges and regular paychecks under that amount are missing.`
+    : partial ? ` Not every payment was loaded (at most the ${PAYS_ALL.toLocaleString()} largest), so smaller charges may be missing.` : "";
   return `<h3 class="csv-only" data-pays-extra>Paid through cards & others</h3>
-  <table class="csv-only" data-pays-extra data-note="Vendors paid through a credit card, payroll company or other go-between, from the breakdown lines under those payments, each vendor added up across all of them.${partial?.lines ? ` This committee reported ${partial.lines.toLocaleString()} payment lines; only the ${PAYS_ALL.toLocaleString()} largest (down to ${money(partial.floor)}) were loaded, so smaller charges and regular paychecks under that amount are missing.` : partial ? ` Not every payment was loaded (at most the ${PAYS_ALL.toLocaleString()} largest), so smaller charges may be missing.` : ""}"><tr><th>Rank</th><th>Paid to</th><th>Paid through</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+  <table class="csv-only" data-pays-extra data-note="Vendors paid through a credit card, payroll company or other go-between, from the breakdown lines under those payments, each vendor added up across all of them.${esc(note)}"><tr><th>Rank</th><th>Paid to</th><th>Paid through</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
   ${list.map((g, i) => `<tr><td>${i + 1}</td><td>${esc(g.name)}</td><td>${esc([...g.via.values()].join("; "))}</td><td>${esc(g.purpose)}</td><td>${g.n}</td><td>${money(g.total)}</td></tr>`).join("")}
-  ${restSum > 1 ? `<tr><td></td><td>Not broken down by vendor</td><td>${esc([...new Map(rest.map(r => [nm(r.recipient_name), r.recipient_name])).values()].join("; "))}</td><td></td><td>${rest.length}</td><td>${money(restSum)}</td></tr>` : ""}</table>`;
+  ${restSum > 1 ? `<tr><td></td><td>Not broken down by vendor</td><td>${esc([...new Map(restRows.map(r => [nm(r.via), r.via])).values()].join("; "))}</td><td></td><td>${restN}</td><td>${money(restSum)}</td></tr>` : ""}</table>`;
 };
 const paysDetails = rows => `<details data-nocsv><summary class="msg" style="cursor:pointer;margin-top:10px">Show the ${Math.min(50, rows.length).toLocaleString()} largest payments</summary>${otherTable(rows.slice(0, 50))}</details>`;
 const groupLink = (id, name) => `<button class="link" data-group="${esc(id)}" data-name="${esc(name)}">${esc(name)}</button>`;
