@@ -169,6 +169,7 @@ if (SIGN_IN) {
   .racebar .k-irs, .sw.k-irs { background: #c98a1e; } .racebar .k-npo, .sw.k-npo { background: #7b4cc0; } .racebar .k-state, .sw.k-state { background: #2f8a5e; }
   .racebar .g-ads, .sw.g-ads { background: #5b7bb0; } .racebar .g-pay, .sw.g-pay { background: var(--accent); }
   .racebar .g-gift, .sw.g-gift { background: #2f8a5e; } .racebar .g-rest, .sw.g-rest { background: #a7b0bd; }
+  .racebar .g-coord, .sw.g-coord { background: #8a6fb0; }
   .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; }
   @media print { .sw { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
   @media print { .racetop, .racebar span { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
@@ -1201,6 +1202,8 @@ async function showStateCandidate(st, id, name) {
     const race = stateRace(data, st, id, total, org);
     let html = `<div class="card">${printBar()}<h2>${esc(org)} ${srcBadge("state")}</h2>${printStamp(["state"])}
       <p class="msg" style="margin:0">State ${esc(STATE_KIND[all[0]?.kind] || "committee")} · ${esc(STATE_NAME[st] || st)}${party ? ` · ${party}` : ""} · ${cycle - 1}–${cycle} election cycle</p>${race.top}`;
+    const copy = data.copies?.[st]?.[id];
+    if (copy) html += `<p class="note">${copy[0].toLocaleString()} payment${copy[0] === 1 ? "" : "s"} (${money(copy[1])}) this committee also reported to the FEC ${copy[0] === 1 ? "is" : "are"} left out here, so ${copy[0] === 1 ? "it isn't" : "they aren't"} counted twice. See them under its federal committee: ${groupLink(copy[2], copy[2])}.</p>`;
     if (!pays.length) {
       $("results").innerHTML = html + `<p>No payments to vendors found for this committee in ${cycle - 1}–${cycle}. Try the other cycle.</p>${race.lists}${stateNote(data, cycle)}</div>`;
       return;
@@ -1927,7 +1930,18 @@ async function showGroup(id, name) {
     ie.rows = applyMemos(ie.rows, "expenditure_amount", "payee_name");
     const otherItems = applyMemos([...other.rows, ...extra.rows], "disbursement_amount", "recipient_name");
     const ieVendors = sumBy(ie.rows, r => r.payee_name, r => r.expenditure_amount);
-    const ieSum = ie.rows.reduce((a, r) => a + (r.expenditure_amount || 0), 0);
+    // Ads for and against candidates: the loaded lines when every one was loaded (newest), otherwise the complete totals
+    // from the FEC's bulk files (fec_bycand), since only the largest lines are loaded. Same choice of 24/48-hour or
+    // regular reports as everywhere else. Party coordinated spending (Schedule F) comes from there too.
+    const loadedIe = (o) => ie.rows.filter(r => o ? r.support_oppose_indicator === "O" : r.support_oppose_indicator !== "O").reduce((a, r) => a + (r.expenditure_amount || 0), 0);
+    const bc = byCand?.g?.[id], notice = useNotices(cycle), bcSum = i => (bc || []).reduce((a, r) => a + (r[i] || 0), 0);
+    const ieAllLoaded = ie.rows.length >= ie.total;
+    const bcIe = bc ? bcSum(notice ? 4 : 2) + bcSum(notice ? 5 : 3) : 0;
+    const useBulkIe = !ieAllLoaded && bcIe > loadedIe(false) + loadedIe(true);
+    const ieFor = useBulkIe ? bcSum(notice ? 4 : 2) : loadedIe(false), ieAgainst = useBulkIe ? bcSum(notice ? 5 : 3) : loadedIe(true);
+    const ieSum = ieFor + ieAgainst;
+    const coordSum = bc ? bcSum(6) : 0;
+    const coord = coordSum > 0 ? await fecAll("/schedules/schedule_f/", { committee_id: id, cycle, sort: "-expenditure_amount" }).catch(() => null) : null;
     // Split the other payments three ways, so money passed to other committees isn't mistaken for vendor spending:
     // vendors and people (staff, consultants, rent…), gifts and transfers to other groups, and the rest (loan
     // repayments, refunds to donors, moves between the group's own accounts).
@@ -1961,7 +1975,8 @@ async function showGroup(id, name) {
     ]);
     let html = `<div class="card">${printBar()}<h2>${esc(name)}</h2>${printStamp()}<p class="msg" style="margin:0">${cycleLabel(cycle)} · FEC ID ${esc(id)}</p>
       ${groupRace(name, [
-        ["ads", "Spent on ads & outreach about candidates", ieSum, ieSum ? `${money(ie.rows.filter(r => r.support_oppose_indicator !== "O").reduce((a, r) => a + (r.expenditure_amount || 0), 0))} for candidates, ${money(ie.rows.filter(r => r.support_oppose_indicator === "O").reduce((a, r) => a + (r.expenditure_amount || 0), 0))} against.` : "None reported this cycle."],
+        ["ads", "Spent on ads & outreach about candidates", ieSum, ieSum ? `${money(ieFor)} for candidates, ${money(ieAgainst)} against.` : "None reported this cycle."],
+        ...(coordSum > 0 ? [["coord", "Coordinated with candidates' campaigns", coordSum, "Ads and other costs a party paid for together with a candidate's campaign (party coordinated spending)."]] : []),
         ["pay", "Paid to vendors and people", vendorTotal, "Staff, consultants, ad firms, lawyers, rent and fees."],
         ["gift", "Sent to other groups", giftTotal, "Gifts and transfers to PACs, parties and campaigns."],
         ...(restRows.length || otherTotal ? [["rest", "Loan repayments, refunds and other", otherTotal, "Paying back loans, refunding donors, moving money between its own accounts."]] : []),
@@ -1976,9 +1991,18 @@ async function showGroup(id, name) {
     html += candidatesSection(byCand, id, cycle);
     html += `<h3>Paid for ads & outreach about candidates</h3>`;
     html += ie.rows.length
-      ? loadedNote(ieRaw, ie.total) + vendorSummary(ieVendors, r => r.candidate_name ? `${r.support_oppose_indicator === "O" ? "Against" : "For"} ${r.candidate_name}` : "", "Example candidate")
+      ? (useBulkIe ? `<p class="note">The total above, ${money(ieSum)}, counts every ad and outreach expense in the FEC's bulk files. The list below shows the ${ieRaw.toLocaleString()} largest of ${ie.total.toLocaleString()} expense records.</p>` : loadedNote(ieRaw, ie.total)) + vendorSummary(ieVendors, r => r.candidate_name ? `${r.support_oppose_indicator === "O" ? "Against" : "For"} ${r.candidate_name}` : "", "Example candidate")
         + `<details><summary class="msg" style="cursor:pointer;margin-top:10px">Show individual expenses</summary>${ieTable(ie.rows.slice(0, 50))}</details>`
       : `<p class="msg">None reported this cycle.</p>`;
+    if (coordSum > 0) {
+      const cRows = applyMemos(coord?.rows || [], "expenditure_amount", "payee_name");
+      const cand = r => candName(r.candidate_name || [r.candidate_last_name, r.candidate_first_name].filter(Boolean).join(", "));
+      html += `<h3>Coordinated with candidates' campaigns</h3>
+        <p class="note">${money(coordSum)} in all, from the FEC's bulk files: ads and other costs this party paid for together with a candidate's campaign. These don't appear in "Vendors and people paid".${cRows.length ? ` The ${cRows.length.toLocaleString()} largest ${cRows.length === 1 ? "payment is" : "payments are"} listed${coord.rows.length < coord.total ? ` (of ${coord.total.toLocaleString()})` : ""}.` : ""}</p>
+        ${cRows.length ? `<div class="scroll"><table><tr><th>Date</th><th>Paid to</th><th>Candidate</th><th>Purpose</th><th class="amt">Amount</th></tr>
+          ${cRows.slice(0, 100).map(r => `<tr><td><small class="msg">${esc(String(r.expenditure_date || "").slice(0, 10))}</small></td><td>${vendorLink(r.payee_name || "")}</td><td>${esc(cand(r))}</td><td><small class="msg">${esc(r.expenditure_purpose_full || r.expenditure_purpose_description || "")}</small></td><td class="amt">${money(r.expenditure_amount)}</td></tr>`).join("")}
+        </table></div>` : ""}`;
+    }
     html += `<h3>Vendors and people paid</h3><p class="note">Staff, consultants, ad firms, lawyers, rent and fees.</p>`;
     html += vendorRows.length
       ? (full ? (full.restVendor > 0 ? `<p class="note">The biggest are listed. Another <b>${money(full.restVendor)}</b> went in smaller amounts to ${full.restCount.toLocaleString()} more recipients.</p>` : "")
@@ -2476,7 +2500,7 @@ const printStamp = (srcs = ["fec"]) => `<p class="print-only note">Printed ${new
 const limitRows = (rowsHtml, limit) => rowsHtml.map((r, i) => i < limit ? r : r.replace(/^<tr/, '<tr class="more"')).join("");
 const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary showall" data-showall>Show all ${n.toLocaleString()} ${what}</button>` : "";
 // The sections a one-page summary keeps (by heading), and how many rows of each list
-const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most|Who paid for it the most|Top spenders in |Top paid contractors|Money given to other nonprofits|Money received from other nonprofits)/;
+const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most|Who paid for it the most|Top spenders in |Top paid contractors|Money given to other nonprofits|Money received from other nonprofits|Coordinated with candidates' campaigns)/;
 // "Print summary": page 1 is a fact sheet with the same layout for every page (title, totals, the top rows of up to four main
 // lists, the largest payments), shrunk if needed to fit one page. "Summary + detail" adds the top 50 of every main list after it.
 const SHEET_ROWS = [[20], [20, 20], [20, 10, 8], [20, 8, 5, 5]];   // the first list always shows its top 20   // rows per list on the fact sheet, by how many lists there are
@@ -3416,12 +3440,13 @@ function getStates(cycle, sts = STATES) {
   const ck = sts === STATES ? cycle : `${cycle}:${sts.join(",")}`;
   if (!stateCache[ck]) {
     stateCache[ck] = Promise.all(sts.map(st => STATE_CYCLES.includes(Number(cycle)) ? loadGz(`irs-data/state_${st}_${cycle}.json.gz`).catch(() => null) : null)).then(files => {
-      const rows = [], about = [], gifts = [], ies = [], orgs = {}, raceStates = new Set(), noIes = new Set();
+      const rows = [], about = [], gifts = [], ies = [], orgs = {}, copies = {}, raceStates = new Set(), noIes = new Set();
       files.forEach((d, i) => {
         if (!d) return;
         about.push({ st: sts[i], asOf: d.as_of, built: d.built_from });
         // Race pages: gifts between committees and independent expenditures for or against a candidate
         orgs[sts[i]] = d.orgs;
+        copies[sts[i]] = d.fec_copies || {};   // {committee: [payments, amount, FEC committee ID]}: left out as copies of FEC payments
         if (d.gifts) raceStates.add(sts[i]);
         if (d.no_ies) noIes.add(sts[i]);   // files with no outside spending about candidates (CO, IN, NV, AK, NJ, NY)
         for (const [from, to, amt] of d.gifts || []) gifts.push({ st: sts[i], from, to, amt });
@@ -3432,7 +3457,7 @@ function getStates(cycle, sts = STATES) {
         }
       });
       for (const r of rows) mk(r.name);   // work out each vendor name's match key now, while loading, so searches are quick
-      return { rows, about, gifts, ies, orgs, raceStates, noIes, missing: !about.length };
+      return { rows, about, gifts, ies, orgs, copies, raceStates, noIes, missing: !about.length };
     });
   }
   return stateCache[ck];
@@ -3508,7 +3533,7 @@ const stSkip = p => irsNoName(p) || isSelfPayment({ recipient_name: p.name, comm
 const stateNote = (info, cycle, extra = "") => `<p class="note">${srcBadge("state")} <b>State campaign reports:</b> payments by candidates, parties and PACs in state and local races, from the campaign finance reports filed with
   Alaska, Arizona, California, Colorado, Florida, Georgia, Illinois, Indiana, Iowa, Kentucky, Louisiana, Maine, Maryland, Massachusetts, Michigan, Minnesota, Nevada, New Jersey, New Mexico, New York, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin. ${extra}
   When a committee amended a report, only the newest version is used. Gifts to candidates and other committees, loans, lump-sum lines (such as "unitemized" or "non-Pennsylvania expenditures") and payments between a committee's own accounts are left out.
-  Payments that look like copies of FEC or IRS 527 payments (same vendor, same amount, within 3 days, from groups with similar names or several such matches) are left out, since some groups report the same spending to a state and to the FEC or IRS.
+  Payments that look like copies of FEC or IRS 527 payments (same vendor, same amount, within 3 days, from groups with similar names or several such matches) are left out, since some groups report the same spending to a state and to the FEC or IRS. Committees that file copies of their FEC reports with a state are also checked payment by payment against the FEC's full files, so smaller copies are left out too.
   Payments to the same vendor on the same day for the same purpose are shown as one line.
   ${info?.missing ? `<b>State data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only${STATE_CYCLES.includes(Number(cycle)) ? ", and it hasn't been downloaded yet" : ""}.</b>` : ""}
   Credit card bills (Texas, Massachusetts, and Georgia reports filed since January 2026, where staff reimbursements are broken out too) are replaced by the individual purchases listed on them, and federal committees that also report to Ohio, Colorado or Iowa are left out, since they're already in the FEC data.
