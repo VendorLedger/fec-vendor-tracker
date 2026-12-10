@@ -1203,7 +1203,7 @@ async function showStateCandidate(st, id, name) {
     let html = `<div class="card">${printBar()}<h2>${esc(org)} ${srcBadge("state")}</h2>${printStamp(["state"])}
       <p class="msg" style="margin:0">State ${esc(STATE_KIND[all[0]?.kind] || "committee")} · ${esc(STATE_NAME[st] || st)}${party ? ` · ${party}` : ""} · ${cycle - 1}–${cycle} election cycle</p>${race.top}`;
     const copy = data.copies?.[st]?.[id];
-    if (copy) html += `<p class="note">${copy[0].toLocaleString()} payment${copy[0] === 1 ? "" : "s"} (${money(copy[1])}) this committee also reported to the FEC ${copy[0] === 1 ? "is" : "are"} left out here, so ${copy[0] === 1 ? "it isn't" : "they aren't"} counted twice. See them under its federal committee: ${groupLink(copy[2], copy[2])}.</p>`;
+    if (copy) html += `<p class="note">${copy[0].toLocaleString()} payment${copy[0] === 1 ? "" : "s"} (${money(copy[1])}) this committee also reported to the FEC ${copy[0] === 1 ? "is" : "are"} left out here, so ${copy[0] === 1 ? "it isn't" : "they aren't"} counted twice. See them under its federal committee, ${groupLink(copy[2], copy[3] || copy[2])}.</p>`;
     if (!pays.length) {
       $("results").innerHTML = html + `<p>No payments to vendors found for this committee in ${cycle - 1}–${cycle}. Try the other cycle.</p>${race.lists}${stateNote(data, cycle)}</div>`;
       return;
@@ -3446,7 +3446,7 @@ function getStates(cycle, sts = STATES) {
         about.push({ st: sts[i], asOf: d.as_of, built: d.built_from });
         // Race pages: gifts between committees and independent expenditures for or against a candidate
         orgs[sts[i]] = d.orgs;
-        copies[sts[i]] = d.fec_copies || {};   // {committee: [payments, amount, FEC committee ID]}: left out as copies of FEC payments
+        copies[sts[i]] = d.fec_copies || {};   // {committee: [payments, amount, FEC committee ID, its name]}: left out as copies of FEC payments
         if (d.gifts) raceStates.add(sts[i]);
         if (d.no_ies) noIes.add(sts[i]);   // files with no outside spending about candidates (CO, IN, NV, AK, NJ, NY)
         for (const [from, to, amt] of d.gifts || []) gifts.push({ st: sts[i], from, to, amt });
