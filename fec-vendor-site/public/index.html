@@ -1846,19 +1846,56 @@ function completeSplit(agg, loadedRows, kindOf, payerName) {
   const cmteLoose = new Map(agg.cmtes.filter(c => c.recipient_name).map(c => [loose(c.recipient_name), c.recipient_id]));
   const idOf = (k, name) => cmteId.get(k) || cmteLoose.get(loose(name || ""));
   const out = { vendor: [], gift: [], other: [] };
+  // The FEC sorts by total only, so when many totals tie (fifty $5,000 gifts) its pages can repeat some names and skip others: skip the repeats
+  const once = new Set(), recips = agg.recips.filter(a => {
+    if (!a.total) return false;
+    const dk = `${a.recipient_name}|${a.total}|${a.count}`;
+    return once.has(dk) ? false : once.add(dk);
+  });
+  // Names in the list by name that belong to a committee in the list by FEC ID. The two lists often spell a committee differently
+  // ("BLUE DOG PAC" and "BLUE DOG POLITICAL ACTION COMMITTEE"; "ADAM SCHIFF FOR SENATE" and "SCHIFF FOR CONGRESS" are both "SCHIFF FOR SENATE"),
+  // so after exact matches, match on the name with common words left out or a shared distinctive word (SCHIFF), only while the
+  // committee's own total has room for it, so no money is counted twice.
+  const STOPW = new Set("FOR CONGRESS SENATE HOUSE PAC COMMITTEE POLITICAL ACTION FRIENDS PEOPLE CITIZENS ELECT CAMPAIGN VICTORY FUND AMERICA AMERICAN AMERICANS DEMOCRATIC REPUBLICAN PARTY STATE FEDERAL NATIONAL LEADERSHIP INC THE AND TEAM WITH".split(" "));
+  const norm = n => loose(n).replace(/POLITICAL ACTION COMMITTEE/g, "PAC").replace(/\b(COMMITTEE|INC|THE|OF)\b/g, " ").replace(/ +/g, " ").trim();
+  const words = n => new Set(norm(n).split(" ").filter(w => w.length >= 4 && !STOPW.has(w)));
+  const room = new Map(agg.cmtes.map(c => [c.recipient_id, c.total || 0]));
+  const cinfo = agg.cmtes.filter(c => c.recipient_name && c.total > 0).map(c => ({ id: c.recipient_id, n: norm(c.recipient_name), w: words(c.recipient_name) }));
+  const matched = new Map();   // name -> committee ID
+  for (const a of recips) {
+    const k = vendorKey(a.recipient_name), seen = seenBy.get(k), id = seen?.sample?.recipient_committee_id || idOf(k, a.recipient_name);
+    if (id && room.has(id)) { matched.set(a.recipient_name, id); room.set(id, room.get(id) - a.total); }
+  }
+  for (const a of [...recips].sort((x, y) => y.total - x.total)) {
+    const k = vendorKey(a.recipient_name);
+    if (matched.has(a.recipient_name) || (seenBy.get(k) && !seenBy.get(k).gift) || a.total <= 0 || a.recipient_name.includes(",")) continue;   // "LAST, FIRST" is a person
+    const nn = norm(a.recipient_name), ww = words(a.recipient_name);
+    let best = null, bestScore = 0;
+    for (const c of cinfo) {
+      const left = room.get(c.id);
+      if (left < a.total - 0.5) continue;
+      let shared = 0; for (const w of ww) if (c.w.has(w)) shared++;
+      const same = nn === c.n || (nn.length > 6 && c.n.length > 6 && (nn.includes(c.n) || c.n.includes(nn)));
+      if (!same && !(shared && Math.abs(left - a.total) < 1)) continue;   // a shared word alone counts only when the amount exactly fills what's left
+      const score = (same ? 100 : 0) + shared;
+      if (score > bestScore) { best = c; bestScore = score; }
+    }
+    if (best) { matched.set(a.recipient_name, best.id); room.set(best.id, room.get(best.id) - a.total); }
+  }
+  // Names that are plainly committees ("ANN PAC", "GLENN IVEY FOR CONGRESS", state PACs) but share no words with their name in the list by ID: gifts too
+  const CMTE_NAME = /\bPAC\b|POLITICAL ACTION|\bFOR (CONGRESS|SENATE|PRESIDENT|AMERICA)\b|^FRIENDS OF|^(RE)?ELECT\b|VICTORY (FUND|COMMITTEE)|\b(DEMOCRATIC|REPUBLICAN) PARTY\b|LEADERSHIP FUND/;
+  for (const a of [...recips].sort((x, y) => y.total - x.total)) {
+    const k = vendorKey(a.recipient_name);
+    if (matched.has(a.recipient_name) || seenBy.get(k) || a.total <= 0 || a.recipient_name.includes(",") || !CMTE_NAME.test(vendorKey(a.recipient_name))) continue;
+    matched.set(a.recipient_name, null);
+  }
   const kindFor = (k, name) => { const seen = seenBy.get(k);
     return seen ? ["gift", "other"].reduce((b, c) => seen[c] > seen[b] ? c : b, "vendor")
-      : idOf(k, name) ? "gift"
+      : matched.has(name) || idOf(k, name) ? "gift"
       : isSelfPayment({ recipient_name: name, committee: { name: payerName } }) ? "other" : "vendor"; };
-  // The FEC sorts by total only, so when many totals tie (fifty $5,000 gifts) its pages can repeat some names and skip others: skip the repeats
-  const once = new Set();
-  for (const a of agg.recips) {
-    if (!a.total) continue;
-    const dk = `${a.recipient_name}|${a.total}|${a.count}`;
-    if (once.has(dk)) continue;
-    once.add(dk);
+  for (const a of recips) {
     const k = vendorKey(a.recipient_name), seen = seenBy.get(k);
-    out[kindFor(k, a.recipient_name)].push({ key: a.recipient_name, total: a.total, count: a.count, sample: seen?.sample || { recipient_name: a.recipient_name, recipient_committee_id: idOf(k, a.recipient_name) } });
+    out[kindFor(k, a.recipient_name)].push({ key: a.recipient_name, total: a.total, count: a.count, sample: seen?.sample || { recipient_name: a.recipient_name, recipient_committee_id: matched.get(a.recipient_name) || idOf(k, a.recipient_name) || undefined } });
   }
   const sum = l => l.reduce((x, e) => x + e.total, 0);
   const cat = names => agg.purposes.filter(p => names.includes(p.purpose)).reduce((x, p) => x + (p.total || 0), 0);
@@ -5027,16 +5064,25 @@ let fullExport = null;
 const FULL_PAGES = 60;   // at most 6,000 recipients per list
 const REFUND_LINES = ["F3X-28A", "F3X-28B", "F3X-28C", "F3-20A", "F3-20B", "F3-20C"];   // refunds to donors (PACs and parties; campaigns)
 async function fullRecipients(fx, progress) {
-  const q = (path, id, page) => fec(path, { committee_id: id, cycle: fx.cycle, per_page: 100, sort: "-total", ...(page > 1 ? { page } : {}) });
+  const q = (path, id, page, sort = "-total") => fec(path, { committee_id: id, cycle: fx.cycle, per_page: 100, sort, ...(page > 1 ? { page } : {}) });
   // First pages: the same lookups the page already made, so they come from the saved copies
   const firsts = await Promise.all(fx.ids.map(id => Promise.all([q("/schedules/schedule_b/by_recipient/", id, 1), q("/schedules/schedule_b/by_recipient_id/", id, 1)])));
-  const pagesOf = d => Math.min(d.pagination?.pages || 1, FULL_PAGES);
-  const of = firsts.reduce((a, [r, c]) => a + pagesOf(r) + pagesOf(c) - 2, 0);
+  const pages = d => d.pagination?.pages || 1, pagesOf = d => Math.min(pages(d), FULL_PAGES);
+  // Paging through a list sorted by amount repeats some names and skips others when many amounts tie (hundreds of $5,000 gifts),
+  // so longer lists are read again sorted by name or committee ID, which doesn't tie (unless they're too long to read in full: then the biggest)
+  const STABLE = { "/schedules/schedule_b/by_recipient/": "recipient_name", "/schedules/schedule_b/by_recipient_id/": "recipient_id" };
+  const restart = d => pages(d) > 1 && pages(d) <= FULL_PAGES;
+  const of = firsts.reduce((a, [r, c]) => a + [r, c].reduce((x, d) => x + (restart(d) ? pagesOf(d) : pagesOf(d) - 1), 0), 0);
   let n = 0;
   const all = async (path, id, first) => {
-    const out = [...(first.results || [])];
-    for (let pg = 2; pg <= pagesOf(first); pg++) { progress(++n, of); out.push(...((await q(path, id, pg)).results || [])); }
-    return out;
+    if (!restart(first)) {
+      const out = [...(first.results || [])];
+      for (let pg = 2; pg <= pagesOf(first); pg++) { progress(++n, of); out.push(...((await q(path, id, pg)).results || [])); }
+      return out;
+    }
+    const out = [];
+    for (let pg = 1; pg <= pagesOf(first); pg++) { progress(++n, of); out.push(...((await q(path, id, pg, STABLE[path])).results || [])); }
+    return out.sort((a, b) => (b.total || 0) - (a.total || 0));
   };
   const vendorLists = [], giftLists = [];
   let restVendor = 0, restGift = 0, restCount = 0;
