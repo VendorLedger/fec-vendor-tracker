@@ -2393,7 +2393,7 @@ const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary sho
 const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most|Who paid for it the most|Top spenders in |Top paid contractors|Money given to other nonprofits|Money received from other nonprofits)/;
 // "Print summary": page 1 is a fact sheet with the same layout for every page (title, totals, the top rows of up to four main
 // lists, the largest payments), shrunk if needed to fit one page. "Summary + detail" adds the top 50 of every main list after it.
-const SHEET_ROWS = [[20], [12, 8], [10, 5, 5], [8, 5, 4, 4]];   // rows per list on the fact sheet, by how many lists there are
+const SHEET_ROWS = [[20], [20, 20], [20, 10, 8], [20, 8, 5, 5]];   // the first list always shows its top 20   // rows per list on the fact sheet, by how many lists there are
 const DETAIL_ROWS = 50;
 const SHEET_MAX = [[/^Recent years/, 4]];   // lists that never need more rows than this on the fact sheet
 function summarySections(root) {
@@ -2483,7 +2483,9 @@ function sheetTable(sec, n, short) {
     const head = [...t.rows[0].cells].map(c => c.textContent.trim());
     const col = head.findLastIndex(x => SUM_COL.test(x));
     const lab = Math.max(0, head.findIndex(x => x && !/^(#|Rank|Year|Date|Cycle)$/i.test(x)));
-    const line = (label, value, cls) => `<tr class="${cls}">${head.map((_, i) => `<td${i === col ? ' class="amt"' : ""}>${i === lab ? label : i === col ? money(value) : ""}</td>`).join("")}</tr>`;
+    // each cell takes its column's classes, so columns the printout hides (like Top vendors' per-source amounts) stay hidden
+    const hcls = [...t.rows[0].cells].map(c => c.className.replace(/\bamt\b/, "").trim());
+    const line = (label, value, cls) => `<tr class="${cls}">${head.map((_, i) => `<td class="${[hcls[i], i === col ? "amt" : ""].filter(Boolean).join(" ")}">${i === lab ? label : i === col ? money(value) : ""}</td>`).join("")}</tr>`;
     const what = sec.noun || "more";
     const label = restKnown ? `${restN.toLocaleString()} more ${sec.noun ? what : ""} not listed`.replace(/\s+/g, " ") : `All other ${sec.noun || "rows"}, not listed`;
     t.insertAdjacentHTML("beforeend", line(esc(label), restAmt, "ps-rest") + line("<b>Total</b>", shownSum + restAmt, "ps-total"));
