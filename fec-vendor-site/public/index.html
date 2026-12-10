@@ -670,16 +670,17 @@ async function fec(path, params) {
 // Vendor searches pass sharedPages: 4, since one vendor's payments are often spread over hundreds of small records.
 async function fecAll(path, params, sharedPages = 1) {
   const maxPages = hasOwnKey() ? 5 : sharedPages;
-  let rows = [], extra = {}, total = 0;
+  let rows = [], extra = {}, total = 0, more = false;
   for (let i = 0; i < maxPages; i++) {
     const data = await fec(path, { ...params, ...extra, per_page: 100 });
     rows = rows.concat(data.results);
     total = data.pagination.count;
     const li = data.pagination.last_indexes;
-    if (!li || data.results.length < 100) break;
+    more = !!li && data.results.length === 100;
+    if (!more) break;
     extra = li;
   }
-  return { rows, total };
+  return { rows, total, next: more ? { path, params, after: extra } : null };   // next: where the following page starts
 }
 
 // ---------- Small display helpers ----------
@@ -687,7 +688,7 @@ const tag = ind => ind === "S" ? `<span class="tag S">Support</span>` : ind === 
 const vendorLink = (name, cycle) => `<button class="link" data-vendor="${esc(name)}"${cycle ? ` data-cycle="${esc(String(cycle))}"` : ""}>${esc(name)}</button>`;   // cycle: open the vendor page in that cycle
 // The full vendor list for the spreadsheet/CSV download only (the page itself shows the top 25 or 50)
 // isAll: every vendor is listed by name; otherwise it's the biggest ones (plus a line adding up the rest, when the FEC gives it)
-const allVendorsCsv = (list, nameOf, rest = 0, restN = 0, isAll = false) => `<h3 class="csv-only">${isAll ? "All" : "Top"} ${Math.min(list.length, CSV_MAX).toLocaleString()} vendors and people</h3>
+const allVendorsCsv = (list, nameOf, rest = 0, restN = 0, isAll = false) => `<h3 class="csv-only">${isAll ? "All Vendors and People" : `Top ${Math.min(list.length, CSV_MAX).toLocaleString()} vendors and people`}</h3>
   <table class="csv-only" data-vendors${isAll ? "" : ` data-note="${rest > 0 ? "The biggest recipients by name. Everyone paid smaller amounts is added up in the last row." : "The biggest recipients among the largest payments this site loaded. Vendors paid only small amounts may be missing."}"`}><tr><th>Rank</th><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
   ${list.slice(0, CSV_MAX).map((v, i) => `<tr><td>${i + 1}</td><td>${esc(nameOf(v) || "")}</td><td>${esc(v.sample?.disbursement_description || "")}</td><td>${v.count}</td><td>${money(v.total)}</td></tr>`).join("")}
   ${rest > 0 ? `<tr><td></td><td>${restN > 0 ? `${restN.toLocaleString()} more recipients` : "Others"}, paid smaller amounts (not listed by name)</td><td></td><td></td><td>${money(rest)}</td></tr>` : ""}</table>`;
@@ -696,11 +697,33 @@ const allGiftsCsv = (list, rest = 0) => `<h3 class="csv-only">Money sent to othe
   <table class="csv-only" data-gifts${rest > 0 ? ` data-note="The biggest recipients by name. Smaller gifts and transfers are added up in the last row."` : ""}><tr><th>Rank</th><th>Sent to</th><th>FEC ID</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
   ${list.slice(0, CSV_MAX).map((g, i) => `<tr><td>${i + 1}</td><td>${esc(g.sample.recipient_name || g.key || "")}</td><td>${esc(g.sample.recipient_committee_id || "")}</td><td>${esc(g.sample.disbursement_description || "")}</td><td>${g.count}</td><td>${money(g.total)}</td></tr>`).join("")}
   ${rest > 0 ? `<tr><td></td><td>Others, sent smaller amounts (not listed by name)</td><td></td><td></td><td></td><td>${money(rest)}</td></tr>` : ""}</table>`;
-// Every payment the page loaded, largest first, for the download only; the page shows the top 50
+// The 500 largest payments the page loaded, of every kind (vendors, gifts to other groups, refunds, loans, transfers),
+// with a column saying which kind, for the download only; the page shows the top 50 vendor payments
 const byAmount = rows => [...rows].sort((a, b) => (b.disbursement_amount || 0) - (a.disbursement_amount || 0));
-const paysCsv = (rows, ids, cycle) => `<h3 class="csv-only">${rows.length.toLocaleString()} largest payments</h3>
-  <div class="csv-only" data-sample data-note="These are the largest payments this site loaded, not every payment. For the full list, see the FEC's website:"
-    data-note-link="https://www.fec.gov/data/disbursements/?${ids.map(i => `committee_id=${encodeURIComponent(i)}`).join("&")}&two_year_transaction_period=${cycle}">${otherTable(rows)}</div>`;
+const PAYS_MAX = 500;
+const KIND_WORD = { vendor: "Vendor or person", gift: "Sent to another group", other: "Other (transfer, refund or loan)" };
+// more: where each committee's next page of payments starts. Folding in breakdown lines (see applyMemos) can leave fewer
+// than 500; then one more page per committee is loaded, but only when the spreadsheet or CSV is downloaded (topUpPays).
+let paysTopUp = null;
+const paysCsv = (rows, ids, cycle, kindOf, more = []) => { const top = byAmount(rows).slice(0, PAYS_MAX);
+  paysTopUp = top.length < PAYS_MAX && more.some(Boolean) ? { rows, ids, cycle, kindOf, more: more.filter(Boolean) } : null;
+  return `<h3 class="csv-only">${top.length.toLocaleString()} largest payments</h3>
+  <div class="csv-only" data-pays-list data-sample data-note="These are the largest payments this site loaded, of every kind (the Kind column says which), not every payment. For the full list, see the FEC's website:"
+    data-note-link="https://www.fec.gov/data/disbursements/?${ids.map(i => `committee_id=${encodeURIComponent(i)}`).join("&")}&two_year_transaction_period=${cycle}">${otherTable(top, r => KIND_WORD[kindOf(r)] || "")}</div>`; };
+async function topUpPays() {
+  const t = paysTopUp, div = $("results").querySelector("[data-pays-list]");
+  paysTopUp = null;
+  if (!t || !div) return;
+  const pages = await Promise.all(t.more.map(m => fec(m.path, { ...m.params, ...m.after, per_page: 100 }).catch(() => null)));
+  const k = (r, tid) => `${r.committee_id}|${r.file_number}|${tid}`;
+  const have = new Set(t.rows.map(r => r.sub_id)), broken = new Set(t.rows.filter(r => r.memo_code === "X").map(r => k(r, r.back_reference_transaction_id)));
+  const add = pages.flatMap(p => p?.results || []).filter(r => r.memo_code !== "X" && !have.has(r.sub_id) && !broken.has(k(r, r.transaction_id)));
+  const tmp = document.createElement("div");
+  tmp.innerHTML = paysCsv([...t.rows, ...add], t.ids, t.cycle, t.kindOf);
+  paysTopUp = null;
+  if (div.previousElementSibling?.matches("h3.csv-only")) div.previousElementSibling.remove();
+  div.replaceWith(...tmp.children);
+}
 const paysDetails = rows => `<details data-nocsv><summary class="msg" style="cursor:pointer;margin-top:10px">Show the ${Math.min(50, rows.length).toLocaleString()} largest payments</summary>${otherTable(rows.slice(0, 50))}</details>`;
 const groupLink = (id, name) => `<button class="link" data-group="${esc(id)}" data-name="${esc(name)}">${esc(name)}</button>`;
 // Small label showing where a payment was reported: FEC or IRS
@@ -878,12 +901,12 @@ async function showItemized(b) {
       : `<p class="msg">This payment isn't broken down on the report. <a href="${link}" target="_blank" rel="noopener">See the report page</a>.</p>`;
   } catch (err) { showError(row.querySelector("td"), err); }
 }
-const otherRow = r => `<tr>
-  <td>${esc((r.disbursement_date || "").slice(0, 10))}</td>
+const otherRow = (r, kind) => `<tr>
+  <td>${esc((r.disbursement_date || "").slice(0, 10))}</td>${kind ? `<td>${esc(kind(r))}</td>` : ""}
   <td>${groupLink(r.committee_id, r.committee?.name || r.committee_id)}</td>
   <td>${vendorLink(r.recipient_name)}<br><small class="msg">${esc(r.disbursement_description)}</small>${memoNote(r)}${itemBtn(r)}</td>
   <td class="amt">${money(r.disbursement_amount)}${r.disbursement_amount < 0 ? `<br><small class="msg">refund or correction</small>` : ""}${rawNote(r)}<br><small>${sourceLink(r)}</small></td></tr>`;
-const otherTable = rows => `<div class="scroll"><table><tr><th>Date</th><th>Group</th><th data-split="Paid to|Purpose|Note">Paid to / for</th><th class="amt">Amount</th></tr>${rows.map(otherRow).join("")}</table></div>`;
+const otherTable = (rows, kind) => `<div class="scroll"><table><tr><th>Date</th>${kind ? "<th>Kind</th>" : ""}<th>Group</th><th data-split="Paid to|Purpose|Note">Paid to / for</th><th class="amt">Amount</th></tr>${rows.map(r => otherRow(r, kind)).join("")}</table></div>`;
 
 // Which reports to read ad & outreach spending from (see the "Report type" setting).
 // 24/48-hour reports = FEC is_notice=true; regular reports = is_notice=false.
@@ -1655,7 +1678,7 @@ async function campaignSpending(id, cycle) {
       ${vendors.length ? `<div class="scroll"><table data-nocsv><tr><th>Vendor or person</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
         ${vendors.slice(0, 25).map(v => `<tr><td>${vendorLink(v.sample.recipient_name)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
         </table></div>
-        ${allVendorsCsv(vendors, v => v.sample.recipient_name, complete ? restVendor : 0, restCount, complete ? restVendor <= 0 : shown >= total)}${paysCsv(byAmount(pays), used.map(c => c.committee_id), cycle)}${paysDetails(byAmount(pays))}` : `<p class="msg">No payments to vendors reported.</p>`}
+        ${allVendorsCsv(vendors, v => v.sample.recipient_name, complete ? restVendor : 0, restCount, complete ? restVendor <= 0 : shown >= total)}${paysCsv(all, used.map(c => c.committee_id), cycle, kindOf, loads.map(l => l.next))}${paysDetails(byAmount(pays))}` : `<p class="msg">No payments to vendors reported.</p>`}
       <p class="note">Payments the campaign made to vendors and people, largest first. Gifts to other committees, refunds, loan repayments and money moved between its own accounts are left out.
         Click the campaign's name for everything it reported.</p>`;
   } catch (err) { setRaceTiles(null, false, true); showError(el, err); }
@@ -1901,7 +1924,7 @@ async function showGroup(id, name) {
         : loadedNote(other.rows.length, other.total)) + findPaidBox(id, cycle) + `<div class="scroll"><table data-nocsv><tr><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
          ${vendorRows.slice(0, 50).map(v => `<tr><td>${vendorLink(v.key)}${memoNote(v.sample)}${eachPayBtn(id, cycle, v)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
          </table></div>
-         ${allVendorsCsv(vendorRows, v => v.key, full ? full.restVendor : 0, full ? full.restCount : 0, full ? full.restVendor <= 0 : !partialOther)}${paysCsv(byAmount(vendorItems), [id], cycle)}${paysDetails(byAmount(vendorItems))}`
+         ${allVendorsCsv(vendorRows, v => v.key, full ? full.restVendor : 0, full ? full.restCount : 0, full ? full.restVendor <= 0 : !partialOther)}${paysCsv(otherItems, [id], cycle, kindOf, [other.next])}${paysDetails(byAmount(vendorItems))}`
       : `<p class="msg">None reported this cycle.</p>`;
     if (giftRows.length) html += `<h3>Money sent to other groups</h3><p class="note">Gifts and transfers to other PACs, super PACs, parties and campaigns. "Affiliated" groups are part of the same organization. Click a name to see what that group spent.</p>
       <div class="scroll"><table data-nocsv><tr><th>Sent to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
@@ -4837,6 +4860,7 @@ document.addEventListener("click", async e => {
     catch (err) { if (!confirm(`Couldn't load every recipient (${err.message}). Download the spreadsheet with the biggest ones only?`)) { b.disabled = false; b.textContent = label0; return; } }
     finally { b.disabled = false; b.textContent = label0; }
   }
+  if (paysTopUp) { const label0 = b.textContent; b.disabled = true; b.textContent = "Loading payments…"; try { await topUpPays(); } finally { b.disabled = false; b.textContent = label0; } }
   const spot = $("boardCsv");
   if (spot && boardCsv) spot.outerHTML = boardCsv();
   const h2 = $("results").querySelector("h2");
