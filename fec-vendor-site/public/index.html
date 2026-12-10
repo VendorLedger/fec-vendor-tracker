@@ -1457,7 +1457,7 @@ async function showNonprofit(ein, name) {
         ${limitRows(years.map(y => `<tr><td>${esc(fy(y.tax_prd))}${y.formtype ? `<br><small class="msg">Form ${FORM[y.formtype] || ""}</small>` : ""}</td><td class="amt">${opt(y.totrevenue)}</td><td class="amt">${opt(y.totcntrbgfts)}</td><td class="amt">${opt(y.totfuncexpns)}</td><td class="amt">${opt(y.compnsatncurrofcr)}</td><td class="amt">${opt(y.othrsalwages)}</td><td class="amt">${opt(y.profndraising)}</td><td class="amt">${opt(y.totassetsend)}</td><td>${y.pdf_url ? `<a href="${esc(y.pdf_url)}" target="_blank" rel="noopener">PDF</a>` : ""}</td></tr>`), 4)}
         </table></div>${showAllBtn(years.length, 4, "years")}</div>`;
     } else {
-      html += `<p>No yearly figures are available for this group. ${(d.pdfOnly || []).length ? "Some of its returns are available as PDFs only (see below)." : "It may be too small to file a full 990, or too new to have filed one."}</p>`;
+      html += `<h3>Recent years</h3><p class="msg">No yearly figures are available for this group. ${(d.pdfOnly || []).length ? "Some of its returns are available as PDFs only (see below)." : "It may be too small to file a full 990, or too new to have filed one."}</p>`;
     }
     if ((d.pdfOnly || []).length) html += `<p class="note">Returns without figures above, as PDFs: ${d.pdfOnly.slice(0, 12).map(f => f.pdf_url ? `<a href="${esc(f.pdf_url)}" target="_blank" rel="noopener">${esc(fy(f.tax_prd))}${f.formtype_str ? ` (${esc(f.formtype_str)})` : ""}</a>` : "").filter(Boolean).join(" · ")}.</p>`;
     html += `<div id="npoGifts"><h3>Money given to PACs and campaigns</h3><p class="msg">Loading gifts reported to the FEC…</p></div>`;
@@ -2482,6 +2482,23 @@ const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to othe
 const SHEET_ROWS = [[20], [20, 20], [20, 10, 8], [20, 8, 5, 5]];   // the first list always shows its top 20   // rows per list on the fact sheet, by how many lists there are
 const DETAIL_ROWS = 50;
 const SHEET_MAX = [[/^Recent years/, 4]];   // lists that never need more rows than this on the fact sheet
+// Sections the summary would show that have nothing in them ("No grants over $5,000 ... found"), with that message,
+// so the printout and the spreadsheet say what was checked and came up empty instead of leaving it out
+function emptySections(root) {
+  const out = [];
+  for (const h of root.querySelectorAll("h3, h4")) {
+    if (h.closest("tr.d28row, .csv-only, details, .no-print")) continue;
+    const heading = h.textContent.trim();
+    if (!SUMMARY_KEEP.test(heading) || out.some(s => s.heading === heading)) continue;
+    let msg = "", table = false;
+    for (let x = h.nextElementSibling; x && !/^H[34]$/.test(x.tagName); x = x.nextElementSibling) {
+      if (x.matches("table") || x.querySelector("table")) { table = true; break; }
+      if (!msg && x.matches("p.msg, p.empty") && x.textContent.trim().length < 320) msg = x.textContent.replace(/\s+/g, " ").trim();
+    }
+    if (!table && msg && !/^Loading\b/.test(msg)) out.push({ heading, msg });
+  }
+  return out;
+}
 function summarySections(root) {
   const out = [];
   let cur = { heading: "", keep: true, msg: "" };   // a table before any heading (like the 2028 list) is the page's main table
@@ -2605,6 +2622,8 @@ function buildPrintSheet() {
     }
   }
   const srcBoxHtml = sourceBox(root, source?.textContent || "");
+  const none = emptySections(root);
+  const noneHtml = none.length ? `<h3>Checked, nothing found</h3>${none.map(s => `<p class="msg ps-sec-msg"><b>${esc(s.heading)}:</b> ${esc(s.msg)}</p>`).join("")}` : "";
   const printed = (source?.textContent.trim().match(/^Printed [^·]+/) || [`Printed ${new Date().toLocaleString()} `])[0].trim();
   const detail = secs.map(s => sheetTable(s, Math.min(DETAIL_ROWS, s.rows.length))).join("");
   let sheet = $("printSheet");
@@ -2618,7 +2637,7 @@ function buildPrintSheet() {
       ${h2 ? `<h2>${esc(h2.textContent.trim())}</h2>` : ""}
       ${line ? `<p class="msg ps-line">${esc(printText(line))}</p>` : ""}
       ${tilesClone ? tilesClone.outerHTML : ""}
-      ${factLists(k)}${largestHtml}${srcBoxHtml}
+      ${factLists(k)}${largestHtml}${noneHtml}${srcBoxHtml}
       <p class="note ps-foot">${esc(printed)} · Fact sheet. Full page: ${esc(location.href)}</p>`;
   sheet.innerHTML = `<div class="ps-fact">${factInner(1)}</div>
     <div class="ps-detail"><h2>${esc(h2?.textContent.trim() || "")}: detail</h2>${detail}
@@ -4548,7 +4567,7 @@ function resultsTables() {
   };
   const h2 = root.querySelector("h2");
   const page = { title: h2 ? text(h2) : "Where the Money Goes", headline: root.querySelector(".headline") ? text(root.querySelector(".headline")) : "",
-    sub: root.querySelector(".card > p.msg") ? text(root.querySelector(".card > p.msg")) : "", tiles: [], tables: [] };
+    sub: root.querySelector(".card > p.msg") ? text(root.querySelector(".card > p.msg")) : "", tiles: [], tables: [], empty: emptySections(root) };
   // The summary tiles at the top (totals and their parts); a group of tiles right under a heading keeps that heading
   for (const el of root.querySelectorAll(".racetop, .totals > .total")) {
     if (el.closest(".csv-only, tr[hidden]")) continue;
@@ -4805,6 +4824,13 @@ async function resultsXlsx() {
   if (tables.length) {
     S.push([], [{ v: "In this file", s: 3 }]); heights[S.length - 1] = 22;
     tables.forEach(t => { t.sheet = name(t.heading); S.push([{ v: t.heading, s: 24, sheetLink: t.sheet }, { v: "", s: 17 }, { v: "", s: 17 }, { v: "", s: 17 }]); merges.push(`A${S.length}:${col(W - 1)}${S.length}`); heights[S.length - 1] = 18; });
+  }
+  if (page.empty?.length) {
+    S.push([], [{ v: "Checked, nothing found", s: 3 }]); heights[S.length - 1] = 22;
+    for (const e of page.empty) {
+      S.push([{ v: e.heading, s: 15 }, { v: e.msg, s: 2 }, { v: "", s: 2 }, { v: "", s: 2 }]);
+      merges.push(`B${S.length}:${col(W - 1)}${S.length}`); heights[S.length - 1] = Math.max(22, 15 * Math.ceil(e.msg.length / 90));
+    }
   }
   sheets.push({ name: "Summary", ...sheet(S, [52, 18, 16, 66], { merges, heights }) });
   if (spent && typeof spent.disbursements === "number") {
