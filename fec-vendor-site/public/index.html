@@ -1878,6 +1878,7 @@ function completeSplit(agg, loadedRows, kindOf, payerName) {
     out[kind].push({ key: nm, total: c.total, count: c.count, sample: seen?.sample || { recipient_name: nm, recipient_committee_id: c.recipient_id } });
   }
   for (const l of Object.values(out)) l.sort((a, b) => b.total - a.total);
+  if (rest < 1) rest = 0;   // cents left over from rounding, not unnamed recipients
   const clamp = (v, hi) => Math.max(0, Math.min(v, hi));
   const restGift = clamp(cat(["TRANSFERS", "CONTRIBUTIONS"]) - sum(out.gift), rest);
   const restOther = clamp(cat(["REFUNDS", "LOAN-REPAYMENTS", "LOAN REPAYMENTS"]) - sum(out.other), rest - restGift);
