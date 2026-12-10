@@ -702,40 +702,63 @@ const allGiftsCsv = (list, rest = 0) => `<h3 class="csv-only">Money sent to othe
 const byAmount = rows => [...rows].sort((a, b) => (b.disbursement_amount || 0) - (a.disbursement_amount || 0));
 const PAYS_MAX = 500;
 const KIND_WORD = { vendor: "Vendor or person", gift: "Sent to another group", other: "Other (transfer, refund or loan)" };
-// more: where each committee's next page of payments starts. Folding in breakdown lines (see applyMemos) can leave fewer
-// than 500 (and before sign-in finishes only 1 page loads); then more pages are loaded, but only when the spreadsheet or
-// CSV is downloaded (topUpPays).
+// more: where each committee's next page of payments starts; raw: the payment lines as loaded, before breakdown lines
+// are folded in (see applyMemos). When the spreadsheet or CSV is downloaded, every payment is loaded, up to 2,500 lines
+// (topUpPays), so the 500 largest list is full and the cards tab includes small charges.
+const PAYS_ALL = 2500;
 let paysTopUp = null;
-const paysCsv = (rows, ids, cycle, kindOf, more = []) => { const top = byAmount(rows).slice(0, PAYS_MAX);
-  paysTopUp = top.length < PAYS_MAX && more.some(Boolean) ? { rows, ids, cycle, kindOf, more: more.filter(Boolean) } : null;
+const paysCsv = (rows, ids, cycle, kindOf, more = [], raw = null, partial = false) => { const top = byAmount(rows).slice(0, PAYS_MAX);
+  paysTopUp = more.some(Boolean) && raw ? { raw, ids, cycle, kindOf, more: more.filter(Boolean) } : null;
   return `<h3 class="csv-only">${top.length.toLocaleString()} largest payments</h3>
   <div class="csv-only" data-pays-list data-sample data-note="These are the largest payments this site loaded, of every kind (the Kind column says which), not every payment. For the full list, see the FEC's website:"
-    data-note-link="https://www.fec.gov/data/disbursements/?${ids.map(i => `committee_id=${encodeURIComponent(i)}`).join("&")}&two_year_transaction_period=${cycle}">${otherTable(top, r => KIND_WORD[kindOf(r)] || "")}</div>`; };
+    data-note-link="https://www.fec.gov/data/disbursements/?${ids.map(i => `committee_id=${encodeURIComponent(i)}`).join("&")}&two_year_transaction_period=${cycle}">${otherTable(top, r => KIND_WORD[kindOf(r)] || "")}</div>${viaCsv(rows, partial || more.some(Boolean))}`; };
 async function topUpPays() {
   const t = paysTopUp, div = $("results").querySelector("[data-pays-list]");
   paysTopUp = null;
   if (!t || !div) return;
-  // Pages are loaded until there are 500 payments (at most 5 more pages per committee). Breakdown lines are folded in as
-  // on the page; a breakdown line of a payment already listed is skipped, since that payment's line covers it.
-  const k = (r, tid) => `${r.committee_id}|${r.file_number}|${tid}`;
-  const have = new Set(t.rows.map(r => r.sub_id)), listed = new Set(t.rows.map(r => k(r, r.transaction_id)));
-  let raw = [], rows = t.rows;
+  const have = new Set(t.raw.map(r => r.sub_id).filter(Boolean));
+  let raw = t.raw, partial = false;
   for (const m of t.more) {
     let after = m.after;
-    for (let i = 0; i < 5 && after && rows.length < PAYS_MAX; i++) {
+    while (after && raw.length < PAYS_ALL) {
       const d = await fec(m.path, { ...m.params, ...after, per_page: 100 }).catch(() => null);
-      if (!d) break;
-      raw = raw.concat((d.results || []).filter(r => !have.has(r.sub_id) && !(r.memo_code === "X" && listed.has(k(r, r.back_reference_transaction_id)))));
+      if (!d) { partial = true; break; }
+      raw = raw.concat((d.results || []).filter(r => !have.has(r.sub_id)));
       after = d.pagination?.last_indexes && (d.results || []).length === 100 ? d.pagination.last_indexes : null;
-      rows = [...t.rows, ...applyMemos(raw, "disbursement_amount", "recipient_name")];
     }
+    if (after) partial = true;
   }
   const tmp = document.createElement("div");
-  tmp.innerHTML = paysCsv(rows, t.ids, t.cycle, t.kindOf);
+  tmp.innerHTML = paysCsv(applyMemos(raw, "disbursement_amount", "recipient_name"), t.ids, t.cycle, t.kindOf, [], null, partial);
   paysTopUp = null;
   if (div.previousElementSibling?.matches("h3.csv-only")) div.previousElementSibling.remove();
+  $("results").querySelectorAll("[data-pays-extra]").forEach(x => x.remove());
   div.replaceWith(...tmp.children);
 }
+// Vendors paid through a credit card, payroll company or other go-between (memo lines, see applyMemos), each vendor added
+// up across all those payments, for the download only. Uses every payment loaded, not just the 500 listed.
+const viaCsv = (rows, partial = false) => {
+  const nm = s => String(s || "").toUpperCase().replace(/[^A-Z0-9 ]/g, " ").replace(/\b(INC|LLC|CORP|CO|COM|THE)\b/g, " ").replace(/\s+/g, " ").trim();
+  const m = new Map();
+  for (const r of rows) {
+    if (r.memo_code !== "X" || !r._via || r._for) continue;
+    const k = nm(r.recipient_name) || r.recipient_name;
+    const g = m.get(k) || { name: r.recipient_name, via: new Map(), purpose: r.disbursement_description || "", n: 0, total: 0 };
+    g.n++; g.total += r.disbursement_amount || 0;
+    g.via.set(nm(r._via), r._via);
+    if (!g.purpose && r.disbursement_description) g.purpose = r.disbursement_description;
+    m.set(k, g);
+  }
+  if (!m.size) return "";
+  const list = [...m.values()].sort((a, b) => b.total - a.total);
+  const rest = rows.filter(r => r._remainder), restSum = rest.reduce((a, r) => a + (r.disbursement_amount || 0), 0);
+  const sum = list.reduce((a, g) => a + g.total, 0) + restSum;
+  return `<h3 class="csv-only" data-pays-extra>Paid through cards & others</h3>
+  <table class="csv-only" data-pays-extra data-note="Vendors paid through a credit card, payroll company or other go-between, from the breakdown lines under those payments, each vendor added up across all of them.${partial ? ` Not every payment was loaded (at most the ${PAYS_ALL.toLocaleString()} largest), so smaller charges may be missing.` : ""}"><tr><th>Rank</th><th>Paid to</th><th>Paid through</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+  ${list.map((g, i) => `<tr><td>${i + 1}</td><td>${esc(g.name)}</td><td>${esc([...g.via.values()].join("; "))}</td><td>${esc(g.purpose)}</td><td>${g.n}</td><td>${money(g.total)}</td></tr>`).join("")}
+  ${restSum > 1 ? `<tr><td></td><td>Not broken down by vendor</td><td>${esc([...new Map(rest.map(r => [nm(r.recipient_name), r.recipient_name])).values()].join("; "))}</td><td></td><td>${rest.length}</td><td>${money(restSum)}</td></tr>` : ""}
+  <tr><td></td><td>Total</td><td></td><td></td><td></td><td>${money(sum)}</td></tr></table>`;
+};
 const paysDetails = rows => `<details data-nocsv><summary class="msg" style="cursor:pointer;margin-top:10px">Show the ${Math.min(50, rows.length).toLocaleString()} largest payments</summary>${otherTable(rows.slice(0, 50))}</details>`;
 const groupLink = (id, name) => `<button class="link" data-group="${esc(id)}" data-name="${esc(name)}">${esc(name)}</button>`;
 // Small label showing where a payment was reported: FEC or IRS
@@ -1690,7 +1713,7 @@ async function campaignSpending(id, cycle) {
       ${vendors.length ? `<div class="scroll"><table data-nocsv><tr><th>Vendor or person</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
         ${vendors.slice(0, 25).map(v => `<tr><td>${vendorLink(v.sample.recipient_name)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
         </table></div>
-        ${allVendorsCsv(vendors, v => v.sample.recipient_name, complete ? restVendor : 0, restCount, complete ? restVendor <= 0 : shown >= total)}${paysCsv(all, used.map(c => c.committee_id), cycle, kindOf, loads.map(l => l.next))}${paysDetails(byAmount(pays))}` : `<p class="msg">No payments to vendors reported.</p>`}
+        ${allVendorsCsv(vendors, v => v.sample.recipient_name, complete ? restVendor : 0, restCount, complete ? restVendor <= 0 : shown >= total)}${paysCsv(all, used.map(c => c.committee_id), cycle, kindOf, loads.map(l => l.next), loads.flatMap((l, i) => [...l.rows, ...extras[i].rows]))}${paysDetails(byAmount(pays))}` : `<p class="msg">No payments to vendors reported.</p>`}
       <p class="note">Payments the campaign made to vendors and people, largest first. Gifts to other committees, refunds, loan repayments and money moved between its own accounts are left out.
         Click the campaign's name for everything it reported.</p>`;
   } catch (err) { setRaceTiles(null, false, true); showError(el, err); }
@@ -1936,7 +1959,7 @@ async function showGroup(id, name) {
         : loadedNote(other.rows.length, other.total)) + findPaidBox(id, cycle) + `<div class="scroll"><table data-nocsv><tr><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
          ${vendorRows.slice(0, 50).map(v => `<tr><td>${vendorLink(v.key)}${memoNote(v.sample)}${eachPayBtn(id, cycle, v)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
          </table></div>
-         ${allVendorsCsv(vendorRows, v => v.key, full ? full.restVendor : 0, full ? full.restCount : 0, full ? full.restVendor <= 0 : !partialOther)}${paysCsv(otherItems, [id], cycle, kindOf, [other.next])}${paysDetails(byAmount(vendorItems))}`
+         ${allVendorsCsv(vendorRows, v => v.key, full ? full.restVendor : 0, full ? full.restCount : 0, full ? full.restVendor <= 0 : !partialOther)}${paysCsv(otherItems, [id], cycle, kindOf, [other.next], [...other.rows, ...extra.rows])}${paysDetails(byAmount(vendorItems))}`
       : `<p class="msg">None reported this cycle.</p>`;
     if (giftRows.length) html += `<h3>Money sent to other groups</h3><p class="note">Gifts and transfers to other PACs, super PACs, parties and campaigns. "Affiliated" groups are part of the same organization. Click a name to see what that group spent.</p>
       <div class="scroll"><table data-nocsv><tr><th>Sent to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
