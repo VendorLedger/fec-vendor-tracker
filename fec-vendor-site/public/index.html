@@ -680,7 +680,7 @@ async function fecAll(path, params, sharedPages = 1) {
     if (!more) break;
     extra = li;
   }
-  return { rows, total, next: more ? { path, params, after: extra } : null };   // next: where the following page starts
+  return { rows, total, next: more ? { path, params, after: extra, total } : null };   // next: where the following page starts
 }
 
 // ---------- Small display helpers ----------
@@ -718,6 +718,7 @@ async function topUpPays() {
   if (!t || !div) return;
   const have = new Set(t.raw.map(r => r.sub_id).filter(Boolean));
   let raw = t.raw, partial = false;
+  const lines = t.more.reduce((a, m) => a + (m.total || 0), 0);
   for (const m of t.more) {
     let after = m.after;
     while (after && raw.length < PAYS_ALL) {
@@ -729,7 +730,8 @@ async function topUpPays() {
     if (after) partial = true;
   }
   const tmp = document.createElement("div");
-  tmp.innerHTML = paysCsv(applyMemos(raw, "disbursement_amount", "recipient_name"), t.ids, t.cycle, t.kindOf, [], null, partial);
+  const floor = Math.min(...raw.filter(r => !r.raw).map(r => r.disbursement_amount || 0));
+  tmp.innerHTML = paysCsv(applyMemos(raw, "disbursement_amount", "recipient_name"), t.ids, t.cycle, t.kindOf, [], null, partial ? { lines, floor } : false);
   paysTopUp = null;
   if (div.previousElementSibling?.matches("h3.csv-only")) div.previousElementSibling.remove();
   $("results").querySelectorAll("[data-pays-extra]").forEach(x => x.remove());
@@ -752,12 +754,10 @@ const viaCsv = (rows, partial = false) => {
   if (!m.size) return "";
   const list = [...m.values()].sort((a, b) => b.total - a.total);
   const rest = rows.filter(r => r._remainder), restSum = rest.reduce((a, r) => a + (r.disbursement_amount || 0), 0);
-  const sum = list.reduce((a, g) => a + g.total, 0) + restSum;
   return `<h3 class="csv-only" data-pays-extra>Paid through cards & others</h3>
-  <table class="csv-only" data-pays-extra data-note="Vendors paid through a credit card, payroll company or other go-between, from the breakdown lines under those payments, each vendor added up across all of them.${partial ? ` Not every payment was loaded (at most the ${PAYS_ALL.toLocaleString()} largest), so smaller charges may be missing.` : ""}"><tr><th>Rank</th><th>Paid to</th><th>Paid through</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+  <table class="csv-only" data-pays-extra data-note="Vendors paid through a credit card, payroll company or other go-between, from the breakdown lines under those payments, each vendor added up across all of them.${partial?.lines ? ` This committee reported ${partial.lines.toLocaleString()} payment lines; only the ${PAYS_ALL.toLocaleString()} largest (down to ${money(partial.floor)}) were loaded, so smaller charges and regular paychecks under that amount are missing.` : partial ? ` Not every payment was loaded (at most the ${PAYS_ALL.toLocaleString()} largest), so smaller charges may be missing.` : ""}"><tr><th>Rank</th><th>Paid to</th><th>Paid through</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
   ${list.map((g, i) => `<tr><td>${i + 1}</td><td>${esc(g.name)}</td><td>${esc([...g.via.values()].join("; "))}</td><td>${esc(g.purpose)}</td><td>${g.n}</td><td>${money(g.total)}</td></tr>`).join("")}
-  ${restSum > 1 ? `<tr><td></td><td>Not broken down by vendor</td><td>${esc([...new Map(rest.map(r => [nm(r.recipient_name), r.recipient_name])).values()].join("; "))}</td><td></td><td>${rest.length}</td><td>${money(restSum)}</td></tr>` : ""}
-  <tr><td></td><td>Total</td><td></td><td></td><td></td><td>${money(sum)}</td></tr></table>`;
+  ${restSum > 1 ? `<tr><td></td><td>Not broken down by vendor</td><td>${esc([...new Map(rest.map(r => [nm(r.recipient_name), r.recipient_name])).values()].join("; "))}</td><td></td><td>${rest.length}</td><td>${money(restSum)}</td></tr>` : ""}</table>`;
 };
 const paysDetails = rows => `<details data-nocsv><summary class="msg" style="cursor:pointer;margin-top:10px">Show the ${Math.min(50, rows.length).toLocaleString()} largest payments</summary>${otherTable(rows.slice(0, 50))}</details>`;
 const groupLink = (id, name) => `<button class="link" data-group="${esc(id)}" data-name="${esc(name)}">${esc(name)}</button>`;
