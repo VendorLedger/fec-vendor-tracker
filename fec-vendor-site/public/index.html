@@ -703,7 +703,8 @@ const byAmount = rows => [...rows].sort((a, b) => (b.disbursement_amount || 0) -
 const PAYS_MAX = 500;
 const KIND_WORD = { vendor: "Vendor or person", gift: "Sent to another group", other: "Other (transfer, refund or loan)" };
 // more: where each committee's next page of payments starts. Folding in breakdown lines (see applyMemos) can leave fewer
-// than 500; then one more page per committee is loaded, but only when the spreadsheet or CSV is downloaded (topUpPays).
+// than 500 (and before sign-in finishes only 1 page loads); then more pages are loaded, but only when the spreadsheet or
+// CSV is downloaded (topUpPays).
 let paysTopUp = null;
 const paysCsv = (rows, ids, cycle, kindOf, more = []) => { const top = byAmount(rows).slice(0, PAYS_MAX);
   paysTopUp = top.length < PAYS_MAX && more.some(Boolean) ? { rows, ids, cycle, kindOf, more: more.filter(Boolean) } : null;
@@ -714,12 +715,23 @@ async function topUpPays() {
   const t = paysTopUp, div = $("results").querySelector("[data-pays-list]");
   paysTopUp = null;
   if (!t || !div) return;
-  const pages = await Promise.all(t.more.map(m => fec(m.path, { ...m.params, ...m.after, per_page: 100 }).catch(() => null)));
+  // Pages are loaded until there are 500 payments (at most 5 more pages per committee). Breakdown lines are folded in as
+  // on the page; a breakdown line of a payment already listed is skipped, since that payment's line covers it.
   const k = (r, tid) => `${r.committee_id}|${r.file_number}|${tid}`;
-  const have = new Set(t.rows.map(r => r.sub_id)), broken = new Set(t.rows.filter(r => r.memo_code === "X").map(r => k(r, r.back_reference_transaction_id)));
-  const add = pages.flatMap(p => p?.results || []).filter(r => r.memo_code !== "X" && !have.has(r.sub_id) && !broken.has(k(r, r.transaction_id)));
+  const have = new Set(t.rows.map(r => r.sub_id)), listed = new Set(t.rows.map(r => k(r, r.transaction_id)));
+  let raw = [], rows = t.rows;
+  for (const m of t.more) {
+    let after = m.after;
+    for (let i = 0; i < 5 && after && rows.length < PAYS_MAX; i++) {
+      const d = await fec(m.path, { ...m.params, ...after, per_page: 100 }).catch(() => null);
+      if (!d) break;
+      raw = raw.concat((d.results || []).filter(r => !have.has(r.sub_id) && !(r.memo_code === "X" && listed.has(k(r, r.back_reference_transaction_id)))));
+      after = d.pagination?.last_indexes && (d.results || []).length === 100 ? d.pagination.last_indexes : null;
+      rows = [...t.rows, ...applyMemos(raw, "disbursement_amount", "recipient_name")];
+    }
+  }
   const tmp = document.createElement("div");
-  tmp.innerHTML = paysCsv([...t.rows, ...add], t.ids, t.cycle, t.kindOf);
+  tmp.innerHTML = paysCsv(rows, t.ids, t.cycle, t.kindOf);
   paysTopUp = null;
   if (div.previousElementSibling?.matches("h3.csv-only")) div.previousElementSibling.remove();
   div.replaceWith(...tmp.children);
