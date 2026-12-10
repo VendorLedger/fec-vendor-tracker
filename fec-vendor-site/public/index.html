@@ -1457,7 +1457,7 @@ async function showNonprofit(ein, name) {
         ${limitRows(years.map(y => `<tr><td>${esc(fy(y.tax_prd))}${y.formtype ? `<br><small class="msg">Form ${FORM[y.formtype] || ""}</small>` : ""}</td><td class="amt">${opt(y.totrevenue)}</td><td class="amt">${opt(y.totcntrbgfts)}</td><td class="amt">${opt(y.totfuncexpns)}</td><td class="amt">${opt(y.compnsatncurrofcr)}</td><td class="amt">${opt(y.othrsalwages)}</td><td class="amt">${opt(y.profndraising)}</td><td class="amt">${opt(y.totassetsend)}</td><td>${y.pdf_url ? `<a href="${esc(y.pdf_url)}" target="_blank" rel="noopener">PDF</a>` : ""}</td></tr>`), 4)}
         </table></div>${showAllBtn(years.length, 4, "years")}</div>`;
     } else {
-      html += `<h3>Recent years</h3><p class="msg">No yearly figures are available for this group. ${(d.pdfOnly || []).length ? "Some of its returns are available as PDFs only (see below)." : "It may be too small to file a full 990, or too new to have filed one."}</p>`;
+      html += `<h3>Recent years</h3><p class="msg">No yearly figures are available for this group. ${(d.pdfOnly || []).length ? "Some of its returns are available as PDFs only (see the links on the page)." : "It may be too small to file a full 990, or too new to have filed one."}</p>`;
     }
     if ((d.pdfOnly || []).length) html += `<p class="note">Returns without figures above, as PDFs: ${d.pdfOnly.slice(0, 12).map(f => f.pdf_url ? `<a href="${esc(f.pdf_url)}" target="_blank" rel="noopener">${esc(fy(f.tax_prd))}${f.formtype_str ? ` (${esc(f.formtype_str)})` : ""}</a>` : "").filter(Boolean).join(" · ")}.</p>`;
     html += `<div id="npoGifts"><h3>Money given to PACs and campaigns</h3><p class="msg">Loading gifts reported to the FEC…</p></div>`;
@@ -2492,6 +2492,7 @@ function emptySections(root) {
     if (!SUMMARY_KEEP.test(heading) || out.some(s => s.heading === heading)) continue;
     let msg = "", table = false;
     for (let x = h.nextElementSibling; x && !/^H[34]$/.test(x.tagName); x = x.nextElementSibling) {
+      if (x.querySelector("h3, h4")) break;   // the next section, wrapped in its own box
       if (x.matches("table") || x.querySelector("table")) { table = true; break; }
       if (!msg && x.matches("p.msg, p.empty") && x.textContent.trim().length < 320) msg = x.textContent.replace(/\s+/g, " ").trim();
     }
