@@ -1948,7 +1948,7 @@ function candidatesSection(d, id, cycle) {
     ${hasGifts ? `<td class="amt">${amt(r.gifts)}</td>` : ""}<td class="amt">${amt(r.forAds)}</td><td class="amt">${amt(r.against)}</td>${hasCoord ? `<td class="amt">${amt(r.coord)}</td>` : ""}</tr>`;
   const head = `<tr><th>Candidate</th>${hasGifts ? `<th class="amt">Gave to campaign</th>` : ""}<th class="amt">${tag("S")}<br>Ads for</th><th class="amt">${tag("O")}<br>Ads against</th>${hasCoord ? `<th class="amt">Coordinated with campaign</th>` : ""}</tr>`;
   return `<h3>Candidates supported or opposed</h3>
-    <p class="msg">${rows.filter(r => r.help).length.toLocaleString()} candidates supported, ${rows.filter(r => r.against).length.toLocaleString()} opposed.
+    <p class="msg">${plural(rows.filter(r => r.help).length, "candidate", "candidates")} supported, ${rows.filter(r => r.against).length.toLocaleString()} opposed.
       ${line.map(([l, v]) => `${l}: <b>${money(v)}</b>`).join(" · ")}${other >= 1 ? ` · Other or unknown party: <b>${money(other)}</b>` : ""}</p>
     <div class="scroll"${rows.length > 15 ? ` style="max-height:560px;overflow-y:auto"` : ""}><table>${head}${rows.map(tr).join("")}</table></div>
     ${rows.length > 15 ? `<p class="msg no-print" style="margin-top:4px">Scroll the table to see all ${rows.length.toLocaleString()} candidates.</p>` : ""}
