@@ -642,7 +642,7 @@ async function fecAll(path, params, sharedPages = 1) {
 
 // ---------- Small display helpers ----------
 const tag = ind => ind === "S" ? `<span class="tag S">Support</span>` : ind === "O" ? `<span class="tag O">Oppose</span>` : "";
-const vendorLink = name => `<button class="link" data-vendor="${esc(name)}">${esc(name)}</button>`;
+const vendorLink = (name, cycle) => `<button class="link" data-vendor="${esc(name)}"${cycle ? ` data-cycle="${esc(String(cycle))}"` : ""}>${esc(name)}</button>`;   // cycle: open the vendor page in that cycle
 // The full vendor list for the spreadsheet/CSV download only (the page itself shows the top 25 or 50)
 // isAll: every vendor is listed by name; otherwise it's the biggest ones (plus a line adding up the rest, when the FEC gives it)
 const allVendorsCsv = (list, nameOf, rest = 0, restN = 0, isAll = false) => `<h3 class="csv-only">${isAll ? "All" : "Top"} ${Math.min(list.length, CSV_MAX).toLocaleString()} vendors and people</h3>
@@ -743,7 +743,13 @@ const memoNote = r => r._for ? `<br><small class="msg">in-kind help for ${esc(r.
 const loadedNote =(shown, total) => shown < total
   ? `<p class="note">Based on the ${shown.toLocaleString()} largest of ${total.toLocaleString()} records.${hasOwnKey() ? "" : " Add your own API key to load more."}</p>`
   : `<p class="note">Based on all ${total.toLocaleString()} records.</p>`;
-const showError = (el, err) => { el.innerHTML = `<p class="err">${esc(err.message)}</p>`; };
+// "Failed to fetch" (Chrome), "Load failed" (Safari) and "NetworkError..." (Firefox) mean a download didn't get through:
+// usually a dropped connection, an expired sign-in, or a page left open while the site was updated.
+const showError = (el, err) => {
+  const net = err instanceof TypeError && /failed to fetch|load failed|networkerror/i.test(err.message || "");
+  el.innerHTML = net ? `<p class="err">The page couldn't download the data it needs. This usually means the connection dropped, your sign-in expired, or the site was updated while this page was open. <button type="button" class="link" onclick="location.reload()">Reload the page</button> and try again.</p>`
+    : `<p class="err">${esc(err.message)}</p>`;
+};
 
 // Schedule E = independent expenditures (ads, mail, canvassing for or against a candidate)
 const ieRow = r => `<tr>
@@ -990,7 +996,7 @@ function openPicked(b) {
   if (b.dataset.stcand) { const [st, ...rest] = b.dataset.stcand.split("|"); return showStateCandidate(st, rest.join("|"), b.dataset.name); }
   if (b.dataset.cand) return showCandidate(b.dataset.cand, b.dataset.name);
   if (b.dataset.group) { setMode("group"); $("q").value = b.dataset.name; return showGroup(b.dataset.group, b.dataset.name); }
-  if (b.dataset.vendor) { if (mode() !== "vendor") $("side").value = "all"; setMode("vendor"); $("q").value = b.dataset.vendor; $("picks").innerHTML = ""; return showVendor(b.dataset.vendor); }
+  if (b.dataset.vendor) { if (mode() !== "vendor") $("side").value = "all"; setMode("vendor"); if (b.dataset.cycle) $("cycle").value = b.dataset.cycle; $("q").value = b.dataset.vendor; $("picks").innerHTML = ""; return showVendor(b.dataset.vendor); }
 }
 
 const cycleLabel = c => `${c - 1}–${c} election cycle · FEC outside groups' ad spending from ${useNotices(c) ? "24- and 48-hour reports" : "regular reports"}`;
@@ -1295,7 +1301,7 @@ async function showNonprofit(ein, name) {
     const opt = n => n == null ? `<small class="msg">–</small>` : money(n);
     // The app's own 990 data for this group, if any: its top contractors (only groups that reported political activity)
     const own = await Promise.all([2020, 2022, 2024, 2026].map(c => get990(c).catch(() => null)));
-    const contractors = own.flatMap(x => (x?.rows || []).filter(r => String(r.ein).replace(/\D/g, "").padStart(9, "0") === ein)).sort((a, b) => (b.end || "").localeCompare(a.end || "") || b.amt - a.amt);
+    const contractors = own.flatMap((x, i) => (x?.rows || []).filter(r => String(r.ein).replace(/\D/g, "").padStart(9, "0") === ein).map(r => ({ ...r, cyc: [2020, 2022, 2024, 2026][i] }))).sort((a, b) => (b.end || "").localeCompare(a.end || "") || b.amt - a.amt);
     let html = `<div class="card">${printBar()}<h2>${esc(o.name || name)} ${srcBadge("npo")}</h2>${printStamp(["npo"])}
       <p class="msg" style="margin:0">${esc(npoLabel(o.subsection_code))} · EIN ${esc(ein.replace(/^(\d\d)/, "$1-"))}${o.city ? ` · ${esc(o.city)}, ${esc(o.state || "")}` : ""}${o.ruling_date ? ` · tax-exempt since ${esc(String(o.ruling_date).slice(0, 4))}` : ""}</p>
       <div class="hint"><b>Where this group reports.</b> ${npoWhere(o.subsection_code)}</div>`;
@@ -1322,8 +1328,11 @@ async function showNonprofit(ein, name) {
     }
     if ((d.pdfOnly || []).length) html += `<p class="note">Returns without figures above, as PDFs: ${d.pdfOnly.slice(0, 12).map(f => f.pdf_url ? `<a href="${esc(f.pdf_url)}" target="_blank" rel="noopener">${esc(fy(f.tax_prd))}${f.formtype_str ? ` (${esc(f.formtype_str)})` : ""}</a>` : "").filter(Boolean).join(" · ")}.</p>`;
     html += `<div id="npoGifts"><h3>Money given to PACs and campaigns</h3><p class="msg">Loading gifts reported to the FEC…</p></div>`;
-    if (contractors.length) html += `<h3>Top paid contractors (from the app's 990 data)</h3><div class="scroll"><table><tr><th>Year</th><th>Contractor</th><th>What for</th><th class="amt">Paid that year</th></tr>
-      ${contractors.slice(0, 25).map(r => `<tr><td><small class="msg">${esc(yearEnding(r.end))}</small></td><td>${vendorLink(r.name)}${r.city ? `<br><small class="msg">${esc(r.city)}, ${esc(r.st || "")}</small>` : ""}</td><td><small class="msg">${esc(r.what || "")}</small></td><td class="amt">${money(r.amt)}</td></tr>`).join("")}
+    // A group that changed its name (e.g. Tides Advocacy, now Beyond Impact) is listed under the name on its returns
+    const nk = s => String(s || "").toUpperCase().replace(/\b(INC|INCORPORATED|CORP|CORPORATION|THE)\b|[^A-Z0-9]/g, "");
+    const filedAs = [...new Set(contractors.map(r => r.org).filter(n => n && nk(n) !== nk(o.name || name)))];
+    if (contractors.length) html += `<h3>Top paid contractors (from the app's 990 data)</h3>${filedAs.length ? `<p class="note">These returns were filed under the name <b>${filedAs.map(esc).join("</b> or <b>")}</b>, so vendor pages list these payments under that name. Click a contractor to see them; each opens in the election cycle of its return.</p>` : ""}<div class="scroll"><table><tr><th>Year</th><th>Contractor</th><th>What for</th><th class="amt">Paid that year</th></tr>
+      ${contractors.slice(0, 25).map(r => `<tr><td><small class="msg">${esc(yearEnding(r.end))}</small></td><td>${vendorLink(r.name, r.cyc)}${r.city ? `<br><small class="msg">${esc(r.city)}, ${esc(r.st || "")}</small>` : ""}</td><td><small class="msg">${esc(r.what || "")}</small></td><td class="amt">${money(r.amt)}</td></tr>`).join("")}
       </table></div>`;
     html += `<p class="note">${srcBadge("npo")} Yearly figures from the group's IRS Form 990, via <a href="${esc(ppLink)}" target="_blank" rel="noopener">ProPublica's Nonprofit Explorer</a> (data: ProPublica, from IRS filings).
       Returns are made public a year or more after the group's year ends, so the latest year here is usually one or two years back.
@@ -3997,7 +4006,7 @@ function nextSteps(res) {
   // Vendors: who else hired the biggest one
   const vh = head(/^(Vendors|The campaign's own spending|Where the money went|Top paid contractors|Top 5 vendors)/);
   const v = after(vh, "[data-vendor]");
-  if (v && kind !== "vendor") out.push(`Who else hired ${kind === "cand" || kind === "stcmte" && /camp/.test(res.querySelector("h2 ~ p.msg")?.textContent || "") ? "the campaign's" : "its"} biggest vendor, <button type="button" class="link" data-vendor="${esc(v.dataset.vendor)}">${esc(short(v.textContent))}</button>?`);
+  if (v && kind !== "vendor") out.push(`Who else hired ${kind === "cand" || kind === "stcmte" && /camp/.test(res.querySelector("h2 ~ p.msg")?.textContent || "") ? "the campaign's" : "its"} biggest vendor, <button type="button" class="link" data-vendor="${esc(v.dataset.vendor)}"${v.dataset.cycle ? ` data-cycle="${esc(v.dataset.cycle)}"` : ""}>${esc(short(v.textContent))}</button>?`);
   // Outside money about a candidate, or the candidates a group spent about
   if (kind === "cand") { const h = head(/^Groups that spent money/); if (h) out.push(`Which outside groups spent for or against them? ${jump(h, "See the list")}`); }
   if (kind === "group" || kind === "irs") {
