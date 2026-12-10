@@ -1840,11 +1840,15 @@ function completeSplit(agg, loadedRows, kindOf, payerName) {
     const k = vendorKey(r.recipient_name), e = seenBy.get(k) || { vendor: 0, gift: 0, other: 0, sample: r };
     e[kindOf(r)] += Math.abs(r.disbursement_amount || 0); seenBy.set(k, e);
   }
-  const cmteId = new Map(agg.cmtes.map(c => [vendorKey(c.recipient_name), c.recipient_id]));
+  // The same committee can be filed under two spellings ("FEDERAL: COLORADO DEMOCRATIC PARTY"), so also match names without words like FEDERAL
+  const loose = n => vendorKey(n).replace(/\b(FEDERAL|FED|FUND|ACCOUNT|ACCT)\b/g, " ").replace(/[^A-Z0-9]+/g, " ").trim();
+  const cmteId = new Map(agg.cmtes.map(c => [vendorKey(c.recipient_name || ""), c.recipient_id]));
+  const cmteLoose = new Map(agg.cmtes.filter(c => c.recipient_name).map(c => [loose(c.recipient_name), c.recipient_id]));
+  const idOf = (k, name) => cmteId.get(k) || cmteLoose.get(loose(name || ""));
   const out = { vendor: [], gift: [], other: [] };
   const kindFor = (k, name) => { const seen = seenBy.get(k);
     return seen ? ["gift", "other"].reduce((b, c) => seen[c] > seen[b] ? c : b, "vendor")
-      : cmteId.has(k) ? "gift"
+      : idOf(k, name) ? "gift"
       : isSelfPayment({ recipient_name: name, committee: { name: payerName } }) ? "other" : "vendor"; };
   // The FEC sorts by total only, so when many totals tie (fifty $5,000 gifts) its pages can repeat some names and skip others: skip the repeats
   const once = new Set();
@@ -1854,7 +1858,7 @@ function completeSplit(agg, loadedRows, kindOf, payerName) {
     if (once.has(dk)) continue;
     once.add(dk);
     const k = vendorKey(a.recipient_name), seen = seenBy.get(k);
-    out[kindFor(k, a.recipient_name)].push({ key: a.recipient_name, total: a.total, count: a.count, sample: seen?.sample || { recipient_name: a.recipient_name, recipient_committee_id: cmteId.get(k) } });
+    out[kindFor(k, a.recipient_name)].push({ key: a.recipient_name, total: a.total, count: a.count, sample: seen?.sample || { recipient_name: a.recipient_name, recipient_committee_id: idOf(k, a.recipient_name) } });
   }
   const sum = l => l.reduce((x, e) => x + e.total, 0);
   const cat = names => agg.purposes.filter(p => names.includes(p.purpose)).reduce((x, p) => x + (p.total || 0), 0);
@@ -1862,8 +1866,7 @@ function completeSplit(agg, loadedRows, kindOf, payerName) {
   let rest = Math.max(0, grand - sum(out.vendor) - sum(out.gift) - sum(out.other));
   // Committees paid that the name list left out (it stops at the biggest 100, or skipped them as above): the FEC's totals by committee ID name them,
   // so gifts to party committees and campaigns aren't lumped in with vendors. Only up to the amount not already listed, so nothing is counted twice.
-  // The same committee can be filed under two spellings ("FEDERAL: COLORADO DEMOCRATIC PARTY"), so match on its FEC ID and on the name without words like FEDERAL
-  const loose = n => vendorKey(n).replace(/\b(FEDERAL|FED|FUND|ACCOUNT|ACCT)\b/g, " ").replace(/[^A-Z0-9]+/g, " ").trim();
+  // Match on its FEC ID and on the loose name, so a committee already listed under another spelling isn't added twice
   const listed = Object.values(out).flat();
   const named = new Set(listed.map(e => loose(e.key))), ids = new Set(listed.map(e => e.sample?.recipient_committee_id).filter(Boolean));
   for (const c of agg.cmtes) {
