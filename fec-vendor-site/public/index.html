@@ -681,9 +681,14 @@ const vendorLink = (name, cycle) => `<button class="link" data-vendor="${esc(nam
 // The full vendor list for the spreadsheet/CSV download only (the page itself shows the top 25 or 50)
 // isAll: every vendor is listed by name; otherwise it's the biggest ones (plus a line adding up the rest, when the FEC gives it)
 const allVendorsCsv = (list, nameOf, rest = 0, restN = 0, isAll = false) => `<h3 class="csv-only">${isAll ? "All" : "Top"} ${Math.min(list.length, CSV_MAX).toLocaleString()} vendors and people</h3>
-  <table class="csv-only"${isAll ? "" : ` data-note="${rest > 0 ? "The biggest recipients by name. Everyone paid smaller amounts is added up in the last row." : "The biggest recipients among the largest payments this site loaded. Vendors paid only small amounts may be missing."}"`}><tr><th>Rank</th><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+  <table class="csv-only" data-vendors${isAll ? "" : ` data-note="${rest > 0 ? "The biggest recipients by name. Everyone paid smaller amounts is added up in the last row." : "The biggest recipients among the largest payments this site loaded. Vendors paid only small amounts may be missing."}"`}><tr><th>Rank</th><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
   ${list.slice(0, CSV_MAX).map((v, i) => `<tr><td>${i + 1}</td><td>${esc(nameOf(v) || "")}</td><td>${esc(v.sample?.disbursement_description || "")}</td><td>${v.count}</td><td>${money(v.total)}</td></tr>`).join("")}
   ${rest > 0 ? `<tr><td></td><td>${restN > 0 ? `${restN.toLocaleString()} more recipients` : "Others"}, paid smaller amounts (not listed by name)</td><td></td><td></td><td>${money(rest)}</td></tr>` : ""}</table>`;
+// Every group the money was sent to, for the download only (the page shows the top 50). rest: smaller gifts not listed by name.
+const allGiftsCsv = (list, rest = 0) => `<h3 class="csv-only">Money sent to other groups: all ${list.length.toLocaleString()}</h3>
+  <table class="csv-only" data-gifts${rest > 0 ? ` data-note="The biggest recipients by name. Smaller gifts and transfers are added up in the last row."` : ""}><tr><th>Rank</th><th>Sent to</th><th>FEC ID</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+  ${list.slice(0, CSV_MAX).map((g, i) => `<tr><td>${i + 1}</td><td>${esc(g.sample.recipient_name || g.key || "")}</td><td>${esc(g.sample.recipient_committee_id || "")}</td><td>${esc(g.sample.disbursement_description || "")}</td><td>${g.count}</td><td>${money(g.total)}</td></tr>`).join("")}
+  ${rest > 0 ? `<tr><td></td><td>Others, sent smaller amounts (not listed by name)</td><td></td><td></td><td></td><td>${money(rest)}</td></tr>` : ""}</table>`;
 // Every payment the page loaded, largest first, for the download only; the page shows the top 50
 const byAmount = rows => [...rows].sort((a, b) => (b.disbursement_amount || 0) - (a.disbursement_amount || 0));
 const paysCsv = (rows, ids, cycle) => `<h3 class="csv-only">${rows.length.toLocaleString()} largest payments</h3>
@@ -1683,7 +1688,7 @@ function topFive(ieRows, otherRows, partial, restTotal = 0, restCount = 0) {
   return `<h3>Top 5 vendors</h3>
     <p class="note">Ads and all other payments added together. Money sent to other committees, loans and refunds are left out.
     These five got <b>${money(topSum)}</b>, or <b>${pct(topSum)}</b> of the <b>${money(vendorTotal)}</b> this group paid to ${(all.length + (restTotal > 0 ? restCount : 0)).toLocaleString()} vendors and people${partial ? ". This counts only the largest payments loaded below, so the shares may be a little high, and a vendor paid many small amounts could be missing" : ""}.</p>
-    <div class="scroll"><table><tr><th>#</th><th>Vendor or person</th><th class="amt">Payments</th><th class="amt">Total</th><th class="amt">Share</th></tr>
+    <div class="scroll"><table data-nocsv><tr><th>#</th><th>Vendor or person</th><th class="amt">Payments</th><th class="amt">Total</th><th class="amt">Share</th></tr>
     ${top.map((v, i) => `<tr><td>${i + 1}</td><td>${vendorLink(v.sample.name)}</td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td><td class="amt">${pct(v.total)}</td></tr>`).join("")}
     </table></div>`;
 }
@@ -1755,7 +1760,7 @@ function completeSplit(agg, loadedRows, kindOf, payerName) {
   const restGift = clamp(cat(["TRANSFERS", "CONTRIBUTIONS"]) - sum(out.gift), rest);
   const restOther = clamp(cat(["REFUNDS", "LOAN-REPAYMENTS", "LOAN REPAYMENTS"]) - sum(out.other), rest - restGift);
   const restVendor = rest - restGift - restOther;
-  return { ...out, restVendor, restCount: Math.max(0, agg.recipCount - agg.recips.length),
+  return { ...out, restVendor, restGift, restCount: Math.max(0, agg.recipCount - agg.recips.length),
     vendorTotal: sum(out.vendor) + restVendor, giftTotal: sum(out.gift) + restGift, otherTotal: sum(out.other) + restOther };
 }
 // Adds lists of { key, total, count, sample } together, joining the same name
@@ -1889,14 +1894,17 @@ async function showGroup(id, name) {
          ${allVendorsCsv(vendorRows, v => v.key, full ? full.restVendor : 0, full ? full.restCount : 0, full ? full.restVendor <= 0 : !partialOther)}${paysCsv(byAmount(vendorItems), [id], cycle)}${paysDetails(byAmount(vendorItems))}`
       : `<p class="msg">None reported this cycle.</p>`;
     if (giftRows.length) html += `<h3>Money sent to other groups</h3><p class="note">Gifts and transfers to other PACs, super PACs, parties and campaigns. "Affiliated" groups are part of the same organization. Click a name to see what that group spent.</p>
-      <div class="scroll"><table><tr><th>Sent to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      <div class="scroll"><table data-nocsv><tr><th>Sent to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${giftRows.slice(0, 50).map(g => `<tr><td>${g.sample.recipient_committee_id ? groupLink(g.sample.recipient_committee_id, g.sample.recipient_name || g.sample.recipient_committee_id) : esc(g.sample.recipient_name || "")}</td><td><small class="msg">${esc(g.sample.disbursement_description || "")}</small></td><td class="amt">${g.count.toLocaleString()}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
-      </table></div>`;
+      </table></div>${allGiftsCsv(giftRows, full ? full.restGift : 0)}`;
     if (restRows.length) html += `<h3>Loan repayments, refunds and other</h3><p class="note">Not spending on vendors or other groups: paying back loans, refunding donors and moving money between the group's own accounts.</p>
       <div class="scroll"><table><tr><th>Paid to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${restRows.slice(0, 25).map(v => `<tr><td>${esc(v.key)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
       </table></div>`;
     $("results").innerHTML = html + `<span hidden data-fec-ids="${esc(id)}" data-fec-cycle="${cycle}"></span></div>`;
+    // The FEC's totals name only the 100 biggest recipients; the spreadsheet asks for the rest when it's made (see fullRecipients)
+    fullExport = full && full.restCount > 0 ? { id, cycle, agg, loaded: other.rows, kindOf, payer: cmteInfo?.name || name,
+      rawVendor: byName(rawOf("vendor")), rawGift: byName(rawOf("gift")), done: false } : null;
     appendOrgReports(cycle, r => r.committee_id === id, r => r.committee_id === id);
   } catch (err) { showError($("results"), err); }
 }
@@ -4707,6 +4715,13 @@ async function zipFiles(files) {
 document.addEventListener("click", async e => {
   const b = e.target.closest("button[data-csv], button[data-xlsx]");
   if (!b) return;
+  if (fullExport && !fullExport.done && String(fullExport.cycle) === $("cycle").value && $("results").querySelector(`[data-fec-ids="${fullExport.id}"]`)) {
+    const label0 = b.textContent;
+    b.disabled = true;
+    try { await fullRecipients(fullExport, (n, of) => { b.textContent = `Loading every recipient… ${n} of ${of}`; }); }
+    catch (err) { if (!confirm(`Couldn't load every recipient (${err.message}). Download the spreadsheet with the biggest ones only?`)) { b.disabled = false; b.textContent = label0; return; } }
+    finally { b.disabled = false; b.textContent = label0; }
+  }
   const spot = $("boardCsv");
   if (spot && boardCsv) spot.outerHTML = boardCsv();
   const h2 = $("results").querySelector("h2");
@@ -4723,6 +4738,36 @@ document.addEventListener("click", async e => {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 });
+
+// The spreadsheet's full lists for a group: every recipient the FEC has added up, not just the 100 biggest the page uses.
+// Asked for only when someone downloads the spreadsheet: one FEC lookup per 100 recipients (about 40 for the DNC), one at a time.
+let fullExport = null;
+const FULL_PAGES = 60;   // at most 6,000 recipients per list
+async function fullRecipients(fx, progress) {
+  const pagesOf = async (path, first) => {
+    const out = [...first.results];
+    const pages = Math.min(first.pages, FULL_PAGES);
+    for (let pg = 2; pg <= pages; pg++) {
+      progress(pg, pages);
+      const d = await fec(path, { committee_id: fx.id, cycle: fx.cycle, per_page: 100, sort: "-total", page: pg });
+      out.push(...(d.results || []));
+    }
+    return out;
+  };
+  const [r1, c1] = await Promise.all([
+    fec("/schedules/schedule_b/by_recipient/", { committee_id: fx.id, cycle: fx.cycle, per_page: 100, sort: "-total" }),   // same as the page's own lookup, so it comes from the saved copy
+    fec("/schedules/schedule_b/by_recipient_id/", { committee_id: fx.id, cycle: fx.cycle, per_page: 100, sort: "-total" }),
+  ]);
+  const recips = await pagesOf("/schedules/schedule_b/by_recipient/", { results: r1.results || [], pages: r1.pagination?.pages || 1 });
+  const cmtes = await pagesOf("/schedules/schedule_b/by_recipient_id/", { results: c1.results || [], pages: c1.pagination?.pages || 1 });
+  const f = completeSplit({ purposes: fx.agg.purposes, recips, recipCount: r1.pagination?.count || recips.length, cmtes }, fx.loaded, fx.kindOf, fx.payer);
+  const vendors = mergeNamed(f.vendor, fx.rawVendor), gifts = mergeNamed(f.gift, fx.rawGift);
+  const vt = $("results").querySelector("table[data-vendors]"), gt = $("results").querySelector("table[data-gifts]");
+  const swap = (old, html) => { if (!old) return; const tmp = document.createElement("div"); tmp.innerHTML = html; old.previousElementSibling?.matches("h3.csv-only") && old.previousElementSibling.remove(); old.replaceWith(...tmp.children); };
+  swap(vt, allVendorsCsv(vendors, v => v.key, f.restVendor, f.restCount, f.restVendor <= 0));
+  swap(gt, allGiftsCsv(gifts, f.restGift));
+  fx.done = true;
+}
 
 // ---------- Short definitions ----------
 // Terms reporters may not know get a dotted underline (and an "i" in headers and labels); hovering, tapping or tabbing
