@@ -343,6 +343,8 @@ if (SIGN_IN) {
   #printSheet .ps-detail td > br + small.msg { display: inline !important; }
   #printSheet .ps-detail td > br:has(+ small.msg) { display: inline !important; }
   #printSheet .ps-more { font-size: 8.5pt; margin: 1px 0 0; }
+  #printSheet tr.ps-rest td { font-style: italic; color: #555; }
+  #printSheet tr.ps-total td { border-top: 1.5px solid #333; font-weight: 700; }
   #printSheet .ps-foot { font-size: 8.5pt; margin-top: 10px; border-top: 1px solid #ccc; padding-top: 4px; }
   #printSheet .ps-detail { break-before: page; }
   #printSheet .ps-detail h3 { margin-top: 14px; }
@@ -2378,9 +2380,39 @@ function summarySections(root) {
       out.splice(j, 1);
     }
   }
+  // Lists whose spreadsheet copy holds every recipient (or the biggest plus a line adding up the rest): their grand total and count,
+  // so the printout can add up everything it leaves out in one line
+  for (const s of out) {
+    const csv = /^(Vendors and people paid|The campaign's own spending)/.test(s.heading) ? root.querySelector("table[data-vendors]")
+      : /^Money sent to other groups/.test(s.heading) ? root.querySelector("table[data-gifts]") : null;
+    if (!csv) continue;
+    const rows = [...csv.rows].filter(tr => !tr.querySelector("th"));
+    const restRow = rows.find(tr => !tr.cells[0].textContent.trim());
+    const restN = restRow ? +(restRow.cells[1].textContent.match(/^([\d,]+) more/)?.[1] || "0").replace(/,/g, "") : 0;
+    s.grand = rows.reduce((a, tr) => a + moneyNum(tr.cells[tr.cells.length - 1].textContent), 0);
+    s.count = rows.length - (restRow ? 1 : 0) + restN;
+    s.countKnown = !restRow || restN > 0;
+    s.noun = /^Money sent/.test(s.heading) ? "groups" : "vendors and people";
+    // Rows are rounded to whole dollars, so use the page's own total when it's within rounding of the rows' sum
+    const tile = [...root.querySelectorAll(".totals > .total")].find(x => (s.noun === "groups" ? /^Sent to other groups/ : /^(Paid to vendors and people|Spent by the campaign)/).test(x.textContent.trim()));
+    const tv = tile ? moneyNum(tile.querySelector(".num")?.textContent) : 0;
+    if (tv && Math.abs(tv - s.grand) < Math.max(100, rows.length)) s.grand = tv;
+  }
   return out;
 }
+const moneyNum = s => Number(String(s).replace(/[^0-9.-]/g, "")) || 0;
+// Money lists get two more rows when only some are printed: everyone left out, added up in one line, and the total of the list
+const SUM_COL = /^(Total|Amount|Paid that year|Received)$/i;
 function sheetTable(sec, n, short) {
+  const head0 = [...(sec.table.rows[0]?.cells || [])];
+  const ai = head0.map(c => c.textContent.trim()).findLastIndex(x => SUM_COL.test(x));
+  const amt = tr => ai >= 0 && tr.cells[ai] ? moneyNum(tr.cells[ai].textContent) : 0;
+  const shownSum = sec.rows.slice(0, n).reduce((a, tr) => a + amt(tr), 0);
+  let restAmt = 0, restN = 0, restKnown = true, unseen = sec.all - n;
+  if (ai >= 0 && !/largest/i.test(sec.heading)) {
+    if (sec.grand != null) { restAmt = sec.grand - shownSum; restN = sec.count - n; restKnown = sec.countKnown; unseen = 0; }
+    else { restAmt = sec.rows.slice(n).reduce((a, tr) => a + amt(tr), 0); restN = sec.rows.length - n; unseen = sec.all - sec.rows.length; }
+  }
   const t = sec.table.cloneNode(true);
   const keep = new Set(sec.rows.slice(0, n).map(r => r.rowIndex));
   [...t.rows].reverse().forEach(tr => {
@@ -2404,7 +2436,16 @@ function sheetTable(sec, n, short) {
     });
   }
   if ((t.rows[0]?.cells.length || 0) > 7) t.classList.add("ps-wide");   // e.g. a nonprofit's "Recent years"
-  const more = sec.all > n ? `<p class="note ps-more">+ ${(sec.all - n).toLocaleString()} more on the full page.</p>` : "";
+  if (restN > 0 && restAmt >= 0.5 && unseen <= 0) {   // (when the page itself holds only part of the list, the note below says so instead)
+    const head = [...t.rows[0].cells].map(c => c.textContent.trim());
+    const col = head.findLastIndex(x => SUM_COL.test(x));
+    const lab = Math.max(0, head.findIndex(x => x && !/^(#|Rank|Year|Date|Cycle)$/i.test(x)));
+    const line = (label, value, cls) => `<tr class="${cls}">${head.map((_, i) => `<td${i === col ? ' class="amt"' : ""}>${i === lab ? label : i === col ? money(value) : ""}</td>`).join("")}</tr>`;
+    const what = sec.noun || "more";
+    const label = restKnown ? `${restN.toLocaleString()} more ${sec.noun ? what : ""} not listed`.replace(/\s+/g, " ") : `All other ${sec.noun || "rows"}, not listed`;
+    t.insertAdjacentHTML("beforeend", line(esc(label), restAmt, "ps-rest") + line("<b>Total</b>", shownSum + restAmt, "ps-total"));
+  }
+  const more = unseen > 0 ? `<p class="note ps-more">+ ${unseen.toLocaleString()} more on the full page.</p>` : "";
   return `<h3>${esc(sec.heading || "Main list")}</h3>${sec.msg ? `<p class="msg ps-sec-msg">${esc(sec.msg)}</p>` : ""}${t.outerHTML}${more}`;
 }
 function buildPrintSheet() {
