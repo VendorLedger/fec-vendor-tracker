@@ -322,6 +322,41 @@ if (SIGN_IN) {
   #defpop { position: fixed; z-index: 50; max-width: 300px; padding: 8px 10px; border-radius: 6px; background: #1f2a3a; color: #fff;
     font-size: 13px; line-height: 1.4; font-weight: 400; text-align: left; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
   #defpop b { display: block; margin-bottom: 2px; }
+  /* "Print summary": a one-page fact sheet (#printSheet), optionally followed by more detail */
+  #printSheet { display: none; }
+  #printSheet.ps-measure { display: block; position: absolute; left: -10000px; top: 0; width: 7.3in; font-size: 10.5pt; background: #fff; }
+  #printSheet h2 { font-size: 16pt; margin: 0 0 2px; }
+  #printSheet h3 { font-size: 11.5pt; margin: 10px 0 3px; }
+  #printSheet .ps-line { margin: 0 0 4px; font-size: 9.5pt; }
+  #printSheet .ps-sec-msg { margin: 0 0 3px; font-size: 9pt; }
+  #printSheet table { font-size: 9pt; width: 100%; }
+  #printSheet table.ps-wide { font-size: 7.5pt; }
+  #printSheet td, #printSheet th { padding-top: 1px; padding-bottom: 1px; line-height: 1.25; }
+  #printSheet .race, #printSheet .totals { margin: 6px 0; }
+  #printSheet .totals { display: grid !important; grid-template-columns: repeat(var(--ps-cols, 4), 1fr) !important; gap: 6px 8px; }
+  #printSheet .totals .total { min-width: 0; padding: 6px 10px; }
+  #printSheet .total .num, #printSheet .racetop .num { font-size: 15pt; }
+  #printSheet .racetop { padding: 6px 10px; }
+  #printSheet .total { font-size: 9pt; }
+  #printSheet .total .what, #printSheet .bykind, #printSheet .no-print, #printSheet .csv-only,
+  #printSheet td > br:has(+ small.msg), #printSheet td > br + small.msg { display: none !important; }
+  #printSheet .ps-detail td > br + small.msg { display: inline !important; }
+  #printSheet .ps-detail td > br:has(+ small.msg) { display: inline !important; }
+  #printSheet .ps-more { font-size: 8.5pt; margin: 1px 0 0; }
+  #printSheet .ps-foot { font-size: 8.5pt; margin-top: 10px; border-top: 1px solid #ccc; padding-top: 4px; }
+  #printSheet .ps-detail { break-before: page; }
+  #printSheet .ps-detail h3 { margin-top: 14px; }
+  #printSheet tr { break-inside: avoid; }
+  #printChoice { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 1000; }
+  #printChoice > div { background: var(--card, #fff); border-radius: 12px; padding: 20px 22px; max-width: 400px; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+  #printChoice h3 { margin: 0 0 6px; }
+  #printChoice .pc-btns { display: grid; gap: 8px; margin-top: 12px; }
+  #printChoice .pc-btns button { text-align: left; }
+  @media print {
+    body.print-sheet > *:not(#printSheet) { display: none !important; }
+    body.print-sheet #printSheet { display: block !important; position: static; width: auto; }
+    body.print-sheet:not(.ps-with-detail) #printSheet .ps-detail { display: none !important; }
+  }
   @media print { .term { border-bottom: 0; } .term.mark::after, #defpop { display: none !important; } }
 </style>
 </head>
@@ -2288,7 +2323,7 @@ document.addEventListener("click", e => {
 // A Print button for the top of any results page, plus a line that only appears on paper.
 // How many pages deep the person has gone in this app (0 = the page they opened), for the "← Back" button
 const pageNo = () => Number(history.state?.n) || 0;
-const printBar = () => `${pageNo() > 0 ? `<button type="button" class="link backbtn no-print" data-back title="Go back to the page you were on before">← Back</button>` : ""}<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-cite title="Copy a ready-made citation for this page: title, cycle, data source, date and link">📝 Cite this</button><button class="secondary" data-xlsx title="Download this page as a spreadsheet: a summary sheet, then one sheet per table, formatted and ready to sort and filter. Opens in Excel, Google Sheets (drag it into Google Drive, or File → Import) and Numbers.">⬇ Spreadsheet</button><button class="secondary" data-print-summary title="Print or save a one-page summary: totals and the top 10 of each main list. To print the whole page, use your browser's Print (⌘P or Ctrl+P).">🖨 Print summary</button></div>`;
+const printBar = () => `${pageNo() > 0 ? `<button type="button" class="link backbtn no-print" data-back title="Go back to the page you were on before">← Back</button>` : ""}<div class="toolbar"><button class="secondary" data-copylink title="Copy a link that opens this same search">🔗 Copy link</button><button class="secondary" data-cite title="Copy a ready-made citation for this page: title, cycle, data source, date and link">📝 Cite this</button><button class="secondary" data-xlsx title="Download this page as a spreadsheet: a summary sheet, then one sheet per table, formatted and ready to sort and filter. Opens in Excel, Google Sheets (drag it into Google Drive, or File → Import) and Numbers.">⬇ Spreadsheet</button><button class="secondary" data-print-summary title="Print or save a one-page fact sheet (totals and the top of each main list), with an option to add the top 25 of each list. To print the whole page, use your browser's Print (⌘P or Ctrl+P).">🖨 Print summary</button></div>`;
 // The line printed under the title: when it was printed and where the numbers come from (FEC only unless a list of sources is given)
 const SOURCE_TEXT = {
   fec: "Federal Election Commission campaign finance reports (api.open.fec.gov)",
@@ -2302,60 +2337,144 @@ const printStamp = (srcs = ["fec"]) => `<p class="print-only note">Printed ${new
 const limitRows = (rowsHtml, limit) => rowsHtml.map((r, i) => i < limit ? r : r.replace(/^<tr/, '<tr class="more"')).join("");
 const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary showall" data-showall>Show all ${n.toLocaleString()} ${what}</button>` : "";
 // The sections a one-page summary keeps (by heading), and how many rows of each list
-const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most|Who paid for it the most|Top spenders in )/;
-const SUMMARY_ROWS = [10, 5];   // the page's first list keeps 10 rows, later lists 5
-const SUMMARY_ROWS_FOR = [[/^Who paid them/, 50], [/^Vendors and people paid/, 10], [/^Recent years/, 4],
-  [/^The campaign's own spending/, 20], [/^Groups that spent money for or against/, 20]];   // candidate page: top 20 of each   // lists that keep more rows than that
-function printSummary() {
-  const root = $("results"), added = [], unhid = [];
-  let keep = true;   // a table before any heading (like the 2028 list) is the page's main table
-  let kept = 0, heading = "";
+const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most|Who paid for it the most|Top spenders in |Top paid contractors|Money given to other nonprofits|Money received from other nonprofits)/;
+// "Print summary": page 1 is a fact sheet with the same layout for every page (title, totals, the top rows of up to four main
+// lists, the largest payments), shrunk if needed to fit one page. "Summary + detail" adds the top 25 of every main list after it.
+const SHEET_ROWS = [[20], [12, 8], [10, 5, 5], [8, 5, 4, 4]];   // rows per list on the fact sheet, by how many lists there are
+const DETAIL_ROWS = 25;
+const SHEET_MAX = [[/^Recent years/, 4]];   // lists that never need more rows than this on the fact sheet
+function summarySections(root) {
+  const out = [];
+  let cur = { heading: "", keep: true, msg: "" };   // a table before any heading (like the 2028 list) is the page's main table
   for (const el of root.querySelectorAll("h3, h4, table")) {
-    if (el.closest("tr.d28row, .csv-only")) continue;   // opened detail panels, CSV-only lists
+    if (el.closest("tr.d28row, .csv-only, details, .no-print")) continue;
     if (el.tagName !== "TABLE") {
-      heading = el.textContent.trim(); keep = SUMMARY_KEEP.test(heading);
-      if (keep) el.classList.add("sum-keep");
-      // Everything else in a left-out section (e.g. its "None reported" line), but never totals or a part with its own headings
-      else for (let x = el.nextElementSibling; x && !/^H[34]$/.test(x.tagName); x = x.nextElementSibling) {
-        if (!x.classList.contains("totals") && !x.classList.contains("race") && !x.querySelector("h3, h4, .totals, .race")) x.classList.add("sum-cut");
-      }
+      const heading = el.textContent.trim();
+      cur = { heading, keep: SUMMARY_KEEP.test(heading), msg: "" };
+      for (let x = el.nextElementSibling; x && !/^H[34]$/.test(x.tagName); x = x.nextElementSibling)
+        if (x.matches("p.msg") && x.textContent.trim().length < 220 && !/^(Scroll|Click|Tap)\b/.test(x.textContent.trim())) { cur.msg = x.textContent.trim(); break; }
       continue;
     }
-    if (!keep) continue;
-    el.classList.add("sum-keep");
-    const purposePage = /^(Purpose:|Top vendors|Top by state:)/.test(root.querySelector(".card h2")?.textContent || "");   // Purpose and Top vendors pages: top 20 vendors
-    const max = (purposePage && /^(Top vendors$|Who paid for it the most$|Top spenders in )/.test(heading) ? 20 : null)
-      ?? SUMMARY_ROWS_FOR.find(([re]) => re.test(heading))?.[1] ?? SUMMARY_ROWS[Math.min(kept, SUMMARY_ROWS.length - 1)];
-    kept++;
-    const rows = [...el.rows].filter(tr => !tr.querySelector("th") && !tr.classList.contains("d28row") && !tr.classList.contains("d28more"));
-    rows.slice(max).forEach(tr => tr.classList.add("sum-cut"));
-    rows.slice(0, max).filter(tr => tr.hidden && tr.classList.contains("gprow")).forEach(tr => { tr.hidden = false; unhid.push(tr); });   // e.g. only the top 15 payers are on screen
-    const all = +el.dataset.total || rows.length;
-    // A person's extra committee lines go with their first line
-    let cut = false;
-    for (const tr of el.rows) { if (tr.classList.contains("d28more")) { if (cut) tr.classList.add("sum-cut"); } else if (!tr.classList.contains("d28row")) cut = tr.classList.contains("sum-cut"); }
-    if (all > max) {
-      const more = document.createElement("p");
-      more.className = "note sum-note";
-      more.textContent = `+ ${(all - max).toLocaleString()} more not shown in this summary.`;
-      (el.closest(".scroll") || el).after(more); added.push(more);
+    if (!cur.keep || out.some(s => s.heading === cur.heading)) continue;
+    const rows = [...el.rows].filter(tr => !tr.querySelector("th") && !tr.matches(".d28row, .d28more"));
+    if (rows.length) out.push({ ...cur, table: el, rows, all: +el.dataset.total || rows.length });
+  }
+  // Two lists of the same names (e.g. "Top 5 vendors" and "Vendors and people paid"): keep the longer one, in the first one's place
+  const names = s => s.rows.slice(0, 5).map(tr => [...tr.cells].map(c => c.textContent.trim()).find(x => /[A-Za-z]{3}/.test(x) && !/\b(19|20)\d\d\b/.test(x)) || "");
+  for (let i = 0; i < out.length; i++) for (let j = out.length - 1; j > i; j--) {
+    const a = names(out[i]), b = new Set(names(out[j]));
+    if (a.length >= 3 && a.filter(x => b.has(x)).length >= Math.ceil(a.length * 0.6)) {
+      if (out[j].all > out[i].all) out[i] = out[j];
+      out.splice(j, 1);
     }
   }
-  const top = document.createElement("p");
-  top.className = "note sum-note";
-  top.textContent = `Summary. For every detail, open: ${location.href}`;
-  const h2 = root.querySelector("h2");
-  if (h2) { h2.after(top); added.push(top); }
-  document.body.classList.add("print-summary");
-  const undo = () => {
-    document.body.classList.remove("print-summary");
-    root.querySelectorAll(".sum-keep, .sum-cut").forEach(x => x.classList.remove("sum-keep", "sum-cut"));
-    added.forEach(x => x.remove());
-    unhid.forEach(tr => tr.hidden = true);
-    window.removeEventListener("afterprint", undo);
-  };
+  return out;
+}
+function sheetTable(sec, n, short) {
+  const t = sec.table.cloneNode(true);
+  const keep = new Set(sec.rows.slice(0, n).map(r => r.rowIndex));
+  [...t.rows].reverse().forEach(tr => {
+    if (!tr.querySelector("th") && !keep.has(tr.rowIndex)) tr.remove();
+    else { tr.hidden = false; tr.classList.remove("more"); }
+  });
+  t.querySelectorAll(".no-print").forEach(b => b.remove());   // "Show each payment" and other on-screen controls
+  t.querySelectorAll("button.link").forEach(b => b.replaceWith(document.createTextNode(b.textContent)));
+  t.querySelectorAll("button").forEach(b => b.remove());
+  if (short) {   // the fact sheet keeps each row to one line: first lines only, secondary columns dropped, long text cut short
+    t.querySelectorAll(".ph-hide").forEach(x => x.remove());   // the columns phones leave out, e.g. "Kind" and "Payments"
+    t.querySelectorAll("td br").forEach(br => { while (br.nextSibling) br.nextSibling.remove(); br.remove(); });
+    t.querySelectorAll("td").forEach(td => {
+      const s = td.textContent.trim();
+      if (/^year ending /.test(s) && td.children.length === 1) td.firstElementChild.textContent = s.replace(/^year ending /, "");
+      const walk = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+      for (let n; (n = walk.nextNode());) {
+        const max = n.parentElement.closest("small") ? 30 : 40;
+        if (n.textContent.trim().length > max + 2) n.textContent = n.textContent.trim().slice(0, max).trimEnd() + "…";
+      }
+    });
+  }
+  if ((t.rows[0]?.cells.length || 0) > 7) t.classList.add("ps-wide");   // e.g. a nonprofit's "Recent years"
+  const more = sec.all > n ? `<p class="note ps-more">+ ${(sec.all - n).toLocaleString()} more on the full page.</p>` : "";
+  return `<h3>${esc(sec.heading || "Main list")}</h3>${sec.msg ? `<p class="msg ps-sec-msg">${esc(sec.msg)}</p>` : ""}${t.outerHTML}${more}`;
+}
+function buildPrintSheet() {
+  const root = $("results");
+  const card = root.querySelector(".card") || root;
+  const h2 = card.querySelector("h2");
+  const line = [...card.querySelectorAll(":scope > p.msg")].find(p => !p.closest(".race"));
+  const tiles = card.querySelector(".race") || card.querySelector(".totals");
+  const source = card.querySelector("p.print-only");
+  const secs = summarySections(root);
+  const main = secs.slice(0, 4);
+  const counts = SHEET_ROWS[Math.max(0, main.length - 1)];
+  const cap = s => SHEET_MAX.find(([re]) => re.test(s.heading))?.[1] ?? 99;
+  const fact = main.map((s, i) => sheetTable(s, Math.min(counts[i], cap(s), s.rows.length), true)).join("");
+  const largest = [...root.querySelectorAll("h3.csv-only")].find(h => /largest payments/i.test(h.textContent));
+  let largestHtml = "";
+  if (largest) {
+    const tbl = largest.nextElementSibling?.querySelector("table");
+    if (tbl) {
+      const rows = [...tbl.rows].filter(tr => !tr.querySelector("th"));
+      largestHtml = sheetTable({ heading: "Largest single payments", msg: "", table: tbl, rows, all: rows.length }, 3, true);
+    }
+  }
+  const showsAll = secs.every(s => s.all <= (main.includes(s) ? Math.min(counts[main.indexOf(s)], cap(s)) : 0));
+  const detail = secs.map(s => sheetTable(s, Math.min(DETAIL_ROWS, s.rows.length))).join("");
+  let sheet = $("printSheet");
+  if (!sheet) { sheet = document.createElement("div"); sheet.id = "printSheet"; document.body.appendChild(sheet); }
+  const tilesClone = tiles ? tiles.cloneNode(true) : null;
+  tilesClone?.querySelectorAll(".no-print").forEach(b => b.remove());
+  tilesClone?.querySelectorAll(".totals").forEach(x => { const n = x.querySelectorAll(":scope > .total").length; x.style.setProperty("--ps-cols", n <= 4 ? n : Math.ceil(n / 2)); });
+  if (tilesClone?.matches(".totals")) { const n = tilesClone.querySelectorAll(":scope > .total").length; tilesClone.style.setProperty("--ps-cols", n <= 4 ? n : Math.ceil(n / 2)); }
+  tilesClone?.querySelectorAll("button.link").forEach(b => b.replaceWith(document.createTextNode(b.textContent)));
+  sheet.innerHTML = `<div class="ps-fact">
+      ${h2 ? `<h2>${esc(h2.textContent.trim())}</h2>` : ""}
+      ${line ? `<p class="msg ps-line">${esc(line.textContent.trim())}</p>` : ""}
+      ${tilesClone ? tilesClone.outerHTML : ""}
+      ${fact}${largestHtml}
+      <p class="note ps-foot">${source ? esc(source.textContent.trim()) + " · " : ""}Fact sheet. Full page: ${esc(location.href)}</p>
+    </div>
+    <div class="ps-detail"><h2>${esc(h2?.textContent.trim() || "")}: detail</h2>${detail}
+      <p class="note ps-foot">Top ${DETAIL_ROWS} of each list. Everything else, plus every payment: ${esc(location.href)} (or ⬇ Spreadsheet).</p></div>`;
+  // Measure at the printed width; shrink the fact sheet if it would run past one page.
+  sheet.classList.add("ps-measure");
+  const page = 9.5 * 96, f = sheet.querySelector(".ps-fact"), d = sheet.querySelector(".ps-detail");
+  const fh = f.getBoundingClientRect().height;
+  if (fh > page) f.style.zoom = Math.max(0.6, page / fh).toFixed(3);
+  const pages = 1 + Math.max(1, Math.ceil(d.getBoundingClientRect().height / page));
+  sheet.classList.remove("ps-measure");
+  return { pages, extra: !showsAll && secs.length > 0 };
+}
+function printSheet(withDetail) {
+  document.body.classList.add("print-sheet");
+  document.body.classList.toggle("ps-with-detail", !!withDetail);
+  const undo = () => { document.body.classList.remove("print-sheet", "ps-with-detail"); window.removeEventListener("afterprint", undo); };
   window.addEventListener("afterprint", undo);
   window.print();
+}
+function printSummary() {
+  const { pages, extra } = buildPrintSheet();
+  if (!extra) { printSheet(false); return; }   // the fact sheet already shows every row
+  $("printChoice")?.remove();
+  const box = document.createElement("div");
+  box.id = "printChoice"; box.className = "no-print";
+  box.innerHTML = `<div role="dialog" aria-modal="true" aria-labelledby="pcTitle"><h3 id="pcTitle">Print summary</h3>
+    <p class="msg">The fact sheet fits on one page. Detail adds the top ${DETAIL_ROWS} of each list.</p>
+    <div class="pc-btns"><button type="button" data-pc="1">🖨 1-page fact sheet</button>
+    <button type="button" class="secondary" data-pc="2">🖨 Fact sheet + detail (about ${pages} pages)</button>
+    <button type="button" class="link" data-pc="0">Cancel</button></div></div>`;
+  document.body.appendChild(box);
+  const close = () => { box.remove(); document.removeEventListener("keydown", esc_); };
+  const esc_ = e => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", esc_);
+  box.addEventListener("click", e => {
+    const b = e.target.closest("[data-pc]");
+    if (!b && e.target !== box) return;
+    const v = b ? b.dataset.pc : "0";
+    close();
+    if (v !== "0") setTimeout(() => printSheet(v === "2"), 50);
+  });
+  box.querySelector("[data-pc='1']").focus();
 }
 document.addEventListener("click", e => {
   if (e.target.closest("[data-print-summary]")) { printSummary(); return; }
