@@ -2490,13 +2490,15 @@ function emptySections(root) {
     if (h.closest("tr.d28row, .csv-only, details, .no-print")) continue;
     const heading = h.textContent.trim();
     if (!SUMMARY_KEEP.test(heading) || out.some(s => s.heading === heading)) continue;
-    let msg = "", table = false;
+    let msg = "", table = false, links = [];
     for (let x = h.nextElementSibling; x && !/^H[34]$/.test(x.tagName); x = x.nextElementSibling) {
       if (x.querySelector("h3, h4")) break;   // the next section, wrapped in its own box
       if (x.matches("table") || x.querySelector("table")) { table = true; break; }
       if (!msg && x.matches("p.msg, p.empty") && x.textContent.trim().length < 320) msg = x.textContent.replace(/\s+/g, " ").trim();
+      // PDF links that go with it: a nonprofit's returns available only as PDFs
+      else if (msg && x.matches("p.note")) links.push(...[...x.querySelectorAll("a[href*='.pdf'], a[href*='download-filing']")].map(a => ({ text: a.textContent.trim(), href: a.href })));
     }
-    if (!table && msg && !/^Loading\b/.test(msg)) out.push({ heading, msg });
+    if (!table && msg && !/^Loading\b/.test(msg)) out.push({ heading, msg: msg.replace(/ \(see the links on the page\)/, ""), links });
   }
   return out;
 }
@@ -2624,7 +2626,7 @@ function buildPrintSheet() {
   }
   const srcBoxHtml = sourceBox(root, source?.textContent || "");
   const none = emptySections(root);
-  const noneHtml = none.length ? `<h3>Checked, nothing found</h3>${none.map(s => `<p class="msg ps-sec-msg"><b>${esc(s.heading)}:</b> ${esc(s.msg)}</p>`).join("")}` : "";
+  const noneHtml = none.length ? `<h3>Checked, nothing found</h3>${none.map(s => `<p class="msg ps-sec-msg"><b>${esc(s.heading)}:</b> ${esc(s.msg)}${s.links.length ? ` ${s.links.map(l => `<a href="${esc(l.href)}">${esc(l.text)}</a>`).join(" · ")}` : ""}</p>`).join("")}` : "";
   const printed = (source?.textContent.trim().match(/^Printed [^·]+/) || [`Printed ${new Date().toLocaleString()} `])[0].trim();
   const detail = secs.map(s => sheetTable(s, Math.min(DETAIL_ROWS, s.rows.length))).join("");
   let sheet = $("printSheet");
@@ -4831,6 +4833,7 @@ async function resultsXlsx() {
     for (const e of page.empty) {
       S.push([{ v: e.heading, s: 15 }, { v: e.msg, s: 2 }, { v: "", s: 2 }, { v: "", s: 2 }]);
       merges.push(`B${S.length}:${col(W - 1)}${S.length}`); heights[S.length - 1] = Math.max(22, 15 * Math.ceil(e.msg.length / 90));
+      for (const l of e.links || []) { S.push([{ v: "", s: 15 }, { v: `${l.text} return (PDF)`, s: 9, link: l.href }]); merges.push(`B${S.length}:${col(W - 1)}${S.length}`); }
     }
   }
   sheets.push({ name: "Summary", ...sheet(S, [52, 18, 16, 66], { merges, heights }) });
