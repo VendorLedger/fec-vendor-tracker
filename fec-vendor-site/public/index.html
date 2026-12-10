@@ -1328,6 +1328,7 @@ async function showNonprofit(ein, name) {
     }
     if ((d.pdfOnly || []).length) html += `<p class="note">Returns without figures above, as PDFs: ${d.pdfOnly.slice(0, 12).map(f => f.pdf_url ? `<a href="${esc(f.pdf_url)}" target="_blank" rel="noopener">${esc(fy(f.tax_prd))}${f.formtype_str ? ` (${esc(f.formtype_str)})` : ""}</a>` : "").filter(Boolean).join(" · ")}.</p>`;
     html += `<div id="npoGifts"><h3>Money given to PACs and campaigns</h3><p class="msg">Loading gifts reported to the FEC…</p></div>`;
+    html += `<div id="npoGrants"><h3>Money given to other nonprofits</h3><p class="msg">Loading grants from the group's 990s…</p></div>`;
     // A group that changed its name (e.g. Tides Advocacy, now Beyond Impact) is listed under the name on its returns
     const nk = s => String(s || "").toUpperCase().replace(/\b(INC|INCORPORATED|CORP|CORPORATION|THE)\b|[^A-Z0-9]/g, "");
     const filedAs = [...new Set(contractors.map(r => r.org).filter(n => n && nk(n) !== nk(o.name || name)))];
@@ -1341,6 +1342,7 @@ async function showNonprofit(ein, name) {
       Click <a href="${esc(ppLink)}" target="_blank" rel="noopener">ProPublica's page</a> for staff pay, full returns and more.</p></div>`;
     $("results").innerHTML = html;
     npoGifts(o.name || name, ppLink);
+    npoGrants(ein, o.name || name, ppLink);
   } catch (err) { showError($("results"), err); }
 }
 // Gifts the nonprofit made to FEC committees (super PACs, PACs, parties, campaigns), from the committees' own reports
@@ -1375,7 +1377,50 @@ async function npoGifts(name, ppLink) {
   }
 }
 const npoGiftNote = (ppLink, partial) => `<p class="note">${srcBadge("fec")} From the receiving committees' FEC reports, matched by the giver's name, for the last three election cycles${partial ? " (the 100 largest gifts in each)" : ""}.
-  This covers super PACs, PACs, parties and campaigns only. Grants to other nonprofits, often most of what a group like this gives away, are listed on Schedule I of its 990: open a return's PDF above, or <a href="${esc(ppLink)}" target="_blank" rel="noopener">ProPublica's page</a>.</p>`;
+  This covers super PACs, PACs, parties and campaigns only. Grants to other nonprofits, often most of what a group like this gives away, are listed below.</p>`;
+
+// ---------- Grants between nonprofits (990 Schedule I) ----------
+// tools/build_990_grants.py: grants over $5,000 given by advocacy groups, unions and trade groups, and grants over
+// $5,000 any nonprofit filing a full 990 gave to one. Split into 32 files by EIN; a page loads only its group's file.
+const grantsCache = {};
+function getGrants(ein) {
+  const n = String(Number(ein) % 32).padStart(2, "0");
+  if (!grantsCache[n]) { grantsCache[n] = loadGz(`irs-data/grants990_${n}.json.gz`); grantsCache[n].catch(() => delete grantsCache[n]); }
+  return grantsCache[n];
+}
+async function npoGrants(ein, name, ppLink) {
+  const el = () => $("npoGrants");
+  ein = String(ein).replace(/\D/g, "").padStart(9, "0");
+  try {
+    const d = await getGrants(ein);
+    if (!el()) return;
+    if (!d) { el().innerHTML = `<h3>Money given to other nonprofits</h3><p class="msg">The grants data isn't available right now.</p>`; return; }
+    const nm = e => (d.names[e] || [])[0] || e;
+    const byYear = rows => [...rows.reduce((m, r) => m.set(r[1].slice(0, 4), (m.get(r[1].slice(0, 4)) || 0) + r[6]), new Map())].sort((a, b) => b[0].localeCompare(a[0]));
+    const sortRows = rows => rows.sort((a, b) => b[1].localeCompare(a[1]) || b[6] - a[6]);
+    const given = sortRows(d.rows.filter(r => r[0] === ein)), got = sortRows(d.rows.filter(r => r[2] === ein));
+    const total = rows => rows.reduce((a, r) => a + r[6], 0);
+    const yearLine = rows => byYear(rows).map(([y, v]) => `${money(v)} in the year ending ${y}`).join(" · ");
+    const table = (rows, who, whoLabel) => `<div class="limited"><div class="scroll"><table><tr><th>Year</th><th>${whoLabel}</th><th>Purpose</th><th class="amt">Amount</th></tr>
+      ${limitRows(rows.map(r => `<tr><td><small class="msg">${esc(yearEnding(r[1]))}</small></td><td>${who(r)}</td><td><small class="msg">${esc(r[7] || "")}</small></td><td class="amt">${money(r[6])}</td></tr>`), 10)}
+      </table></div>${showAllBtn(rows.length, 10, "grants")}</div>`;
+    const to = r => (r[2] ? payerLink("npo:" + r[2], r[3] || nm(r[2]), true) : esc(r[3])) + (r[4] ? `<br><small class="msg">${esc(r[4])}, ${esc(r[5] || "")}</small>` : "");
+    const from = r => payerLink("npo:" + r[0], nm(r[0]), true);
+    const tracked = ["4", "5", "6"].includes(String((d.names[ein] || [])[1] || ""));
+    el().innerHTML = `<h3>Money given to other nonprofits</h3>
+      ${given.length ? `<p class="msg">${money(total(given))} in ${given.length.toLocaleString()} grants over $5,000: ${yearLine(given)}.</p>${table(given, to, "Given to")}`
+        : `<p class="msg">${tracked || !got.length ? "No grants over $5,000 to other organizations found on its 990s published 2024–2026." : "Grants this group gave aren't in the site's data (it covers grants given by advocacy groups, unions and trade groups)."}</p>`}
+      <h3>Money received from other nonprofits</h3>
+      ${got.length ? `<p class="msg">${money(total(got))} in ${got.length.toLocaleString()} grants over $5,000 listed by the givers: ${yearLine(got)}.</p>${table(got, from, "Given by")}`
+        : `<p class="msg">No grants over $5,000 to this group found on other nonprofits' 990s published 2024–2026.</p>`}
+      <p class="note">${srcBadge("npo")} From Schedule I of the 990s the IRS published in ${esc((d.built_from.match(/published ([^,]+)/) || [])[1] || "2024–2026")}, which lists each grant over $5,000 to another organization, by the giver's fiscal year.
+      The site keeps grants given by advocacy groups, unions and trade groups (501(c)(4), (5) and (6)), and grants any nonprofit filing a full 990 gave to one of them.
+      Private foundations (Form 990-PF) and small nonprofits (990-EZ) don't file Schedule I, so their grants aren't here. Grants are matched by EIN, so a group that changed its name is still matched.
+      Check the full returns on <a href="${esc(ppLink)}" target="_blank" rel="noopener">ProPublica's page</a>.</p>`;
+  } catch (err) {
+    if (el()) el().innerHTML = `<h3>Money given to other nonprofits</h3><p class="err">${esc(err.message)}</p>`;
+  }
+}
 
 // ---------- Candidate ----------
 async function showCandidate(id, name) {
