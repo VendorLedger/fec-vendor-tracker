@@ -1635,6 +1635,8 @@ async function campaignSpending(id, cycle) {
       : sumBy(pays, r => vendorKey(r.recipient_name), r => r.disbursement_amount);
     const paid = complete ? vendors.reduce((a, v) => a + v.total, 0) + restVendor : pays.reduce((a, r) => a + (r.disbursement_amount || 0), 0);
     setRaceTiles(paid, !complete);
+    fullExport = complete && restCount > 0 ? { ids: used.map(c => c.committee_id), cycle, aggs, loaded: loads.map(l => l.rows), kindOf,
+      payers: used.map(c => c.name), rawVendor: sumBy(rawPays, r => r.recipient_name, r => r.disbursement_amount), rawGift: [], done: false } : null;
     el.innerHTML = `<span hidden data-fec-ids="${esc(used.map(c => c.committee_id).join(" "))}" data-fec-cycle="${cycle}"></span><h3>The campaign's own spending</h3>
       <p class="msg">${cms.slice(0, 3).map(c => groupLink(c.committee_id, c.name)).join(", ")}${cms.length > 3 ? ` and ${cms.length - 3} more` : ""}
         paid <b>${money(paid)}</b> to ${complete ? "vendors and people" : `${vendors.length.toLocaleString()} vendors and people`} in ${cycle - 1}–${cycle}.</p>
@@ -1903,7 +1905,7 @@ async function showGroup(id, name) {
       </table></div>`;
     $("results").innerHTML = html + `<span hidden data-fec-ids="${esc(id)}" data-fec-cycle="${cycle}"></span></div>`;
     // The FEC's totals name only the 100 biggest recipients; the spreadsheet asks for the rest when it's made (see fullRecipients)
-    fullExport = full && full.restCount > 0 ? { id, cycle, agg, loaded: other.rows, kindOf, payer: cmteInfo?.name || name,
+    fullExport = full && full.restCount > 0 ? { ids: [id], cycle, aggs: [agg], loaded: [other.rows], kindOf, payers: [cmteInfo?.name || name],
       rawVendor: byName(rawOf("vendor")), rawGift: byName(rawOf("gift")), done: false } : null;
     appendOrgReports(cycle, r => r.committee_id === id, r => r.committee_id === id);
   } catch (err) { showError($("results"), err); }
@@ -4715,7 +4717,7 @@ async function zipFiles(files) {
 document.addEventListener("click", async e => {
   const b = e.target.closest("button[data-csv], button[data-xlsx]");
   if (!b) return;
-  if (fullExport && !fullExport.done && String(fullExport.cycle) === $("cycle").value && $("results").querySelector(`[data-fec-ids="${fullExport.id}"]`)) {
+  if (fullExport && !fullExport.done && String(fullExport.cycle) === $("cycle").value && $("results").querySelector(`[data-fec-ids="${fullExport.ids.join(" ")}"]`)) {
     const label0 = b.textContent;
     b.disabled = true;
     try { await fullRecipients(fullExport, (n, of) => { b.textContent = `Loading every recipient… ${n} of ${of}`; }); }
@@ -4741,31 +4743,37 @@ document.addEventListener("click", async e => {
 
 // The spreadsheet's full lists for a group: every recipient the FEC has added up, not just the 100 biggest the page uses.
 // Asked for only when someone downloads the spreadsheet: one FEC lookup per 100 recipients (about 40 for the DNC), one at a time.
+// Group pages: one committee, vendors and groups sent money. Candidate pages: up to 3 campaign committees, vendors only.
 let fullExport = null;
 const FULL_PAGES = 60;   // at most 6,000 recipients per list
 async function fullRecipients(fx, progress) {
-  const pagesOf = async (path, first) => {
-    const out = [...first.results];
-    const pages = Math.min(first.pages, FULL_PAGES);
-    for (let pg = 2; pg <= pages; pg++) {
-      progress(pg, pages);
-      const d = await fec(path, { committee_id: fx.id, cycle: fx.cycle, per_page: 100, sort: "-total", page: pg });
-      out.push(...(d.results || []));
-    }
+  const q = (path, id, page) => fec(path, { committee_id: id, cycle: fx.cycle, per_page: 100, sort: "-total", ...(page > 1 ? { page } : {}) });
+  // First pages: the same lookups the page already made, so they come from the saved copies
+  const firsts = await Promise.all(fx.ids.map(id => Promise.all([q("/schedules/schedule_b/by_recipient/", id, 1), q("/schedules/schedule_b/by_recipient_id/", id, 1)])));
+  const pagesOf = d => Math.min(d.pagination?.pages || 1, FULL_PAGES);
+  const of = firsts.reduce((a, [r, c]) => a + pagesOf(r) + pagesOf(c) - 2, 0);
+  let n = 0;
+  const all = async (path, id, first) => {
+    const out = [...(first.results || [])];
+    for (let pg = 2; pg <= pagesOf(first); pg++) { progress(++n, of); out.push(...((await q(path, id, pg)).results || [])); }
     return out;
   };
-  const [r1, c1] = await Promise.all([
-    fec("/schedules/schedule_b/by_recipient/", { committee_id: fx.id, cycle: fx.cycle, per_page: 100, sort: "-total" }),   // same as the page's own lookup, so it comes from the saved copy
-    fec("/schedules/schedule_b/by_recipient_id/", { committee_id: fx.id, cycle: fx.cycle, per_page: 100, sort: "-total" }),
-  ]);
-  const recips = await pagesOf("/schedules/schedule_b/by_recipient/", { results: r1.results || [], pages: r1.pagination?.pages || 1 });
-  const cmtes = await pagesOf("/schedules/schedule_b/by_recipient_id/", { results: c1.results || [], pages: c1.pagination?.pages || 1 });
-  const f = completeSplit({ purposes: fx.agg.purposes, recips, recipCount: r1.pagination?.count || recips.length, cmtes }, fx.loaded, fx.kindOf, fx.payer);
-  const vendors = mergeNamed(f.vendor, fx.rawVendor), gifts = mergeNamed(f.gift, fx.rawGift);
+  const vendorLists = [], giftLists = [];
+  let restVendor = 0, restGift = 0, restCount = 0;
+  for (let i = 0; i < fx.ids.length; i++) {
+    if (!fx.aggs[i]) continue;
+    const [r1, c1] = firsts[i];
+    const recips = await all("/schedules/schedule_b/by_recipient/", fx.ids[i], r1);
+    const cmtes = await all("/schedules/schedule_b/by_recipient_id/", fx.ids[i], c1);
+    const f = completeSplit({ purposes: fx.aggs[i].purposes, recips, recipCount: r1.pagination?.count || recips.length, cmtes }, fx.loaded[i], fx.kindOf, fx.payers[i]);
+    vendorLists.push(f.vendor); giftLists.push(f.gift);
+    restVendor += f.restVendor; restGift += f.restGift; restCount += f.restCount;
+  }
+  const vendors = mergeNamed(...vendorLists, fx.rawVendor), gifts = mergeNamed(...giftLists, fx.rawGift);
   const vt = $("results").querySelector("table[data-vendors]"), gt = $("results").querySelector("table[data-gifts]");
   const swap = (old, html) => { if (!old) return; const tmp = document.createElement("div"); tmp.innerHTML = html; old.previousElementSibling?.matches("h3.csv-only") && old.previousElementSibling.remove(); old.replaceWith(...tmp.children); };
-  swap(vt, allVendorsCsv(vendors, v => v.key, f.restVendor, f.restCount, f.restVendor <= 0));
-  swap(gt, allGiftsCsv(gifts, f.restGift));
+  swap(vt, allVendorsCsv(vendors, v => v.key, restVendor, restCount, restVendor <= 0));
+  swap(gt, allGiftsCsv(gifts, restGift));
   fx.done = true;
 }
 
