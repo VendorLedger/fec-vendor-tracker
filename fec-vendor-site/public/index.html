@@ -1842,23 +1842,44 @@ function completeSplit(agg, loadedRows, kindOf, payerName) {
   }
   const cmteId = new Map(agg.cmtes.map(c => [vendorKey(c.recipient_name), c.recipient_id]));
   const out = { vendor: [], gift: [], other: [] };
+  const kindFor = (k, name) => { const seen = seenBy.get(k);
+    return seen ? ["gift", "other"].reduce((b, c) => seen[c] > seen[b] ? c : b, "vendor")
+      : cmteId.has(k) ? "gift"
+      : isSelfPayment({ recipient_name: name, committee: { name: payerName } }) ? "other" : "vendor"; };
+  // The FEC sorts by total only, so when many totals tie (fifty $5,000 gifts) its pages can repeat some names and skip others: skip the repeats
+  const once = new Set();
   for (const a of agg.recips) {
     if (!a.total) continue;
+    const dk = `${a.recipient_name}|${a.total}|${a.count}`;
+    if (once.has(dk)) continue;
+    once.add(dk);
     const k = vendorKey(a.recipient_name), seen = seenBy.get(k);
-    const kind = seen ? ["gift", "other"].reduce((b, c) => seen[c] > seen[b] ? c : b, "vendor")
-      : cmteId.has(k) ? "gift"
-      : isSelfPayment({ recipient_name: a.recipient_name, committee: { name: payerName } }) ? "other" : "vendor";
-    out[kind].push({ key: a.recipient_name, total: a.total, count: a.count, sample: seen?.sample || { recipient_name: a.recipient_name, recipient_committee_id: cmteId.get(k) } });
+    out[kindFor(k, a.recipient_name)].push({ key: a.recipient_name, total: a.total, count: a.count, sample: seen?.sample || { recipient_name: a.recipient_name, recipient_committee_id: cmteId.get(k) } });
   }
   const sum = l => l.reduce((x, e) => x + e.total, 0);
   const cat = names => agg.purposes.filter(p => names.includes(p.purpose)).reduce((x, p) => x + (p.total || 0), 0);
   const grand = agg.purposes.reduce((x, p) => x + (p.total || 0), 0);
-  const rest = Math.max(0, grand - sum(out.vendor) - sum(out.gift) - sum(out.other));
+  let rest = Math.max(0, grand - sum(out.vendor) - sum(out.gift) - sum(out.other));
+  // Committees paid that the name list left out (it stops at the biggest 100, or skipped them as above): the FEC's totals by committee ID name them,
+  // so gifts to party committees and campaigns aren't lumped in with vendors. Only up to the amount not already listed, so nothing is counted twice.
+  // The same committee can be filed under two spellings ("FEDERAL: COLORADO DEMOCRATIC PARTY"), so match on its FEC ID and on the name without words like FEDERAL
+  const loose = n => vendorKey(n).replace(/\b(FEDERAL|FED|FUND|ACCOUNT|ACCT)\b/g, " ").replace(/[^A-Z0-9]+/g, " ").trim();
+  const listed = Object.values(out).flat();
+  const named = new Set(listed.map(e => loose(e.key))), ids = new Set(listed.map(e => e.sample?.recipient_committee_id).filter(Boolean));
+  for (const c of agg.cmtes) {
+    const k = vendorKey(c.recipient_name || ""), lk = loose(c.recipient_name || "") || c.recipient_id;
+    if (!c.total || c.total < 0 || named.has(lk) || ids.has(c.recipient_id) || c.total > rest + 0.5) continue;
+    ids.add(c.recipient_id); named.add(lk); rest = Math.max(0, rest - c.total);
+    const seen = seenBy.get(k), kind = kindFor(k, c.recipient_name);
+    const nm = c.recipient_name || c.recipient_id;   // a few have no name in the FEC's totals
+    out[kind].push({ key: nm, total: c.total, count: c.count, sample: seen?.sample || { recipient_name: nm, recipient_committee_id: c.recipient_id } });
+  }
+  for (const l of Object.values(out)) l.sort((a, b) => b.total - a.total);
   const clamp = (v, hi) => Math.max(0, Math.min(v, hi));
   const restGift = clamp(cat(["TRANSFERS", "CONTRIBUTIONS"]) - sum(out.gift), rest);
   const restOther = clamp(cat(["REFUNDS", "LOAN-REPAYMENTS", "LOAN REPAYMENTS"]) - sum(out.other), rest - restGift);
   const restVendor = rest - restGift - restOther;
-  return { ...out, restVendor, restGift, restCount: Math.max(0, agg.recipCount - agg.recips.length),
+  return { ...out, restVendor, restGift, restCount: Math.max(0, agg.recipCount - Object.values(out).reduce((n, l) => n + l.length, 0)),
     vendorTotal: sum(out.vendor) + restVendor, giftTotal: sum(out.gift) + restGift, otherTotal: sum(out.other) + restOther };
 }
 // Adds lists of { key, total, count, sample } together, joining the same name
@@ -5000,6 +5021,7 @@ document.addEventListener("click", async e => {
 // Group pages: one committee, vendors and groups sent money. Candidate pages: up to 3 campaign committees, vendors only.
 let fullExport = null;
 const FULL_PAGES = 60;   // at most 6,000 recipients per list
+const REFUND_LINES = ["F3X-28A", "F3X-28B", "F3X-28C", "F3-20A", "F3-20B", "F3-20C"];   // refunds to donors (PACs and parties; campaigns)
 async function fullRecipients(fx, progress) {
   const q = (path, id, page) => fec(path, { committee_id: id, cycle: fx.cycle, per_page: 100, sort: "-total", ...(page > 1 ? { page } : {}) });
   // First pages: the same lookups the page already made, so they come from the saved copies
@@ -5019,7 +5041,9 @@ async function fullRecipients(fx, progress) {
     const [r1, c1] = firsts[i];
     const recips = await all("/schedules/schedule_b/by_recipient/", fx.ids[i], r1);
     const cmtes = await all("/schedules/schedule_b/by_recipient_id/", fx.ids[i], c1);
-    const f = completeSplit({ purposes: fx.aggs[i].purposes, recips, recipCount: r1.pagination?.count || recips.length, cmtes }, fx.loaded[i], fx.kindOf, fx.payers[i]);
+    // Refunds to donors: the full name list doesn't say which names were refunds, so look them up (one or two lookups) to keep them out of the vendor list
+    const refunds = await fecAll("/schedules/schedule_b/", { committee_id: fx.ids[i], two_year_transaction_period: fx.cycle, line_number: REFUND_LINES }, 2).catch(() => ({ rows: [] }));
+    const f = completeSplit({ purposes: fx.aggs[i].purposes, recips, recipCount: r1.pagination?.count || recips.length, cmtes }, [...fx.loaded[i], ...refunds.rows], fx.kindOf, fx.payers[i]);
     vendorLists.push(f.vendor); giftLists.push(f.gift);
     restVendor += f.restVendor; restGift += f.restGift; restCount += f.restCount;
   }
