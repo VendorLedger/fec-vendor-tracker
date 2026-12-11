@@ -5063,6 +5063,30 @@ document.addEventListener("click", async e => {
 let fullExport = null;
 const FULL_PAGES = 60;   // at most 6,000 recipients per list
 const REFUND_LINES = ["F3X-28A", "F3X-28B", "F3X-28C", "F3-20A", "F3-20B", "F3-20C"];   // refunds to donors (PACs and parties; campaigns)
+// Sets new amounts on a group page's tiles, keeping the total: whatever changes is made up by "Loan repayments, refunds and other"
+function retile(newVals) {
+  const race = $("results").querySelector(".race");
+  if (!race) return;
+  const tiles = [...race.querySelectorAll(".totals > .total")].map(el => ({ el, label: el.firstElementChild.textContent.trim(), num: el.querySelector(".num") }));
+  const val = x => Number(x.num.textContent.replace(/[^0-9.-]/g, "")) || 0;
+  const old = Object.fromEntries(tiles.map(x => [x.label, val(x)]));
+  const all = tiles.reduce((a, x) => a + val(x), 0);
+  const restLabel = "Loan repayments, refunds and other";
+  const upd = { ...old };
+  for (const [k, v] of Object.entries(newVals)) if (k in upd) upd[k] = v;
+  const moved = Object.keys(newVals).filter(k => k in old).reduce((a, k) => a + upd[k] - old[k], 0);
+  if (Math.abs(moved) >= 1) { if (!(restLabel in upd) || upd[restLabel] - moved < -1) return; upd[restLabel] -= moved; }
+  if (Object.keys(upd).every(k => Math.abs(upd[k] - old[k]) < 1)) return;
+  const share = v => { const x = 100 * v / all; return x > 0 && x < 1 ? "under 1" : Math.round(x); };
+  for (const x of tiles) {
+    const v = Math.max(0, upd[x.label]);
+    x.num.textContent = money(v);
+    const s = x.el.querySelector(".share");
+    if (s) s.textContent = `${share(v)}% of the total`;
+    const bar = [...race.querySelectorAll(".racebar span")].find(sp => (sp.title || "").startsWith(x.label + ":"));
+    if (bar) { bar.style.width = `${(100 * v / all).toFixed(2)}%`; bar.title = `${x.label}: ${money(v)}`; }
+  }
+}
 async function fullRecipients(fx, progress) {
   const q = (path, id, page, sort = "-total") => fec(path, { committee_id: id, cycle: fx.cycle, per_page: 100, sort, ...(page > 1 ? { page } : {}) });
   // First pages: the same lookups the page already made, so they come from the saved copies
@@ -5102,6 +5126,12 @@ async function fullRecipients(fx, progress) {
   const swap = (old, html) => { if (!old) return; const tmp = document.createElement("div"); tmp.innerHTML = html; old.previousElementSibling?.matches("h3.csv-only") && old.previousElementSibling.remove(); old.replaceWith(...tmp.children); };
   swap(vt, allVendorsCsv(vendors, v => v.key, restVendor, restCount, restVendor <= 0));
   swap(gt, allGiftsCsv(gifts, restGift));
+  // The tiles were split using only the 100 biggest names; the full lists sort the rest more exactly, so move the tiles to match
+  // (the total stays the same), so the spreadsheet's summary agrees with its tabs
+  if (gt) {
+    const sumOf = l => l.reduce((a, e) => a + (e.total || 0), 0);
+    retile({ "Paid to vendors and people": sumOf(vendors) + restVendor, "Sent to other groups": sumOf(gifts) + restGift });
+  }
   fx.done = true;
 }
 
