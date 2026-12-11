@@ -712,7 +712,7 @@ let paysTopUp = null;
 const paysCsv = (rows, ids, cycle, kindOf, more = [], raw = null, partial = false, bulk = null) => { const top = byAmount(rows).slice(0, PAYS_MAX);
   paysTopUp = more.some(Boolean) && raw ? { raw, ids, cycle, kindOf, more: more.filter(Boolean) } : null;
   return `<h3 class="csv-only">${top.length.toLocaleString()} largest payments</h3>
-  <div class="csv-only" data-pays-list data-sample data-note="These are the largest payments this site loaded, of every kind (the Kind column says which), not every payment. Ads and outreach about candidates are reported separately and are in their own tab. For the full list, see the FEC's website:"
+  <div class="csv-only" data-pays-list data-sample data-note="These are the largest payments this site loaded, of every kind (the Kind column says which), not every payment. Ads and outreach about candidates are reported separately, in their own tab if there are any. For the full list, see the FEC's website:"
     data-note-link="https://www.fec.gov/data/disbursements/?${ids.map(i => `committee_id=${encodeURIComponent(i)}`).join("&")}&two_year_transaction_period=${cycle}">${otherTable(top, r => KIND_WORD[kindOf(r)] || "")}</div>${viaCsv(rows, partial || more.some(Boolean), bulk)}`; };
 // irs-data/fec_via_<cycle>_<n>.json.gz (tools/build_fec_via.py, rebuilt weekly): for each committee, every vendor paid
 // through a card, payroll company or other go-between, added up from all the breakdown lines in the FEC's bulk spending
@@ -4828,9 +4828,10 @@ async function resultsXlsx() {
     return { xml, rels };
   };
   const sheets = [], used = new Set();
-  // Tab colors match the page's tiles: ads blue, vendors dark blue, gifts green, refunds and other gray, coordinated purple
-  const tabColor = n => /\bads?\b|outreach/i.test(n) ? "5B7BB0" : /coordinated/i.test(n) ? "8A6FB0" : /sent to other|groups|gifts|given/i.test(n) ? "2F8A5E"
-    : /loan|refund/i.test(n) ? "A7B0BD" : /candidate|race/i.test(n) ? "C9A227" : /vendor|payment|paid|cards|expense|purpose|money was for/i.test(n) ? "2B4C7E" : "";
+  // Tab colors from the "Modern Copenhagen" palette, grouped by theme: summary deep navy; anything about candidates (ads, candidates,
+  // coordinated) terracotta; vendors and payments steel blue; money sent to other groups pale blue; FEC summary, refunds and other cream
+  const tabColor = n => /\bads?\b|outreach|coordinated|candidate|race/i.test(n) ? "C47756" : /sent to other|groups|gifts|given/i.test(n) ? "A9C5D6"
+    : /loan|refund/i.test(n) ? "F1EDE4" : /vendor|payment|paid|cards|expense|purpose|money was for/i.test(n) ? "527C9B" : "";
   const name = t => {   // Excel sheet names: 31 characters, no : \ / ? * [ ], each different
     const full = String(t).replace(/[:\\/?*[\]]/g, " ").replace(/\s+/g, " ").trim();
     let base = (full.length <= 28 ? full : full.slice(0, 29).replace(/\s+\S*$/, "")).trim() || "Table", n = base, i = 2;
@@ -4926,7 +4927,7 @@ async function resultsXlsx() {
       for (const l of e.links || []) { S.push([{ v: "", s: 15 }, { v: `${l.text} return (PDF)`, s: 9, link: l.href }]); merges.push(`B${S.length}:${col(W - 1)}${S.length}`); }
     }
   }
-  sheets.push({ name: "Summary", ...sheet(S, [52, 18, 16, 66], { merges, heights, color: "1F2937" }) });
+  sheets.push({ name: "Summary", ...sheet(S, [52, 18, 16, 66], { merges, heights, color: "172E46" }) });
   if (spent && typeof spent.disbursements === "number") {
     const F = [[{ v: SPENT_TAB, s: 3 }], [{ v: title, s: 2 }], [{ v: fecWhen, s: 2 }]];
     const prof = `https://www.fec.gov/data/committee/${encodeURIComponent(fecIds[0])}/?cycle=${encodeURIComponent(fecMark.dataset.fecCycle)}`;
@@ -4940,7 +4941,7 @@ async function resultsXlsx() {
     const cash = FEC_CASH.filter(([, f]) => typeof spent[f] === "number");
     if (cash.length) { F.push([], [{ v: "Cash and debts", s: 4 }, { v: "Amount", s: 4 }]); for (const [label, f] of cash) F.push([{ v: label, s: 5 }, { v: spent[f], s: 7 }]); }
     F.push([], [{ v: "Newly filed reports can take up to 48 hours to show up in the FEC's totals.", s: 2 }]);
-    sheets.push({ name: SPENT_TAB, ...sheet(F, [58, 20], { merges: [], color: "6B7280" }) });
+    sheets.push({ name: SPENT_TAB, ...sheet(F, [58, 20], { merges: [], color: "F1EDE4" }) });
   }
 
   // One sheet per table: its heading, then a header row frozen in place with filter buttons, and a total row
