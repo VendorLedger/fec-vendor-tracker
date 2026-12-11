@@ -1531,6 +1531,7 @@ async function showNonprofit(ein, name) {
       html += `<h3>Recent years</h3><p class="msg">No yearly figures are available for this group. ${(d.pdfOnly || []).length ? "Some of its returns are available as PDFs only (see the links on the page)." : "It may be too small to file a full 990, or too new to have filed one."}</p>`;
     }
     if ((d.pdfOnly || []).length) html += `<p class="note">Returns without figures above, as PDFs: ${d.pdfOnly.slice(0, 12).map(f => f.pdf_url ? `<a href="${esc(f.pdf_url)}" target="_blank" rel="noopener">${esc(fy(f.tax_prd))}${f.formtype_str ? ` (${esc(f.formtype_str)})` : ""}</a>` : "").filter(Boolean).join(" · ")}.</p>`;
+    if ([4, 5, 6].includes(o.subsection_code)) html += `<div id="npoStaff"><h3>Highest-paid staff</h3><p class="msg">Loading staff pay from the group's 990s…</p></div>`;
     html += `<div id="npoGifts"><h3>Money given to PACs and campaigns</h3><p class="msg">Loading gifts reported to the FEC…</p></div>`;
     html += `<div id="npoGrants"><h3>Money given to other nonprofits</h3><p class="msg">Loading grants from the group's 990s…</p></div>`;
     html += `<div id="npoExtra"></div>`;
@@ -1544,16 +1545,18 @@ async function showNonprofit(ein, name) {
       Returns are made public a year or more after the group's year ends, so the latest year here is usually one or two years back.
       "Money in" is total revenue; "money out" is total spending. 990s don't list donors, individual payments or dates, and don't separate election spending from other spending.
       ${contractors.length ? "Top contractors are the five highest-paid contractors over $100,000 that groups reporting political activity list each year." : ""}
-      Click <a href="${esc(ppLink)}" target="_blank" rel="noopener">ProPublica's page</a> for staff pay, full returns and more.</p></div>`;
+      Click <a href="${esc(ppLink)}" target="_blank" rel="noopener">ProPublica's page</a> for full returns and more.</p></div>`;
     $("results").innerHTML = html;
     npoGifts(o.name || name, ppLink);
     npoGrants(ein, o.name || name, ppLink);
     npoExtra(ein, ppLink);
+    if ($("npoStaff")) npoStaff(ein, ppLink);
   } catch (err) { showError($("results"), err); }
 }
 // Gifts the nonprofit made to FEC committees (super PACs, PACs, parties, campaigns), from the committees' own reports
 // of money received. The last three cycles, the 100 largest gifts each (3 FEC lookups). Gifts to other nonprofits
 // are on the 990's Schedule I, which this data doesn't include.
+const NOT_NPO_GIVER = ["CCM", "PAC", "PTY", "CAN", "IND"];   // "COM" is left in: some committees mark organizations' gifts that way
 async function npoGifts(name, ppLink) {
   const el = () => $("npoGifts");
   const key = vendorMatchKey(name);
@@ -1561,10 +1564,14 @@ async function npoGifts(name, ppLink) {
     const cycles = [latestCycle, latestCycle - 2, latestCycle - 4];
     const loads = await Promise.all(cycles.map(cy => fec("/schedules/schedule_a/", { contributor_name: name, two_year_transaction_period: cy, sort: "-contribution_receipt_amount", per_page: 100 })));
     if (!el()) return;   // another page was opened meanwhile
-    const rows = loads.flatMap((d, i) => (d.results || [])
-      .filter(r => r.memo_code !== "X" && mk(r.contributor_name).includes(key))   // memo lines repeat a gift already counted
-      .map(r => ({ ...r, cy: cycles[i] })));
-    const partial = loads.some(d => (d.pagination?.count || 0) > 100);
+    // The FEC's name search is loose: "Think Big America" also finds "Think Big America PAC", a different group.
+    // So only the same name counts (ignoring Inc., The and punctuation), only from an organization (not a PAC,
+    // party or campaign committee), and refunds the committee sent back aren't gifts. Memo lines repeat a gift already counted.
+    const isGift = r => r.memo_code !== "X" && mk(r.contributor_name) === key && !NOT_NPO_GIVER.includes(r.entity_type)
+      && !/^16/.test(r.line_number || "") && !/REFUND/i.test(r.receipt_type_full || "");   // line 16 is refunds; super PACs often list gifts on line 17
+    const rows = loads.flatMap((d, i) => (d.results || []).filter(isGift).map(r => ({ ...r, cy: cycles[i] })));
+    // Only "or more" when this group's own gifts may continue past the 100 loaded (the smallest one loaded is still its own)
+    const partial = loads.some(d => (d.pagination?.count || 0) > 100 && d.results?.length && isGift(d.results[d.results.length - 1]));
     if (!rows.length) {
       el().innerHTML = `<h3>Money given to PACs and campaigns</h3><p class="msg">No gifts to FEC-registered committees found in ${cycles[2] - 1}–${cycles[0]}.</p>${npoGiftNote(ppLink)}`;
       return;
@@ -1582,7 +1589,7 @@ async function npoGifts(name, ppLink) {
     if (el()) el().innerHTML = `<h3>Money given to PACs and campaigns</h3><p class="err">${esc(err.message)}</p>`;
   }
 }
-const npoGiftNote = (ppLink, partial) => `<p class="note">${srcBadge("fec")} From the receiving committees' FEC reports, matched by the giver's name, for the last three election cycles${partial ? " (the 100 largest gifts in each)" : ""}.
+const npoGiftNote = (ppLink, partial) => `<p class="note">${srcBadge("fec")} From the receiving committees' FEC reports, for the last three election cycles. Only gifts listed under this group's exact name count (a PAC or committee with a similar name is a different group), and refunds are left out${partial ? " (the 100 largest gifts in each)" : ""}.
   This covers super PACs, PACs, parties and campaigns only. Grants to other nonprofits, often most of what a group like this gives away, are listed below.</p>`;
 
 // ---------- Grants between nonprofits (990 Schedule I) ----------
@@ -1693,6 +1700,37 @@ async function npoExtra(ein, ppLink) {
   }
   el.innerHTML = html;
 }
+// Officers, directors, key employees and the five highest-paid employees over $100,000 (990 Part VII Section A),
+// from the site's staff files (advocacy groups, unions and trade groups only). One fiscal year at a time, newest first.
+async function npoStaff(ein, ppLink) {
+  const el = () => $("npoStaff");
+  try {
+    const all = await Promise.all([2020, 2022, 2024, 2026].map(c => get990Staff(c).catch(() => null)));
+    if (!el()) return;
+    const rows = all.flatMap(d => (d?.rows || []).filter(r => r.ein === ein));
+    const ends = [...new Set(rows.map(r => r.end))].sort().reverse();
+    if (!ends.length) { el().innerHTML = `<h3>Highest-paid staff</h3><p class="msg">No paid officers or staff listed on its 990s published 2021–2026.</p>`; return; }
+    const draw = end => {
+      const yr = rows.filter(r => r.end === end).map(r => ({ ...r, total: (r.own || 0) + (r.rel || 0) + (r.oth || 0) })).sort((a, b) => b.total - a.total);
+      const sum = f => yr.reduce((a, r) => a + (r[f] || 0), 0);
+      el().innerHTML = `<h3>Highest-paid staff</h3>
+        <p class="msg">${esc(yearEnding(end).replace(/^y/, "Y"))}: ${plural(yr.length, "person", "people")} paid, ${money(sum("own"))} from the group itself${sum("rel") ? `, plus ${money(sum("rel"))} from related groups` : ""}.
+          ${ends.length > 1 ? `Other years: ${ends.filter(e => e !== end).map(e => `<button type="button" class="link" data-staffyr="${esc(e)}">${esc(frEnd(e))}</button>`).join(" · ")}` : ""}</p>
+        <div class="limited"><div class="scroll"><table><tr><th>Name</th><th>Title</th><th class="amt">Hours a week</th><th class="amt">Pay from the group</th><th class="amt">Pay from related groups</th><th class="amt">Benefits and other</th><th class="amt">Total</th></tr>
+        ${limitRows(yr.map(r => `<tr><td>${vendorLink(r.name, frCycle(end))}</td><td><small class="msg">${esc(r.title || "")}</small></td><td class="amt">${r.hours && Number(r.hours) ? esc(String(Number(r.hours))) : `<small class="msg">–</small>`}</td>
+          <td class="amt">${money(r.own)}</td><td class="amt">${r.rel ? money(r.rel) : `<small class="msg">–</small>`}</td><td class="amt">${r.oth ? money(r.oth) : `<small class="msg">–</small>`}</td><td class="amt"><b>${money(r.total)}</b></td></tr>`), 10)}
+        </table></div>${showAllBtn(yr.length, 10, "people")}</div>
+        <p class="note">${srcBadge("npo")} From Part VII of the group's Form 990, which lists officers, directors and key employees, plus the five highest-paid other employees over $100,000, for the group's fiscal year.
+          “Pay from related groups” is what sister organizations (for example a related charity, union or PAC) paid the same person; “benefits and other” includes retirement and health benefits.
+          Click a name to find the person on other groups' returns and in campaign payments. Full returns are on <a href="${esc(ppLink)}" target="_blank" rel="noopener">ProPublica's page</a>.</p>`;
+    };
+    draw(ends[0]);
+    el().addEventListener("click", e => { const b = e.target.closest("[data-staffyr]"); if (b) draw(b.dataset.staffyr); });
+  } catch (err) {
+    if (el()) el().innerHTML = `<h3>Highest-paid staff</h3><p class="err">${esc(err.message)}</p>`;
+  }
+}
+
 // Vendor page: nonprofits a firm raised money for (990 Schedule G). Kept apart from the totals, since the amounts
 // are yearly figures the nonprofit reported, not payments.
 async function vendorFundraisers(keys) {
