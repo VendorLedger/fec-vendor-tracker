@@ -537,15 +537,69 @@ if (SIGN_IN) {
     </ul>
   </details>
   <details id="about" class="about no-print"><summary><b>About the data</b></summary>
-    <p>Where the Money Goes brings together public records of what political campaigns and groups paid to vendors, consultants and staff:</p>
+    <p>Where the Money Goes brings together public records of what political campaigns and groups paid to vendors, consultants, staff and each other. This section explains where the numbers come from and how they're put together. For what each total includes, see <a href="#guide" data-about="guide">How to read the numbers</a>.</p>
+    <p class="msg"><b>Jump to:</b> <button type="button" class="link" data-jump="ab-sources">Sources</button> · <button type="button" class="link" data-jump="ab-sorted">How spending is sorted</button> · <button type="button" class="link" data-jump="ab-once">Counted once</button> · <button type="button" class="link" data-jump="ab-current">How current</button> · <button type="button" class="link" data-jump="ab-limits">Limits</button> · <button type="button" class="link" data-jump="ab-check">Checking and citing</button> · <button type="button" class="link" data-jump="ab-credits">Credits and terms</button></p>
+
+    <h3 id="ab-sources">Sources</h3>
     <ul>
-      <li><span class="src fec">FEC</span> <b>Federal Election Commission:</b> payments by candidates' campaigns, party committees, PACs and super PACs in federal races, 2009–2010 cycle onward.</li>
-      <li><span class="src irs">IRS</span> <b>IRS Form 8872:</b> payments by 527 political groups that report to the IRS instead of the FEC, such as the governors' associations. 2019–2020 cycle onward.</li>
-      <li><span class="src npo">990</span> <b>IRS Form 990:</b> nonprofits' top-paid contractors and staff pay, as yearly totals. Nonprofit search uses ProPublica's Nonprofit Explorer.</li>
-      <li><span class="src state">State</span> <b>State campaign finance offices</b> in Alaska, Arizona, California, Colorado, Florida, Georgia, Illinois, Indiana, Iowa, Kentucky, Louisiana, Maine, Maryland, Massachusetts, Michigan, Minnesota, Nevada, New Jersey, New Mexico, New York, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin, for the 2023–2024 and 2025–2026 cycles. Georgia's data starts January 2024. Maryland data: Maryland Campaign Finance System, Maryland State Board of Elections. New York City races: NYC Campaign Finance Board.</li>
+      <li><span class="src fec">FEC</span> <b>Federal Election Commission:</b> candidates' campaigns, parties, PACs and super PACs in federal races, from the 2009–2010 cycle on. Most pages ask the FEC's own database live. Some totals and lists come from the FEC's bulk files: complete ad and outreach totals, the breakdown of payments made through credit cards and payroll companies, and the list of names the search box uses.</li>
+      <li><span class="src irs">IRS</span> <b>IRS Form 8872:</b> 527 political groups that report to the IRS instead of the FEC, such as the governors' associations, from the 2019–2020 cycle on.</li>
+      <li><span class="src npo">990</span> <b>IRS Form 990:</b> nonprofits' yearly figures (money in, money out, assets) from ProPublica's Nonprofit Explorer, plus, from the IRS's own e-filed returns published 2024–2026, each group's top-paid contractors, staff pay, and grants over $5,000 to other organizations.</li>
+      <li><span class="src state">State</span> <b>State campaign finance offices</b> in Alaska, Arizona, California, Colorado, Florida, Georgia, Illinois, Indiana, Iowa, Kentucky, Louisiana, Maine, Maryland, Massachusetts, Michigan, Minnesota, Nevada, New Jersey, New Mexico, New York, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin, for the 2023–2024 and 2025–2026 cycles. New York City races come from the NYC Campaign Finance Board.</li>
     </ul>
-    <p>Left out everywhere: transfers between committees, loan repayments, refunds to donors, and the donations ActBlue and WinRed pass along. Each page of results ends with notes on exactly what it counts.</p>
-    <p>Records can be late, amended or mislabeled. Payments link to the filing they came from, so check the original before you publish.</p>
+
+    <h3 id="ab-sorted">How a group's spending is sorted</h3>
+    <p>On a group's page, everything it spent goes into one of these, so the parts add up to the total:</p>
+    <ul>
+      <li><b>Ads and outreach about candidates:</b> independent expenditures for or against a candidate, including the 24- and 48-hour reports filed just before elections.</li>
+      <li><b>Paid to vendors and people:</b> staff, consultants, ad firms, lawyers, rent, fees and so on.</li>
+      <li><b>Sent to other groups:</b> gifts and transfers to PACs, parties and campaigns. The spreadsheet lists every one, with a link to the FEC report.</li>
+      <li><b>Loan repayments, refunds and other:</b> paying back loans, refunding donors and moving money between its own accounts.</li>
+      <li><b>Coordinated with candidates' campaigns</b> (parties only): spending a party does in agreement with its candidates.</li>
+    </ul>
+    <p>Payments are sorted using what the filing says: the report line, the recipient's FEC ID and the purpose written on the payment. A payment the committee describes vaguely can land in the wrong group, so check the payment itself when a number matters.</p>
+
+    <h3 id="ab-once">Counted once</h3>
+    <ul>
+      <li><b>Breakdown lines</b> (“memo” lines) that show what a credit card bill or payroll payment was spent on aren't added on top of the payment itself. They're shown separately under “Paid through cards &amp; others.”</li>
+      <li><b>Amended reports:</b> only the newest version counts.</li>
+      <li><b>Repeats in the FEC's bulk files</b> (the same payment listed twice) are counted once.</li>
+      <li><b>State copies of federal spending:</b> when a committee reports the same payments to a state and to the FEC, the state copies are left out and a note on its state page points to the federal committee.</li>
+      <li><b>ActBlue and WinRed:</b> the donations they pass along aren't spending. Only their fees count.</li>
+    </ul>
+
+    <h3 id="ab-current">How current it is</h3>
+    <ul>
+      <li>FEC pages are live, but campaigns file monthly or quarterly, so the latest weeks may not be reported yet. Newly filed reports can take up to 48 hours to reach the FEC's totals.</li>
+      <li>The FEC bulk files are refreshed every week.</li>
+      <li>527, 990 and state files are downloaded regularly. Each results page says how current its data is.</li>
+      <li>990s are made public a year or more after a nonprofit's year ends, so the latest one is usually one or two years back.</li>
+    </ul>
+
+    <h3 id="ab-limits">Limits</h3>
+    <ul>
+      <li><b>Lists on the page show the largest payments.</b> Totals cover everything reported, but tables on the page are cut to the biggest items. Download the spreadsheet for the full lists of vendors and groups.</li>
+      <li><b>Vendor names</b> are typed by each committee, so one firm can appear several ways. Common spellings are joined, but not every one.</li>
+      <li><b>Party sides</b> are worked out by the site for groups that don't register a party. See <a href="#guide" data-about="guide">How to read the numbers</a>.</li>
+      <li><b>990s</b> list only a nonprofit's five highest-paid contractors over $100,000 each year, not individual payments, and don't separate election spending from other spending.</li>
+      <li><b>States differ.</b> Georgia's data starts January 2024. Louisiana includes only reports filed electronically. New York's files don't give parties. Virginia has listed outside spending about candidates only since July 2025, and Texas doesn't say whether it was for or against a candidate. Alaska, Colorado, Indiana, Nevada, New Jersey and New York (outside New York City) don't tie outside spending to candidates, so their race pages show gifts only.</li>
+    </ul>
+
+    <h3 id="ab-check">Checking and citing</h3>
+    <ul>
+      <li>Payments link to the filing they came from: the FEC's page for the report, the IRS report number, or the 990 on ProPublica. Check the original before you publish.</li>
+      <li><b>📝 Cite this</b> copies a ready-made citation, and <b>🔗 Copy link</b> copies a link to the exact view you're looking at.</li>
+      <li><b>⬇ Spreadsheet</b> downloads the page with a summary sheet and one sheet per table, including full lists the page only shows the top of.</li>
+    </ul>
+
+    <h3 id="ab-credits">Credits and terms</h3>
+    <ul>
+      <li>Nonprofit figures: ProPublica Nonprofit Explorer (data: ProPublica, from IRS filings).</li>
+      <li>Maryland data: Maryland Campaign Finance System, Maryland State Board of Elections. It can't be used for commercial solicitation.</li>
+      <li>Wisconsin data: Wisconsin Ethics Commission. It can't be used for commercial purposes.</li>
+      <li>New York City data: NYC Campaign Finance Board.</li>
+      <li>If you reuse the data, follow each source's terms. This site is free and has no ads.</li>
+    </ul>
   </details>
   <p class="note beta"><b>Beta.</b> This site pulls public records from the FEC, the IRS and state election offices, and some totals are based only on the largest payments.
     Records can be late, amended or mislabeled, and our matching of vendor names isn't perfect. Check the original filings before you publish or rely on anything here.</p>
