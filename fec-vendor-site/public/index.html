@@ -694,10 +694,21 @@ const allVendorsCsv = (list, nameOf, rest = 0, restN = 0, isAll = false) => `<h3
   ${list.slice(0, CSV_MAX).map((v, i) => `<tr><td>${i + 1}</td><td>${esc(nameOf(v) || "")}</td><td>${esc(v.sample?.disbursement_description || "")}</td><td>${v.count}</td><td>${money(v.total)}</td></tr>`).join("")}
   ${rest > 0 ? `<tr><td></td><td>${restN > 0 ? `${restN.toLocaleString()} more recipients` : "Others"}, paid smaller amounts (not listed by name)</td><td></td><td></td><td>${money(rest)}</td></tr>` : ""}</table>`;
 // Every group the money was sent to, for the download only (the page shows the top 50). rest: smaller gifts not listed by name.
-const allGiftsCsv = (list, rest = 0) => `<h3 class="csv-only">Money sent to other groups: all ${list.length.toLocaleString()}</h3>
-  <table class="csv-only" data-gifts${rest > 0 ? ` data-note="The biggest recipients by name. Smaller gifts and transfers are added up in the last row."` : ""}><tr><th>Rank</th><th>Sent to</th><th>FEC ID</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
-  ${list.slice(0, CSV_MAX).map((g, i) => `<tr><td>${i + 1}</td><td>${esc(g.sample.recipient_name || g.key || "")}</td><td>${esc(g.sample.recipient_committee_id || "")}</td><td>${esc(g.sample.disbursement_description || "")}</td><td>${g.count}</td><td>${money(g.total)}</td></tr>`).join("")}
-  ${rest > 0 ? `<tr><td></td><td>Others, sent smaller amounts (not listed by name)</td><td></td><td></td><td></td><td>${money(rest)}</td></tr>` : ""}</table>`;
+// FEC link per group: one payment opens the filed report; several open the FEC's list of those payments
+const giftFecLink = (g, ids, cycle) => {
+  const s = g.sample || {};
+  if (g.count === 1 && fecFilingUrl(s)) return fecFilingUrl(s);
+  if (!ids?.length || !cycle) return "";
+  const q = new URLSearchParams();
+  ids.forEach(id => q.append("committee_id", id));
+  q.append("two_year_transaction_period", cycle);
+  q.append("recipient_name", s.recipient_committee_id || s.recipient_name || g.key || "");   // fec.gov's recipient box takes a name or an FEC ID
+  return `https://www.fec.gov/data/disbursements/?${q}`;
+};
+const allGiftsCsv = (list, rest = 0, ids = [], cycle = 0) => `<h3 class="csv-only">Money sent to other groups: all ${list.length.toLocaleString()}</h3>
+  <table class="csv-only" data-gifts${rest > 0 ? ` data-note="The biggest recipients by name. Smaller gifts and transfers are added up in the last row."` : ""}><tr><th>Rank</th><th>Sent to</th><th>FEC ID</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th><th>FEC report</th></tr>
+  ${list.slice(0, CSV_MAX).map((g, i) => `<tr><td>${i + 1}</td><td>${esc(g.sample.recipient_name || g.key || "")}</td><td>${esc(g.sample.recipient_committee_id || "")}</td><td>${esc(g.sample.disbursement_description || "")}</td><td>${g.count}</td><td>${money(g.total)}</td><td>${esc(giftFecLink(g, ids, cycle))}</td></tr>`).join("")}
+  ${rest > 0 ? `<tr><td></td><td>Others, sent smaller amounts (not listed by name)</td><td></td><td></td><td></td><td>${money(rest)}</td><td></td></tr>` : ""}</table>`;
 // The 500 largest payments the page loaded, of every kind (vendors, gifts to other groups, refunds, loans, transfers),
 // with a column saying which kind, for the download only; the page shows the top 50 vendor payments
 const byAmount = rows => [...rows].sort((a, b) => (b.disbursement_amount || 0) - (a.disbursement_amount || 0));
@@ -2077,7 +2088,7 @@ async function showGroup(id, name) {
     if (giftRows.length) html += `<h3>Money sent to other groups</h3><p class="note">Gifts and transfers to other PACs, super PACs, parties and campaigns. "Affiliated" groups are part of the same organization. Click a name to see what that group spent.</p>
       <div class="scroll"><table data-nocsv><tr><th>Sent to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${giftRows.slice(0, 50).map(g => `<tr><td>${g.sample.recipient_committee_id ? groupLink(g.sample.recipient_committee_id, g.sample.recipient_name || g.sample.recipient_committee_id) : esc(g.sample.recipient_name || "")}</td><td><small class="msg">${esc(g.sample.disbursement_description || "")}</small></td><td class="amt">${g.count.toLocaleString()}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
-      </table></div>${allGiftsCsv(giftRows, full ? full.restGift : 0)}`;
+      </table></div>${allGiftsCsv(giftRows, full ? full.restGift : 0, [id], cycle)}`;
     if (restRows.length) html += `<h3>Loan repayments, refunds and other</h3><p class="note">Not spending on vendors or other groups: paying back loans, refunding donors and moving money between the group's own accounts.</p>
       <div class="scroll"><table><tr><th>Paid to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${restRows.slice(0, 25).map(v => `<tr><td>${esc(v.key)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
@@ -5129,7 +5140,7 @@ async function fullRecipients(fx, progress) {
   const vt = $("results").querySelector("table[data-vendors]"), gt = $("results").querySelector("table[data-gifts]");
   const swap = (old, html) => { if (!old) return; const tmp = document.createElement("div"); tmp.innerHTML = html; old.previousElementSibling?.matches("h3.csv-only") && old.previousElementSibling.remove(); old.replaceWith(...tmp.children); };
   swap(vt, allVendorsCsv(vendors, v => v.key, restVendor, restCount, restVendor <= 0));
-  swap(gt, allGiftsCsv(gifts, restGift));
+  swap(gt, allGiftsCsv(gifts, restGift, fx.ids, fx.cycle));
   // The tiles were split using only the 100 biggest names; the full lists sort the rest more exactly, so move the tiles to match
   // (the total stays the same), so the spreadsheet's summary agrees with its tabs
   if (gt) {
