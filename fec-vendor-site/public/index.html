@@ -544,7 +544,7 @@ if (SIGN_IN) {
     <ul>
       <li><span class="src fec">FEC</span> <b>Federal Election Commission:</b> candidates' campaigns, parties, PACs and super PACs in federal races, from the 2009–2010 cycle on. Most pages ask the FEC's own database live. Some totals and lists come from the FEC's bulk files: complete ad and outreach totals, the breakdown of payments made through credit cards and payroll companies, and the list of names the search box uses.</li>
       <li><span class="src irs">IRS</span> <b>IRS Form 8872:</b> 527 political groups that report to the IRS instead of the FEC, such as the governors' associations, from the 2019–2020 cycle on.</li>
-      <li><span class="src npo">990</span> <b>IRS Form 990:</b> nonprofits' yearly figures (money in, money out, assets) from ProPublica's Nonprofit Explorer, plus, from the IRS's own e-filed returns published 2024–2026, each group's top-paid contractors, staff pay, and grants over $5,000 to other organizations.</li>
+      <li><span class="src npo">990</span> <b>IRS Form 990:</b> nonprofits' yearly figures (money in, money out, assets) from ProPublica's Nonprofit Explorer, plus, from the IRS's own e-filed returns published 2024–2026, each group's mission statement, top-paid contractors, staff pay, professional fundraisers (Schedule G), grants over $5,000 to other organizations, and private foundations' grants of $5,000 or more (Form 990-PF).</li>
       <li><span class="src state">State</span> <b>State campaign finance offices</b> in Alaska, Arizona, California, Colorado, Florida, Georgia, Illinois, Indiana, Iowa, Kentucky, Louisiana, Maine, Maryland, Massachusetts, Michigan, Minnesota, Nevada, New Jersey, New Mexico, New York, North Carolina, Ohio, Pennsylvania, Texas, Virginia, Washington and Wisconsin, for the 2023–2024 and 2025–2026 cycles. New York City races come from the NYC Campaign Finance Board.</li>
     </ul>
 
@@ -581,7 +581,9 @@ if (SIGN_IN) {
       <li><b>Lists on the page show the largest payments.</b> Totals cover everything reported, but tables on the page are cut to the biggest items. Download the spreadsheet for the full lists of vendors and groups.</li>
       <li><b>Vendor names</b> are typed by each committee, so one firm can appear several ways. Common spellings are joined, but not every one.</li>
       <li><b>Party sides</b> are worked out by the site for groups that don't register a party. See <a href="#guide" data-about="guide">How to read the numbers</a>.</li>
-      <li><b>990s</b> list only a nonprofit's five highest-paid contractors over $100,000 each year, not individual payments, and don't separate election spending from other spending.</li>
+      <li><b>990s</b> list only a nonprofit's five highest-paid contractors over $100,000 each year, not individual payments, and don't separate election spending from other spending. They don't name donors.</li>
+      <li><b>Foundation grants</b> rarely give the recipient's EIN, so they're matched by name and state. Grants that don't match exactly one organization are left out.</li>
+      <li><b>Professional fundraisers</b> are listed only by groups that paid them over $15,000, ten firms at most, and many returns fill in the amounts unevenly.</li>
       <li><b>States differ.</b> Georgia's data starts January 2024. Louisiana includes only reports filed electronically. New York's files don't give parties. Virginia has listed outside spending about candidates only since July 2025, and Texas doesn't say whether it was for or against a candidate. Alaska, Colorado, Indiana, Nevada, New Jersey and New York (outside New York City) don't tie outside spending to candidates, so their race pages show gifts only.</li>
     </ul>
 
@@ -1505,6 +1507,7 @@ async function showNonprofit(ein, name) {
     const contractors = own.flatMap((x, i) => (x?.rows || []).filter(r => String(r.ein).replace(/\D/g, "").padStart(9, "0") === ein).map(r => ({ ...r, cyc: [2020, 2022, 2024, 2026][i] }))).sort((a, b) => (b.end || "").localeCompare(a.end || "") || b.amt - a.amt);
     let html = `<div class="card">${printBar()}<h2>${esc(o.name || name)} ${srcBadge("npo")}</h2>${printStamp(["npo"])}
       <p class="msg" style="margin:0">${esc(npoLabel(o.subsection_code))} · EIN ${esc(ein.replace(/^(\d\d)/, "$1-"))}${o.city ? ` · ${esc(o.city)}, ${esc(o.state || "")}` : ""}${o.ruling_date ? ` · tax-exempt since ${esc(String(o.ruling_date).slice(0, 4))}` : ""}</p>
+      <div id="npoMission"></div>
       <div class="hint"><b>Where this group reports.</b> ${npoWhere(o.subsection_code)}</div>`;
     if (latest) {
       const spent = latest.totfuncexpns, raised = latest.totrevenue;
@@ -1530,6 +1533,7 @@ async function showNonprofit(ein, name) {
     if ((d.pdfOnly || []).length) html += `<p class="note">Returns without figures above, as PDFs: ${d.pdfOnly.slice(0, 12).map(f => f.pdf_url ? `<a href="${esc(f.pdf_url)}" target="_blank" rel="noopener">${esc(fy(f.tax_prd))}${f.formtype_str ? ` (${esc(f.formtype_str)})` : ""}</a>` : "").filter(Boolean).join(" · ")}.</p>`;
     html += `<div id="npoGifts"><h3>Money given to PACs and campaigns</h3><p class="msg">Loading gifts reported to the FEC…</p></div>`;
     html += `<div id="npoGrants"><h3>Money given to other nonprofits</h3><p class="msg">Loading grants from the group's 990s…</p></div>`;
+    html += `<div id="npoExtra"></div>`;
     // A group that changed its name (e.g. Tides Advocacy, now Beyond Impact) is listed under the name on its returns
     const nk = s => String(s || "").toUpperCase().replace(/\b(INC|INCORPORATED|CORP|CORPORATION|THE)\b|[^A-Z0-9]/g, "");
     const filedAs = [...new Set(contractors.map(r => r.org).filter(n => n && nk(n) !== nk(o.name || name)))];
@@ -1544,6 +1548,7 @@ async function showNonprofit(ein, name) {
     $("results").innerHTML = html;
     npoGifts(o.name || name, ppLink);
     npoGrants(ein, o.name || name, ppLink);
+    npoExtra(ein, ppLink);
   } catch (err) { showError($("results"), err); }
 }
 // Gifts the nonprofit made to FEC committees (super PACs, PACs, parties, campaigns), from the committees' own reports
@@ -1621,6 +1626,87 @@ async function npoGrants(ein, name, ppLink) {
   } catch (err) {
     if (el()) el().innerHTML = `<h3>Money given to other nonprofits</h3><p class="err">${esc(err.message)}</p>`;
   }
+}
+
+// ---------- Mission, professional fundraisers and foundation grants (tools/build_990_extra.py) ----------
+// npo_extra_NN.json.gz (EIN mod 64): mission {ein: [text, year end, form]}, fr {ein: [[end, firm, city, st, activity,
+// handled the money 1/0, raised, kept by firm, to the nonprofit]]}, pf {recipient ein: [[foundation ein, end, amount,
+// purpose, name as the foundation wrote it]]}, names {foundation ein: name}. npo_fundraisers.json.gz lists every
+// fundraiser row by firm, for vendor pages.
+const extraCache = {};
+function getNpoExtra(ein) {
+  const n = String(Number(ein) % 64).padStart(2, "0");
+  if (!extraCache[n]) { extraCache[n] = loadGz(`irs-data/npo_extra_${n}.json.gz`); extraCache[n].catch(() => delete extraCache[n]); }
+  return extraCache[n];
+}
+let frListP = null;
+function getFundraisers() {
+  if (!frListP) { frListP = loadGz("irs-data/npo_fundraisers.json.gz"); frListP.catch(() => { frListP = null; }); }
+  return frListP;
+}
+// What reached the nonprofit, as a share of what the fundraiser raised. Only when the three numbers add up,
+// since many returns leave "raised" blank or fill the columns in differently.
+function frShare(gross, kept, net) {
+  if (!(gross > 0) || Math.abs(gross - kept - net) > Math.max(1000, gross * 0.02)) return null;
+  return Math.max(0, Math.min(1, net / gross));
+}
+// Many returns are typed in capitals; show those as ordinary sentences
+const sentenceCase = s => /[a-z]/.test(s) ? s : s.toLowerCase().replace(/(^|[.!?]\s+)([a-z])/g, (x, p, c) => p + c.toUpperCase());
+const frCycle = end => { const y = Number(String(end).slice(0, 4)); return y % 2 ? y + 1 : y; };
+const frEnd = end => yearEnding(end).replace(/^year ending /, "");
+const frPct = s => s == null ? `<small class="msg">–</small>` : `${Math.round(s * 100)}%`;
+const frNote = `Each row is what the nonprofit reported on Schedule G of its Form 990: what the firm's fundraising brought in, what the firm was paid or kept, and what reached the nonprofit.
+  Only groups that paid professional fundraisers more than $15,000 in a year fill it in, and they list at most the ten highest-paid.
+  Many returns leave a column blank or fill them in differently, so the share that reached the nonprofit is shown only when the numbers add up.
+  “Handled the money” means the firm itself received the donations before passing them on.`;
+async function npoExtra(ein, ppLink) {
+  ein = String(ein).replace(/\D/g, "").padStart(9, "0");
+  let d;
+  try { d = await getNpoExtra(ein); } catch { return; }
+  const m = d?.mission?.[ein];
+  if ($("npoMission") && m) $("npoMission").innerHTML = `<p class="note" style="margin:8px 0 0"><b>Mission, in its own words</b> <small class="msg">(Form ${m[2] === "990EZ" ? "990-EZ" : "990"}, ${esc(yearEnding(m[1]))})</small>: ${esc(sentenceCase(m[0]))}</p>`;
+  const el = $("npoExtra");
+  if (!el || !d) return;
+  const fr = (d.fr[ein] || []).slice().sort((a, b) => b[7] - a[7] || b[0].localeCompare(a[0]));
+  const pf = (d.pf[ein] || []).slice().sort((a, b) => b[2] - a[2] || b[1].localeCompare(a[1]));
+  let html = "";
+  if (fr.length) {
+    const sum = i => fr.reduce((a, r) => a + (r[i] || 0), 0);
+    html += `<h3>Paid to professional fundraisers</h3>
+      <p class="msg">${plural(new Set(fr.map(r => r[1].toUpperCase())).size, "firm", "firms")} listed on its 990s: ${money(sum(7))} paid to or kept by the firms${sum(6) ? `, from ${money(sum(6))} they raised` : ""}.</p>
+      <div class="limited"><div class="scroll"><table><tr><th>Year ending</th><th>Firm</th><th>What it did</th><th class="amt">Raised</th><th class="amt">Kept by the firm</th><th class="amt">To the nonprofit</th><th class="amt">Share that reached the nonprofit</th></tr>
+      ${limitRows(fr.map(r => `<tr><td><small class="msg">${esc(frEnd(r[0]))}</small></td><td>${vendorLink(r[1], frCycle(r[0]))}${r[2] ? `<br><small class="msg">${esc(r[2])}, ${esc(r[3] || "")}</small>` : ""}${r[5] ? `<br><small class="msg">Handled the money</small>` : ""}</td>
+        <td><small class="msg">${esc(r[4] || "")}</small></td><td class="amt">${r[6] ? money(r[6]) : `<small class="msg">not reported</small>`}</td><td class="amt">${money(r[7])}</td><td class="amt">${r[6] || r[8] ? money(r[8]) : `<small class="msg">–</small>`}</td><td class="amt">${frPct(frShare(r[6], r[7], r[8]))}</td></tr>`), 10)}
+      </table></div>${showAllBtn(fr.length, 10, "rows")}</div>
+      <p class="note">${srcBadge("npo")} ${frNote}</p>`;
+  }
+  if (pf.length) {
+    const total = pf.reduce((a, r) => a + r[2], 0);
+    html += `<h3>Grants from private foundations</h3>
+      <p class="msg">${money(total)} in ${plural(pf.length, "grant", "grants")} of $5,000 or more from ${plural(new Set(pf.map(r => r[0])).size, "foundation", "foundations")}.</p>
+      <div class="limited"><div class="scroll"><table><tr><th>Year ending</th><th>Foundation</th><th>Purpose</th><th class="amt">Amount</th></tr>
+      ${limitRows(pf.map(r => `<tr><td><small class="msg">${esc(frEnd(r[1]))}</small></td><td>${payerLink("npo:" + r[0], d.names[r[0]] || r[0]).replace(/ <span class="src[^]*$/, "")}</td><td><small class="msg">${esc(r[3] || "")}</small></td><td class="amt">${money(r[2])}</td></tr>`), 10)}
+      </table></div>${showAllBtn(pf.length, 10, "grants")}</div>
+      <p class="note">${srcBadge("npo")} From the grants private foundations list on their Form 990-PF, by the foundation's fiscal year. Foundations usually don't give the recipient's EIN,
+        so grants are matched to this group by name and state (and city when needed), using the IRS's list of tax-exempt organizations; grants that couldn't be matched to exactly one organization are left out.
+        Donations from people and companies aren't public: 990s don't name donors. Check the foundation's full return on ProPublica.</p>`;
+  }
+  el.innerHTML = html;
+}
+// Vendor page: nonprofits a firm raised money for (990 Schedule G). Kept apart from the totals, since the amounts
+// are yearly figures the nonprofit reported, not payments.
+async function vendorFundraisers(keys) {
+  const d = await getFundraisers();
+  const rows = (d?.rows || []).filter(r => keys.some(k => mk(r[0]).includes(k))).sort((a, b) => b[9] - a[9] || b[5].localeCompare(a[5]));
+  if (!rows.length) return "";
+  const kept = rows.reduce((a, r) => a + (r[9] || 0), 0), raised = rows.reduce((a, r) => a + (r[8] || 0), 0);
+  return `<h3>Raised money for nonprofits ${srcBadge("npo")}</h3>
+    <p class="msg">${plural(new Set(rows.map(r => r[3])).size, "nonprofit", "nonprofits")} listed this firm as a professional fundraiser: ${money(kept)} paid to or kept by the firm${raised ? `, from ${money(raised)} raised` : ""}. Not added to the totals above.</p>
+    <div class="limited"><div class="scroll"><table><tr><th>Year ending</th><th>Nonprofit</th><th>Firm as listed</th><th class="amt">Raised</th><th class="amt">Kept by the firm</th><th class="amt">To the nonprofit</th><th class="amt">Share that reached the nonprofit</th></tr>
+    ${limitRows(rows.map(r => `<tr><td><small class="msg">${esc(frEnd(r[5]))}</small></td><td>${payerLink("npo:" + r[3], r[4]).replace(/ <span class="src[^]*$/, "")}</td><td><small class="msg">${esc(r[0])}${r[6] ? ` · ${esc(r[6])}` : ""}${r[7] ? " · handled the money" : ""}</small></td>
+      <td class="amt">${r[8] ? money(r[8]) : `<small class="msg">not reported</small>`}</td><td class="amt">${money(r[9])}</td><td class="amt">${r[8] || r[10] ? money(r[10]) : `<small class="msg">–</small>`}</td><td class="amt">${frPct(frShare(r[8], r[9], r[10]))}</td></tr>`), 10)}
+    </table></div>${showAllBtn(rows.length, 10, "rows")}</div>
+    <p class="note">${srcBadge("npo")} ${frNote} Covers 990s the IRS published ${esc((d.built_from.match(/published ([^,]+)/) || [])[1] || "2024–2026")}, all years shown whatever cycle is picked.</p>`;
 }
 
 // ---------- Candidate ----------
@@ -3053,7 +3139,7 @@ async function showVendor(q) {
         ${fecErr ? `<p class="err"><b>FEC results are missing:</b> ${esc(fecErr.message)} The IRS, 990 and state results below are complete.</p>` : ""}
         <p class="note">Searched these spellings: ${spellings.map(x => `“${esc(x)}”`).join(", ")}. To add another, separate spellings with commas, e.g. <i>TargetSmart, Target Smart</i>.</p>${hint}`;
       if (!pay.length) {
-        $("results").innerHTML = html + (fecPending() ? `<p>Nothing found yet outside the FEC. Waiting for the FEC results…</p></div>` : `<p>No payments found. Try a shorter name (for example, one distinctive word), a different cycle, or tick more boxes.</p></div>`);
+        $("results").innerHTML = html + (fecPending() ? `<p>Nothing found yet outside the FEC. Waiting for the FEC results…</p></div>` : `${frHtml || `<p>No payments found. Try a shorter name (for example, one distinctive word), a different cycle, or tick more boxes.</p>`}</div>`);
         return;
       }
       // Only payments to the spellings that are ticked in the "Spellings found" list are counted
@@ -3149,14 +3235,21 @@ async function showVendor(q) {
           Staff pay is never included in the Top vendors leaderboard.</p>` : ""}
         ${who.state ? stateNote(stInfo, cycle, `For this search: ${stPay.length.toLocaleString()} state payment${stPay.length === 1 ? "" : "s"} counted${stDup.length ? `, and <b>${stDup.length} left out as copies</b> of FEC or IRS payments (same vendor, same amount, within 3 days, from groups with similar names or several such matches)` : ""}. The state side matches any name containing your search, so check the spellings list.`) : ""}
         ${who.npo ? npoNote(npoInfo, `${npoCut > 0 ? `${money(npoCut)} was subtracted from 990 figures because the same group already reported paying this vendor to the FEC.` : ""}`) : ""}`;
-      $("results").innerHTML = html + `</div>`;
+      $("results").innerHTML = html + frHtml + `</div>`;
     };
+    let frHtml = "";
     vendorView = {
       toggle(name, on) { on ? excluded.delete(name) : excluded.add(name); },
       all(on) { excluded.clear(); if (!on) for (const p of cur.pay) excluded.add(p.name); },
       redraw() { spellingsOpen = !!document.querySelector("[data-spelling]")?.closest(".limited")?.classList.contains("expanded"); const y = window.scrollY; render(); window.scrollTo(0, y); },
     };
     render();
+    // Professional fundraisers (990 Schedule G): shown in their own section, never added to the totals above
+    if (who.npo) vendorFundraisers(keys).then(h => {
+      if (!h || !document.querySelector(`[data-vsearch="${searchNo}"]`)) return;
+      frHtml = h; const y = window.scrollY; spellingsOpen = !!document.querySelector("[data-spelling]")?.closest(".limited")?.classList.contains("expanded");
+      render(); window.scrollTo(0, y);
+    }).catch(() => {});
     if (fecPending()) {
       await fecP;
       if (!document.querySelector(`[data-vsearch="${searchNo}"]`)) return;   // a newer search or another page replaced this one
