@@ -1532,6 +1532,7 @@ async function showNonprofit(ein, name) {
     }
     if ((d.pdfOnly || []).length) html += `<p class="note">Returns without figures above, as PDFs: ${d.pdfOnly.slice(0, 12).map(f => f.pdf_url ? `<a href="${esc(f.pdf_url)}" target="_blank" rel="noopener">${esc(fy(f.tax_prd))}${f.formtype_str ? ` (${esc(f.formtype_str)})` : ""}</a>` : "").filter(Boolean).join(" · ")}.</p>`;
     if ([4, 5, 6].includes(o.subsection_code)) html += `<div id="npoStaff"><h3>Highest-paid staff</h3><p class="msg">Loading staff pay from the group's 990s…</p></div>`;
+    else html += `<div data-xlsonly hidden><h3>Highest-paid staff</h3><p class="msg">Not in the app's data: staff pay is only collected for advocacy groups, unions and trade groups (501(c)(4), (5) and (6)). See the group's full returns on ProPublica.</p></div>`;
     html += `<div id="npoGifts"><h3>Money given to PACs and campaigns</h3><p class="msg">Loading gifts reported to the FEC…</p></div>`;
     html += `<div id="npoGrants"><h3>Money given to other nonprofits</h3><p class="msg">Loading grants from the group's 990s…</p></div>`;
     html += `<div id="npoExtra"></div>`;
@@ -1719,7 +1720,7 @@ async function npoStaff(ein, ppLink) {
       el().innerHTML = `<h3>Highest-paid staff</h3>
         <p class="msg">${esc(yearEnding(end).replace(/^y/, "Y"))}: ${plural(yr.length, "person", "people")} paid, ${money(sum("own"))} from the group itself${sum("rel") ? `, plus ${money(sum("rel"))} from related groups` : ""}.
           ${ends.length > 1 ? `Other years: ${ends.filter(e => e !== end).map(e => `<button type="button" class="link" data-staffyr="${esc(e)}">${esc(frEnd(e))}</button>`).join(" · ")}` : ""}</p>
-        <div class="limited"><div class="scroll"><table><tr><th>Name</th><th>Title</th><th class="amt">Hours a week</th><th class="amt">Pay from the group</th><th class="amt">Pay from related groups</th><th class="amt">Benefits and other</th><th class="amt">Total</th></tr>
+        <div class="limited"><div class="scroll"><table data-nocsv><tr><th>Name</th><th>Title</th><th class="amt">Hours a week</th><th class="amt">Pay from the group</th><th class="amt">Pay from related groups</th><th class="amt">Benefits and other</th><th class="amt">Total</th></tr>
         ${limitRows(yr.map(r => `<tr><td>${vendorLink(r.name, frCycle(end))}</td><td><small class="msg">${esc(r.title || "")}</small></td><td class="amt">${r.hours && Number(r.hours) ? esc(String(Number(r.hours))) : `<small class="msg">–</small>`}</td>
           <td class="amt">${money(r.own)}</td><td class="amt">${r.rel ? money(r.rel) : `<small class="msg">–</small>`}</td><td class="amt">${r.oth ? money(r.oth) : `<small class="msg">–</small>`}</td><td class="amt"><b>${money(r.total)}</b></td></tr>`), 10)}
         </table></div>${showAllBtn(yr.length, 10, "people")}</div>
@@ -1727,8 +1728,15 @@ async function npoStaff(ein, ppLink) {
           “Pay from related groups” is what sister organizations (for example a related charity, union or PAC) paid the same person; “benefits and other” includes retirement and health benefits.
           Click a name to find the person on other groups' returns and in campaign payments. Full returns are on <a href="${esc(ppLink)}" target="_blank" rel="noopener">ProPublica's page</a>.</p>`;
     };
-    draw(ends[0]);
-    el().addEventListener("click", e => { const b = e.target.closest("[data-staffyr]"); if (b) draw(b.dataset.staffyr); });
+    // Spreadsheet only: every person in every year found, newest year first, each year's highest-paid first
+    const everyYear = ends.flatMap(end => rows.filter(r => r.end === end).map(r => ({ ...r, total: (r.own || 0) + (r.rel || 0) + (r.oth || 0) })).sort((a, b) => b.total - a.total));
+    const xls = `<h3 class="csv-only">Highest-paid staff</h3>
+      <table class="csv-only" data-note="From Part VII of the group's Form 990s, every year found (returns published 2021–2026). Pay from related groups is what sister organizations paid the same person; benefits and other includes retirement and health benefits."><tr><th>Year ending</th><th>Name</th><th>Title</th><th class="amt">Hours a week</th><th class="amt">Pay from the group</th><th class="amt">Pay from related groups</th><th class="amt">Benefits and other</th><th class="amt">Total</th></tr>
+      ${everyYear.map(r => `<tr><td>${esc(frEnd(r.end))}</td><td>${esc(r.name)}</td><td>${esc(r.title || "")}</td><td class="amt">${r.hours && Number(r.hours) ? esc(String(Number(r.hours))) : ""}</td><td class="amt">${money(r.own || 0)}</td><td class="amt">${money(r.rel || 0)}</td><td class="amt">${money(r.oth || 0)}</td><td class="amt">${money(r.total)}</td></tr>`).join("")}</table>`;
+    const draw0 = draw;
+    const drawAll = end => { draw0(end); el().insertAdjacentHTML("beforeend", xls); };
+    drawAll(ends[0]);
+    el().addEventListener("click", e => { const b = e.target.closest("[data-staffyr]"); if (b) drawAll(b.dataset.staffyr); });
   } catch (err) {
     if (el()) el().innerHTML = `<h3>Highest-paid staff</h3><p class="err">${esc(err.message)}</p>`;
   }
@@ -2767,7 +2775,7 @@ function emptySections(root) {
   for (const h of root.querySelectorAll("h3, h4")) {
     if (h.closest("tr.d28row, .csv-only, details, .no-print")) continue;
     const heading = h.textContent.trim();
-    if (!SUMMARY_KEEP.test(heading) || out.some(s => s.heading === heading)) continue;
+    if (!(SUMMARY_KEEP.test(heading) || /^Highest-paid staff$/.test(heading)) || out.some(s => s.heading === heading)) continue;
     let msg = "", table = false, links = [];
     for (let x = h.nextElementSibling; x && !/^H[34]$/.test(x.tagName); x = x.nextElementSibling) {
       if (x.querySelector("h3, h4")) break;   // the next section, wrapped in its own box
@@ -2784,7 +2792,7 @@ function summarySections(root) {
   const out = [];
   let cur = { heading: "", keep: true, msg: "" };   // a table before any heading (like the 2028 list) is the page's main table
   for (const el of root.querySelectorAll("h3, h4, table")) {
-    if (el.closest("tr.d28row, .csv-only, details, .no-print")) continue;
+    if (el.closest("tr.d28row, .csv-only, details, .no-print, [data-xlsonly]")) continue;
     if (el.tagName !== "TABLE") {
       const heading = el.textContent.trim();
       cur = { heading, keep: SUMMARY_KEEP.test(heading), msg: "" };
