@@ -1547,15 +1547,14 @@ async function showNonprofit(ein, name) {
       ${contractors.length ? "Top contractors are the five highest-paid contractors over $100,000 that groups reporting political activity list each year." : ""}
       Click <a href="${esc(ppLink)}" target="_blank" rel="noopener">ProPublica's page</a> for full returns and more.</p></div>`;
     $("results").innerHTML = html;
-    npoGifts(o.name || name, ppLink);
-    npoGrants(ein, o.name || name, ppLink);
-    npoExtra(ein, ppLink);
-    if ($("npoStaff")) npoStaff(ein, ppLink);
+    // The download waits for these (FEC gifts, grants, staff) so a quick click doesn't leave their tabs out
+    pageLoads = Promise.allSettled([npoGifts(o.name || name, ppLink), npoGrants(ein, o.name || name, ppLink), npoExtra(ein, ppLink), $("npoStaff") ? npoStaff(ein, ppLink) : null]);
   } catch (err) { showError($("results"), err); }
 }
 // Gifts the nonprofit made to FEC committees (super PACs, PACs, parties, campaigns), from the committees' own reports
 // of money received. The last three cycles, the 100 largest gifts each (3 FEC lookups). Gifts to other nonprofits
 // are on the 990's Schedule I, which this data doesn't include.
+let pageLoads = null;   // sections of the open page still loading, which the spreadsheet waits for
 const NOT_NPO_GIVER = ["CCM", "PAC", "PTY", "CAN", "IND"];   // "COM" is left in: some committees mark organizations' gifts that way
 async function npoGifts(name, ppLink) {
   const el = () => $("npoGifts");
@@ -1581,9 +1580,13 @@ async function npoGifts(name, ppLink) {
     const total = byCycle.reduce((a, x) => a + x.total, 0);
     el().innerHTML = `<h3>Money given to PACs and campaigns</h3>
       <p class="msg">${money(total)}${partial ? " or more" : ""} to FEC-registered committees: ${byCycle.map(x => `${money(x.total)} in ${x.cy - 1}–${x.cy}`).join(" · ")}.</p>
-      <div class="limited"><div class="scroll"><table><tr><th>Cycle</th><th>Given to</th><th>Name as filed</th><th class="amt">Gifts</th><th class="amt">Total</th></tr>
+      <div class="limited"><div class="scroll"><table data-nocsv><tr><th>Cycle</th><th>Given to</th><th>Name as filed</th><th class="amt">Gifts</th><th class="amt">Total</th></tr>
       ${limitRows(groups.map(g => `<tr><td><small class="msg">${g.sample.cy - 1}–${g.sample.cy}</small></td><td>${groupLink(g.sample.committee_id, g.sample.committee?.name || g.sample.committee_id)}</td><td><small class="msg">${esc(g.sample.contributor_name || "")}</small></td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 10)}
       </table></div>${showAllBtn(groups.length, 10, "recipients")}</div>
+      <h3 class="csv-only">Money to PACs and campaigns</h3>
+      <table class="csv-only" data-note="Each gift, newest first, from the receiving committees' FEC reports.${partial ? " Only the 100 largest gifts in each cycle were loaded, so smaller ones may be missing." : ""}"><tr><th>Date</th><th>Cycle</th><th>Given to</th><th>FEC ID</th><th>Name as filed</th><th class="amt">Amount</th><th>Report</th></tr>
+      ${[...rows].sort((a, b) => String(b.contribution_receipt_date || "").localeCompare(String(a.contribution_receipt_date || ""))).map(r => `<tr><td>${esc(String(r.contribution_receipt_date || "").slice(0, 10))}</td><td>${r.cy - 1}–${r.cy}</td><td>${esc(r.committee?.name || r.committee_id)}</td><td>${esc(r.committee_id || "")}</td><td>${esc(r.contributor_name || "")}</td><td class="amt">${money(r.contribution_receipt_amount)}</td><td>${sourceLink(r)}</td></tr>`).join("")}
+      </table>
       ${npoGiftNote(ppLink, partial)}`;
   } catch (err) {
     if (el()) el().innerHTML = `<h3>Money given to PACs and campaigns</h3><p class="err">${esc(err.message)}</p>`;
@@ -5239,6 +5242,7 @@ document.addEventListener("click", async e => {
     catch (err) { if (!confirm(`Couldn't load every recipient (${err.message}). Download the spreadsheet with the biggest ones only?`)) { b.disabled = false; b.textContent = label0; return; } }
     finally { b.disabled = false; b.textContent = label0; }
   }
+  if (pageLoads) { const label0 = b.textContent; b.disabled = true; b.textContent = "Loading…"; try { await pageLoads; } finally { b.disabled = false; b.textContent = label0; } }
   if (paysTopUp) { const label0 = b.textContent; b.disabled = true; b.textContent = "Loading payments…"; try { await topUpPays(); } finally { b.disabled = false; b.textContent = label0; } }
   const spot = $("boardCsv");
   if (spot && boardCsv) spot.outerHTML = boardCsv();
