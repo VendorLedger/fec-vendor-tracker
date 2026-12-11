@@ -4171,7 +4171,8 @@ function fromTopFile(t, min, split = false) {
     return cms.get(id);
   };
   const cand = id => t.cn[id] || ["", ""];
-  const b = t.b.filter(r => r[2] >= min).map(r => ({
+  // Refunds and corrections are negative lines; keep the big ones (-$25,000 or more) so totals net them out
+  const b = t.b.filter(r => Math.abs(r[2]) >= min).map(r => ({
     committee_id: r[0], committee: cmte(r[0]), recipient_name: r[1], disbursement_amount: r[2], disbursement_date: r[3],
     line_number: r[4], disbursement_description: r[5], disbursement_purpose_category: r[6], memo_code: r[7] || null,
     transaction_id: r[8], back_reference_transaction_id: r[9] || null, file_number: r[10],
