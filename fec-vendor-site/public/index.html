@@ -712,7 +712,7 @@ let paysTopUp = null;
 const paysCsv = (rows, ids, cycle, kindOf, more = [], raw = null, partial = false, bulk = null) => { const top = byAmount(rows).slice(0, PAYS_MAX);
   paysTopUp = more.some(Boolean) && raw ? { raw, ids, cycle, kindOf, more: more.filter(Boolean) } : null;
   return `<h3 class="csv-only">${top.length.toLocaleString()} largest payments</h3>
-  <div class="csv-only" data-pays-list data-sample data-note="These are the largest payments this site loaded, of every kind (the Kind column says which), not every payment. For the full list, see the FEC's website:"
+  <div class="csv-only" data-pays-list data-sample data-note="These are the largest payments this site loaded, of every kind (the Kind column says which), not every payment. Ads and outreach about candidates are reported separately and are in their own tab. For the full list, see the FEC's website:"
     data-note-link="https://www.fec.gov/data/disbursements/?${ids.map(i => `committee_id=${encodeURIComponent(i)}`).join("&")}&two_year_transaction_period=${cycle}">${otherTable(top, r => KIND_WORD[kindOf(r)] || "")}</div>${viaCsv(rows, partial || more.some(Boolean), bulk)}`; };
 // irs-data/fec_via_<cycle>_<n>.json.gz (tools/build_fec_via.py, rebuilt weekly): for each committee, every vendor paid
 // through a card, payroll company or other go-between, added up from all the breakdown lines in the FEC's bulk spending
@@ -1758,7 +1758,7 @@ async function candidateVendors(id, cycle) {
     const rows = applyMemos(raw, "expenditure_amount", "payee_name");
     const vendors = sumBy(rows, r => r.payee_name, r => r.expenditure_amount);
     el.innerHTML = loadedNote(raw.length, total) + vendorSummary(vendors, r => r.committee?.name) +
-      `<h3>Individual expenses</h3>` + ieTable(rows.slice(0, 50)) +
+      `<h3>The 50 largest ad expenses</h3>` + ieTable(rows.slice(0, 50)) +
       (rows.length > 50 ? `<p class="note">Showing the 50 largest.</p>` : "");
   } catch (err) { showError(el, err); }
 }
@@ -2054,7 +2054,7 @@ async function showGroup(id, name) {
     html += `<h3>Paid for ads & outreach about candidates</h3>`;
     html += ie.rows.length
       ? (useBulkIe ? `<p class="note">The total above, ${money(ieSum)}, counts every ad and outreach expense in the FEC's bulk files. The list below shows the ${ieRaw.toLocaleString()} largest of ${ie.total.toLocaleString()} expense records.</p>` : loadedNote(ieRaw, ie.total)) + vendorSummary(ieVendors, r => r.candidate_name ? `${r.support_oppose_indicator === "O" ? "Against" : "For"} ${r.candidate_name}` : "", "Example candidate")
-        + `<details><summary class="msg" style="cursor:pointer;margin-top:10px">Show individual expenses</summary>${ieTable(ie.rows.slice(0, 50))}</details>`
+        + `<details><summary class="msg" style="cursor:pointer;margin-top:10px">Show the 50 largest ad expenses</summary>${ieTable(ie.rows.slice(0, 50))}</details>`
       : `<p class="msg">None reported this cycle.</p>`;
     if (coordSum > 0) {
       const cRows = applyMemos(coord?.rows || [], "expenditure_amount", "payee_name");
@@ -4803,7 +4803,7 @@ async function resultsXlsx() {
   const isUrl = t => /^https?:\/\/\S+$/.test(t);
   const FOOT = "&amp;L&amp;8Source: Where the Money Goes · vendorledger.org&amp;R&amp;8Page &amp;P of &amp;N";
   // One sheet's XML. rows: [[{v, s, link, sheetLink, f}]]; widths: column widths
-  const sheet = (rows, widths, { freeze = 0, filter = "", merges = [], heights = {} } = {}) => {
+  const sheet = (rows, widths, { freeze = 0, filter = "", merges = [], heights = {}, color = "" } = {}) => {
     const links = [], inner = [];
     const body = rows.map((r, i) => `<row r="${i + 1}"${heights[i] ? ` ht="${heights[i]}" customHeight="1"` : ""}>${r.map((c, j) => {
       if (!c) return "";
@@ -4816,7 +4816,7 @@ async function resultsXlsx() {
     }).join("")}</row>`).join("");
     const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>
+<sheetPr>${color ? `<tabColor rgb="FF${color}"/>` : ""}<pageSetUpPr fitToPage="1"/></sheetPr>
 <sheetViews><sheetView workbookViewId="0" showGridLines="0">${freeze ? `<pane ySplit="${freeze}" topLeftCell="A${freeze + 1}" activePane="bottomLeft" state="frozen"/>` : ""}</sheetView></sheetViews>
 <cols>${widths.map((w, j) => `<col min="${j + 1}" max="${j + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>
 <sheetData>${body}</sheetData>${filter ? `<autoFilter ref="${filter}"/>` : ""}${merges.length ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : ""}${links.length || inner.length ? `<hyperlinks>${links.map((l, k) => `<hyperlink ref="${l.ref}" r:id="rId${k + 1}"/>`).join("")}${inner.map(l => `<hyperlink ref="${l.ref}" location="${x(`'${l.to.replace(/'/g, "''")}'!A1`)}" display="${x(l.to)}"/>`).join("")}</hyperlinks>` : ""}
@@ -4828,6 +4828,9 @@ async function resultsXlsx() {
     return { xml, rels };
   };
   const sheets = [], used = new Set();
+  // Tab colors match the page's tiles: ads blue, vendors dark blue, gifts green, refunds and other gray, coordinated purple
+  const tabColor = n => /\bads?\b|outreach/i.test(n) ? "5B7BB0" : /coordinated/i.test(n) ? "8A6FB0" : /sent to other|groups|gifts|given/i.test(n) ? "2F8A5E"
+    : /loan|refund/i.test(n) ? "A7B0BD" : /candidate|race/i.test(n) ? "C9A227" : /vendor|payment|paid|cards|expense|purpose|money was for/i.test(n) ? "2B4C7E" : "";
   const name = t => {   // Excel sheet names: 31 characters, no : \ / ? * [ ], each different
     const full = String(t).replace(/[:\\/?*[\]]/g, " ").replace(/\s+/g, " ").trim();
     let base = (full.length <= 28 ? full : full.slice(0, 29).replace(/\s+\S*$/, "")).trim() || "Table", n = base, i = 2;
@@ -4923,7 +4926,7 @@ async function resultsXlsx() {
       for (const l of e.links || []) { S.push([{ v: "", s: 15 }, { v: `${l.text} return (PDF)`, s: 9, link: l.href }]); merges.push(`B${S.length}:${col(W - 1)}${S.length}`); }
     }
   }
-  sheets.push({ name: "Summary", ...sheet(S, [52, 18, 16, 66], { merges, heights }) });
+  sheets.push({ name: "Summary", ...sheet(S, [52, 18, 16, 66], { merges, heights, color: "1F2937" }) });
   if (spent && typeof spent.disbursements === "number") {
     const F = [[{ v: SPENT_TAB, s: 3 }], [{ v: title, s: 2 }], [{ v: fecWhen, s: 2 }]];
     const prof = `https://www.fec.gov/data/committee/${encodeURIComponent(fecIds[0])}/?cycle=${encodeURIComponent(fecMark.dataset.fecCycle)}`;
@@ -4937,7 +4940,7 @@ async function resultsXlsx() {
     const cash = FEC_CASH.filter(([, f]) => typeof spent[f] === "number");
     if (cash.length) { F.push([], [{ v: "Cash and debts", s: 4 }, { v: "Amount", s: 4 }]); for (const [label, f] of cash) F.push([{ v: label, s: 5 }, { v: spent[f], s: 7 }]); }
     F.push([], [{ v: "Newly filed reports can take up to 48 hours to show up in the FEC's totals.", s: 2 }]);
-    sheets.push({ name: SPENT_TAB, ...sheet(F, [58, 20], { merges: [] }) });
+    sheets.push({ name: SPENT_TAB, ...sheet(F, [58, 20], { merges: [], color: "6B7280" }) });
   }
 
   // One sheet per table: its heading, then a header row frozen in place with filter buttons, and a total row
@@ -4970,7 +4973,7 @@ async function resultsXlsx() {
       R.push([...Array(ncol).keys()].map(j => j === 0 ? { v: t.sample ? `Total of these ${body.length.toLocaleString()}` : "Total", s: 18 }
         : moneyCols.includes(j) ? { v: body.reduce((a, r) => a + (money(r.cells[j]) || 0), 0), f: `SUBTOTAL(109,${col(j)}${first}:${col(j)}${last})`, s: 19 } : { v: "", s: 23 }));
     }
-    sheets.push({ name: t.sheet, headRow: headAt + 1, ...sheet(R, widths, { freeze: headAt + 1, filter: t.rows[0]?.head ? `A${headAt + 1}:${col(ncol - 1)}${last}` : "", heights: { [headAt]: 30, 0: 22 },
+    sheets.push({ name: t.sheet, headRow: headAt + 1, ...sheet(R, widths, { color: tabColor(t.sheet), freeze: headAt + 1, filter: t.rows[0]?.head ? `A${headAt + 1}:${col(ncol - 1)}${last}` : "", heights: { [headAt]: 30, 0: 22 },
       merges: ncol > 1 ? [...Array(headAt).keys()].map(i => `A${i + 1}:${col(ncol - 1)}${i + 1}`) : [] }) });
   }
   // Defined names: filter ranges, and the header row repeated at the top of every printed page
