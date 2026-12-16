@@ -3119,13 +3119,14 @@ async function showVendor(q) {
     const fecWanted = who.camp || who.outside || who.party, otherWanted = who.irs || who.npo || who.state;
     let fecData = null;
     const fecP = Promise.all([
-      who.outside || who.party ? soft(fecAllSpellings("/schedules/schedule_e/", { cycle, ...ieParams(cycle) }, "payee_name", spellings)) : none,
+      who.outside || who.party ? soft(vendorAds(cycle, spellings, nameMatch)) : none,
       // Regular spending: the largest payments one by one (1 lookup per spelling), plus the FEC's own totals for each
       // payer, which cover every smaller payment and refund (see vendorTotals and fillFromTotals)
       spenderTypes.length ? soft(fecAllSpellings("/schedules/schedule_b/", { two_year_transaction_period: cycle, spender_committee_type: spenderTypes, sort: "-disbursement_amount" }, "recipient_name", spellings, 1)) : none,
       who.party ? soft(fecAllSpellings("/schedules/schedule_f/", { cycle, sort: "-expenditure_amount" }, "payee_name", spellings)) : none,
       spenderTypes.length ? vendorTotals(spellings, cycle).catch(() => null) : null,
     ]).then(async ([ie, other, sf, totals]) => {
+      if (ie.err) fecErr = fecErr || ie.err;   // the smaller ad lines couldn't be looked up; the big ones are still there
       if (spenderTypes.length) other = await fillFromTotals(other, totals, spenderTypes).catch(() => other);
       const ecRows = who.outside ? (await soft(getElectioneering(cycle), [])).filter(r => keys.some(k => vendorMatchKey(r.payee_name).includes(k))) : [];
       return (fecData = { ie, other, sf, ecRows });
@@ -3218,10 +3219,11 @@ async function showVendor(q) {
       ].filter(Boolean);
       let html = `<div class="card" data-vsearch="${searchNo}">${printBar()}<h2>Payments to "${esc(q)}"</h2>${printStamp(srcs)}
         <p class="msg" style="margin:0"><b>${cycle - 1}–${cycle} election cycle.</b> Payments made by ${listJoin(paidBy)}.
-          ${who.outside ? `FEC outside groups' ad spending is counted from their ${useNotices(cycle) ? "24- and 48-hour reports" : "regular reports"}.` : ""}</p>
+          ${who.outside ? `FEC outside groups' ad spending is counted from their ${useNotices(cycle) ? "24- and 48-hour reports" : "regular reports"}.` : ""}
+          ${ie.asOf ? `Ad payments of ${money(ie.min)} or more come from the FEC's full data files (through ${esc(ie.asOf)}), the same as Top vendors; smaller ones are looked up live.` : ""}</p>
         ${who.state ? `<p class="msg" style="margin:4px 0 0">State reports included: ${STATES.map(s => `<abbr title="${STATE_NAME[s]}${s === "GA" ? " (from January 2024)" : ""}">${s}</abbr>`).join(" ")}${STATE_CYCLES.includes(Number(cycle)) ? "" : ` (state data covers ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")} only, so none for this cycle)`}.</p>` : ""}
         ${fecPending() ? `<p class="msg" style="margin:8px 0"><b>⏳ Still loading FEC results</b> (${listJoin(["camp", "outside", "party"].filter(k => who[k]).map(k => KIND[k].plural))} in federal races). The ${listJoin([who.irs && "527 group", who.npo && "nonprofit", who.state && "state"].filter(Boolean))} results are below now; the totals will update by themselves when the FEC answers, usually within a few seconds.</p>` : ""}
-        ${fecErr ? `<p class="err"><b>FEC results are missing:</b> ${esc(fecErr.message)} The IRS, 990 and state results below are complete.</p>` : ""}
+        ${fecErr ? `<p class="err"><b>FEC results are missing:</b> ${esc(fecErr.message)} ${ie.asOf ? `Ad payments of ${money(ie.min)} or more are still included (from the FEC's full data files), but smaller ads and other FEC payments may be missing. ` : ""}The IRS, 990 and state results below are complete.</p>` : ""}
         <p class="note">Searched these spellings: ${spellings.map(x => `“${esc(x)}”`).join(", ")}. To add another, separate spellings with commas, e.g. <i>TargetSmart, Target Smart</i>.</p>${hint}`;
       if (!pay.length) {
         $("results").innerHTML = html + (fecPending() ? `<p>Nothing found yet outside the FEC. Waiting for the FEC results…</p></div>` : `${frHtml || `<p>No payments found. Try a shorter name (for example, one distinctive word), a different cycle, or tick more boxes.</p>`}</div>`);
@@ -4266,6 +4268,22 @@ function fromTopFile(t, min, split = false) {
     camp: set(typed(["H", "S", "P"])),
     party: { b: set(typed(["X", "Y"])), f },
   };
+}
+
+// Ad spending (independent expenditures) paid to a vendor. The big lines ($25,000 or more) come from the same full
+// FEC file as Top vendors, so the two pages agree and big ad firms aren't cut short by the lookup limit; only the
+// smaller lines are looked up live. Without the file (or for very new data) it's all looked up live, as before.
+async function vendorAds(cycle, spellings, match) {
+  const path = "/schedules/schedule_e/", params = { cycle, ...ieParams(cycle) };
+  const t = await getTopFile(cycle);
+  const fromFile = t && fromTopFile(t, t.min);
+  if (!fromFile) return fecAllSpellings(path, params, "payee_name", spellings);
+  const big = fromFile.data.ie.rows.filter(r => match(r.payee_name));
+  let small = { rows: [], total: 0 }, err = null;
+  try { small = await fecAllSpellings(path, { ...params, max_amount: t.min - 0.01 }, "payee_name", spellings); }
+  catch (e) { err = e; }
+  const smallRows = small.rows.filter(r => Math.abs(r.expenditure_amount) < t.min);
+  return { rows: [...big, ...smallRows], total: big.length + small.total - (small.rows.length - smallRows.length), asOf: t.as_of, min: t.min, err };
 }
 
 // Which side each group is on, judged by its ad & outreach spending:
