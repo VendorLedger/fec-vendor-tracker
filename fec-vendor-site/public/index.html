@@ -626,7 +626,7 @@ if (SIGN_IN) {
     <ul>
       <li><b>Ads and outreach about candidates:</b> independent expenditures for or against a candidate, including the 24- and 48-hour reports filed just before elections.</li>
       <li><b>Paid to vendors and people:</b> staff, consultants, ad firms, lawyers, rent, fees and so on.</li>
-      <li><b>Sent to other groups:</b> gifts and transfers to PACs, parties and campaigns. The spreadsheet lists every one, with a link to the FEC report.</li>
+      <li><b>Sent to other groups:</b> gifts and transfers to PACs, parties and campaigns, and anything else paid to them, such as a state party's fee for voter file access (the Purpose column says what each was for). The spreadsheet lists every one, with a link to the FEC report.</li>
       <li><b>Passed along from donors:</b> gifts that donors made through the group and earmarked for a candidate or committee. The group only forwards the money, so it's kept apart from the group's own giving. Found by the words "earmarked" or "conduit" on its reports.</li>
       <li><b>Loan repayments, refunds and other:</b> paying back loans, refunding donors and moving money between its own accounts.</li>
       <li><b>Coordinated with candidates' campaigns</b> (parties only): spending a party does in agreement with its candidates.</li>
@@ -2390,7 +2390,7 @@ async function staffFill(el, ids, cycle) {
 function topFive(ieRows, otherRows, partial, restTotal = 0, restCount = 0) {
   const pays = [
     ...ieRows.map(r => ({ name: r.payee_name, amt: r.expenditure_amount || 0, n: 1 })),
-    ...otherRows.filter(r => conduitOk(r) && !isTransferNotBought(r) && !isSelfPayment(r))
+    ...otherRows.filter(r => conduitOk(r) && !isTransfer(r) && !isSelfPayment(r))
       .map(r => ({ name: r.recipient_name, amt: r.disbursement_amount || 0, n: r._n || 1 })),
   ];
   const all = sumBy(pays, p => vendorKey(p.name), p => p.amt, p => p.n);
@@ -2628,9 +2628,9 @@ async function showGroup(id, name) {
     // vendors and people (staff, consultants, rent…), gifts and transfers to other groups, and the rest (loan
     // repayments, refunds to donors, moves between the group's own accounts).
     const sum = rows => rows.reduce((a, r) => a + (r.disbursement_amount || 0), 0);
-    const isGift = r => isTransferNotBought(r) && !/LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|LOSS|LIQUIDAT/i.test(purposeText(r))
+    const isGift = r => isTransfer(r) && !/LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|LOSS|LIQUIDAT/i.test(purposeText(r))
       && (!!r.recipient_committee_id || /CONTRIBUTION|DONATION|TRANSFER/i.test(purposeText(r)));
-    const kindOf = r => conduitOk(r) && !isTransferNotBought(r) && !isSelfPayment(r) ? "vendor" : isGift(r) && !isSelfPayment(r) ? "gift" : "other";
+    const kindOf = r => conduitOk(r) && !isTransfer(r) && !isSelfPayment(r) ? "vendor" : isGift(r) && !isSelfPayment(r) ? "gift" : "other";
     const vendorItems = countedItems.filter(r => kindOf(r) === "vendor");
     const giftItems = countedItems.filter(r => kindOf(r) === "gift");
     const restItems = countedItems.filter(r => kindOf(r) === "other");
@@ -2768,7 +2768,7 @@ async function showGroup(id, name) {
          ${allVendorsCsv(vendorRows, v => v.key, restVendor >= 1 ? restVendor : 0, restCount, full ? restVendor < 1 : !partialOther)}${paysCsv(otherItems, [id], cycle, kindLabel, [other.next], [...other.rows, ...extra.rows])}${paysDetails(byAmount(vendorItems))}`
       : `<p class="msg">None reported this cycle.</p>`;
     html += `<div id="gstaff"></div>`;
-    if (giftRows.length) html += `<h3>Money sent to other groups</h3><p class="note">Gifts and transfers to other PACs, super PACs, parties and campaigns. "Affiliated" groups are part of the same organization. Click a name to see what that group spent.</p>
+    if (giftRows.length) html += `<h3>Money sent to other groups</h3><p class="note">Gifts and transfers to other PACs, super PACs, parties and campaigns. Money paid to a party or PAC for something, like voter file access, is here too: the Purpose column says what it was for. "Affiliated" groups are part of the same organization. Click a name to see what that group spent.</p>
       <div class="scroll"><table data-nocsv><tr><th>Sent to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${giftRows.slice(0, 50).map(g => `<tr><td>${g.sample.recipient_committee_id ? groupLink(g.sample.recipient_committee_id, g.sample.recipient_name || g.sample.recipient_committee_id) : esc(g.sample.recipient_name || "")}</td><td><small class="msg">${esc(g.sample.disbursement_description || "")}</small></td><td class="amt">${g.count.toLocaleString()}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
       </table></div>${allGiftsCsv(giftRows, restGift, [id], cycle)}`;
@@ -5078,15 +5078,9 @@ const purposeText = r => `${r.disbursement_description || ""} ${r.disbursement_p
 // Crypto donations turned into cash ("bitcoins received, liquidated") aren't spending either.
 const isTransfer = r => !!r.recipient_committee_id
   || /CONTRIBUTION|DONATION|TRANSFER|LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|REALIZED LOSS|LOSS ON INVESTMENT|INVESTMENT LOSS|LIQUIDAT/i.test(purposeText(r));
-// Something bought from another committee is a vendor payment, not a gift: Swing Left paid the Washington State Democratic
-// Central Committee $25,000 for "voter file access". Told apart by the report line (21B, operating expenses) plus a purpose
-// that doesn't read like a gift. The Top vendors boards already count these: the FEC's bulk file of operating expenses
-// doesn't say whether the payee is a committee. Used on group pages (see kindOf there).
-const GIFT_WORDS = /CONTRIBUT|DONAT|TRANSFER|\bGRANT|\bGIFT|EARMARK|CONDUIT|PROCEEDS|JOINT FUNDRAIS|\bJFC\b/i;
-const boughtFromCmte = r => !!r.recipient_committee_id && /21B$/i.test(String(r.line_number || "")) && !!(r.disbursement_description || "").trim()
-  && !GIFT_WORDS.test(purposeText(r)) && !/LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|REALIZED LOSS|LOSS ON INVESTMENT|INVESTMENT LOSS|LIQUIDAT/i.test(purposeText(r));
-const isTransferNotBought = r => isTransfer(r) && !boughtFromCmte(r);
-
+// A payment to another committee stays under "Sent to other groups" even when it bought something (Swing Left paid the
+// Washington State Democratic Central Committee $25,000 for "voter file access"; presidential campaigns pay state parties
+// far more for the same). The user's call, 2026-12-16: the money went to a party, and the Purpose column says what it was for.
 // Donation-processing platforms: they pass donors' money to candidates and aren't groups spending to win races.
 const CONDUITS = { C00401224: "ActBlue", C00694323: "WinRed" };
 // Most of what ActBlue and WinRed report is donations passed along to candidates, which isn't vendor spending.
