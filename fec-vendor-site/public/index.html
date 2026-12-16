@@ -365,6 +365,8 @@ if (SIGN_IN) {
   #printSheet .ps-detail h3 { margin-top: 14px; }
   #printSheet tr { break-inside: avoid; }
   #printSheet h3, #printSheet .ps-sec-msg { break-after: avoid; }
+  #printSheet .ps-staff { columns: 3; column-gap: 18px; font-size: 9pt; line-height: 1.35; }
+  #printSheet .ps-staff div { break-inside: avoid; border-bottom: 1px solid #ddd; padding: 1px 0; }
   #printSheet table.ps-team td:first-child { width: 27%; }
   #printSheet table.ps-team td.amt { width: 14%; }
   #printSheet table.team td { border-top: none; }
@@ -3127,6 +3129,7 @@ function sheetTable(sec, n, short) {
 }
 // "Who's on the team" on the fact sheet: one line for each job, naming its biggest firms
 const TEAM_SHEET = 3;   // firms named on each line
+const STAFF_SHEET = 270;   // staff names printed in the detail pages (about two pages, in three columns)
 function teamSheet(table) {
   const jobs = [];
   for (const tr of table.rows) {
@@ -3172,12 +3175,20 @@ function buildPrintSheet() {
   const teamHtml_ = teamTable ? teamSheet(teamTable) : "";
   const teamRows = teamTable ? [...teamTable.rows].filter(tr => !tr.querySelector("th")) : [];
   const teamDetail = teamHtml_ ? sheetTable({ heading: "Who's on the team", msg: "Vendors grouped by the kind of work written on the reports. The 6 biggest for each job, at most.", table: teamTable, rows: teamRows, all: teamRows.length }, teamRows.length) : "";
+  // Staff on the payroll: names only, in three columns, in the detail pages
+  const staffTable = root.querySelector("table.staff");
+  const staffNames = staffTable ? [...staffTable.rows].filter(tr => !tr.querySelector("th")).map(tr => tr.cells[0].textContent.replace(/\s+/g, " ").trim()).filter(Boolean) : [];
+  const staffDetail = staffNames.length ? `<h3>Staff on the payroll</h3>
+    <p class="msg ps-sec-msg">${staffNames.length.toLocaleString()} ${staffNames.length === 1 ? "person" : "people"} paid as staff. Names only, most paid first, reading down each column.</p>
+    <div class="ps-staff">${staffNames.slice(0, STAFF_SHEET).map(n => `<div>${esc(n)}</div>`).join("")}</div>
+    ${staffNames.length > STAFF_SHEET ? `<p class="note ps-more">+ ${(staffNames.length - STAFF_SHEET).toLocaleString()} more on the full page.</p>` : ""}` : "";
   const factPages = teamHtml_ ? 2 : 1;
   const srcBoxHtml = sourceBox(root, source?.textContent || "");
   const none = emptySections(root);
   const noneHtml = none.length ? `<h3>Checked, nothing found</h3>${none.map(s => `<p class="msg ps-sec-msg"><b>${esc(s.heading)}:</b> ${esc(s.msg)}${s.links.length ? ` ${s.links.map(l => `<a href="${esc(l.href)}">${esc(l.text)}</a>`).join(" · ")}` : ""}</p>`).join("")}` : "";
   const printed = (source?.textContent.trim().match(/^Printed [^·]+/) || [`Printed ${new Date().toLocaleString()} `])[0].trim();
-  const detail = teamDetail + secs.map(s => sheetTable(s, Math.min(DETAIL_ROWS, s.rows.length))).join("");
+  const detailLists = secs.map(s => sheetTable(s, Math.min(DETAIL_ROWS, s.rows.length))).join("");
+  const detail = teamDetail ? teamDetail + staffDetail + detailLists : detailLists + staffDetail;
   let sheet = $("printSheet");
   if (!sheet) { sheet = document.createElement("div"); sheet.id = "printSheet"; document.body.appendChild(sheet); }
   const tilesClone = tiles ? tiles.cloneNode(true) : null;
@@ -3225,7 +3236,7 @@ function buildPrintSheet() {
   const fact = Math.max(1, Math.min(factPages, Math.ceil((f.getBoundingClientRect().height - 2) / onePage)));
   const pages = fact + Math.max(1, Math.ceil(d.getBoundingClientRect().height / onePage));
   sheet.classList.remove("ps-measure");
-  return { pages, fact, extra: !showsAll && (secs.length > 0 || teamRows.length > 0) };
+  return { pages, fact, extra: (!showsAll && (secs.length > 0 || teamRows.length > 0)) || staffNames.length > 0 };
 }
 function printSheet(withDetail) {
   document.body.classList.add("print-sheet");
@@ -3241,7 +3252,7 @@ function printSummary() {
   const box = document.createElement("div");
   box.id = "printChoice"; box.className = "no-print";
   box.innerHTML = `<div role="dialog" aria-modal="true" aria-labelledby="pcTitle"><h3 id="pcTitle">Print summary</h3>
-    <p class="msg">The fact sheet fits on ${fact > 1 ? "two pages" : "one page"}. Detail adds the top ${DETAIL_ROWS} of each list.</p>
+    <p class="msg">The fact sheet fits on ${fact > 1 ? "two pages" : "one page"}. Detail adds the top ${DETAIL_ROWS} of each list${$("results").querySelector("table.staff") ? " and the staff on the payroll" : ""}.</p>
     <div class="pc-btns"><button type="button" data-pc="1">🖨 ${fact}-page fact sheet</button>
     <button type="button" class="secondary" data-pc="2">🖨 Fact sheet + detail (about ${pages} pages)</button>
     <button type="button" class="link" data-pc="0">Cancel</button></div></div>`;
