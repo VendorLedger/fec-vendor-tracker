@@ -431,9 +431,9 @@ if (SIGN_IN) {
       </span>
       <select id="stPick" hidden aria-label="State"></select>
       <select id="side" hidden>
-        <option value="dem">Democratic side only</option>
+        <option value="dem" selected>Democratic side only</option>
         <option value="rep">Republican side only</option>
-        <option value="all" selected>Both parties</option>
+        <option value="all">Both parties</option>
       </select>
       <select id="cycle"></select>
       <button type="submit">Search</button>
@@ -692,7 +692,7 @@ $("tabs").addEventListener("change", () => {
   setMode(mode());
   const had = $("results").childElementCount || $("picks").childElementCount;
   $("q").value = ""; $("picks").innerHTML = ""; $("results").innerHTML = ""; pickTopic(null);
-  $("side").value = "all";
+  $("side").value = mode() === "vendor" ? "all" : "dem";   // leaderboards start on the Democratic side; vendor pages on both
   try { if (had && location.search) history.pushState({ n: pageNo() + 1 }, "", location.pathname); } catch (err) { /* opened as a file */ }
   if (mode() === "dems28") showDems28();
   // The leaderboards are ready-made and quick, so show them right away (no second click on "Show leaderboard")
