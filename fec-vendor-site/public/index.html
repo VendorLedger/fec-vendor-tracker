@@ -182,7 +182,7 @@ if (SIGN_IN) {
   .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 15px; }
   th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  table.team tr.teamfirst td { border-top: 2px solid var(--line); }   /* Who's on the team: a heavier line where each job starts */
+  table.team tr.teamfirst td, table.team tr.teamrest td { border-top: 2px solid var(--line); }   /* Who's on the team: a heavier line where each job starts */
   table.team td:first-child { min-width: 9em; }
   tr.d28top td { border-bottom: none; padding-bottom: 3px; }   /* a person's committees, one per line, kept together */
   tr.d28more td { padding-top: 3px; }
@@ -370,7 +370,7 @@ if (SIGN_IN) {
   #printSheet table.ps-team td:first-child { width: 27%; }
   #printSheet table.ps-team td.amt { width: 14%; }
   #printSheet table.team td { border-top: none; }
-  #printSheet table.team tr.teamfirst td { border-top: 1.5px solid #999; }
+  #printSheet table.team tr.teamfirst td, #printSheet table.team tr.teamrest td { border-top: 1.5px solid #999; }
   #printChoice { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 1000; }
   #printChoice > div { background: var(--card, #fff); border-radius: 12px; padding: 20px 22px; max-width: 400px; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
   #printChoice h3 { margin: 0 0 6px; }
@@ -1320,7 +1320,7 @@ async function showStateCandidate(st, id, name) {
         <div class="total n"><div>Vendors and people paid</div><div class="num">${vendors.length.toLocaleString()}</div></div>
         <div class="total n"><div>Payments</div><div class="num">${pays.length.toLocaleString()}</div></div>
       </div>
-      ${teamHtml(pays.map(p => ({ name: p.name, amt: p.amt || 0, pur: p.purpose, n: 1 })), all[0]?.kind === "camp" ? "campaign" : "committee")}
+      ${teamHtml(pays.map(p => ({ name: p.name, amt: p.amt || 0, pur: p.purpose, n: 1 })), all[0]?.kind === "camp" ? "campaign" : "committee", "", { paid: total })}
       ${race.lists}
       <h3>Vendors the ${all[0]?.kind === "camp" ? "campaign" : "committee"} paid</h3><div class="limited"><div class="scroll"><table data-total="${vendors.length}" data-sum="${total}" data-noun="vendors and people"><tr><th data-split="Vendor or person|City">Vendor or person</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${limitRows(vendors.map(v => `<tr><td>${vendorLink(v.sample.name)}${v.sample.city || v.sample.pst ? `<br><small class="msg">${esc([v.sample.city, v.sample.pst].filter(Boolean).join(", "))}</small>` : ""}</td>
@@ -1991,7 +1991,7 @@ async function campaignSpending(id, cycle) {
         ${allVendorsCsv(vendors, v => v.sample.recipient_name, complete ? restVendor : 0, restCount, complete ? restVendor <= 0 : shown >= total)}${paysCsv(all, used.map(c => c.committee_id), cycle, kindOf, loads.map(l => l.next), loads.flatMap((l, i) => [...l.rows, ...extras[i].rows]))}${paysDetails(byAmount(pays))}` : `<p class="msg">No payments to vendors reported.</p>`}
       <p class="note">Payments the campaign made to vendors and people, largest first. Gifts to other committees, refunds, loan repayments and money moved between its own accounts are left out.
         Click the campaign's name for everything it reported.</p>`;
-    teamFill($("cteam"), used.map(c => c.committee_id), cycle, pays);
+    teamFill($("cteam"), used.map(c => c.committee_id), cycle, pays, complete ? { vendors, paid } : null);
   } catch (err) { setRaceTiles(null, false, true); if ($("cteam")) $("cteam").innerHTML = ""; showError(el, err); }
 }
 
@@ -2053,12 +2053,14 @@ function teamJob(pur) {
 }
 const TEAM_ROWS = 6;   // vendors shown for each job
 // pays: [{ name, amt, pur, n }], vendor payments only (no transfers, refunds or loans). who: "campaign" or "committee".
-function teamHtml(pays, who = "campaign", source = "") {
+function teamHtml(pays, who = "campaign", source = "", known = null) {
   const names = [...new Set(TEAM_JOBS.map(x => x[0]))], jobs = new Map(names.map(n => [n, new Map()]));
+  const found = new Map();   // each vendor: everything found for it, and its line under each job
   let sorted = 0, all = 0;
   for (const p of pays) {
     all += p.amt || 0;
     const j = teamJob(p.pur), k = mk(p.name);
+    if (k) { const f = found.get(k) || { all: 0, jobs: new Set() }; f.all += p.amt || 0; if (j >= 0) f.jobs.add(TEAM_JOBS[j][0]); found.set(k, f); }
     if (j < 0 || !k) continue;
     sorted += p.amt || 0;
     const J = jobs.get(TEAM_JOBS[j][0]);
@@ -2068,6 +2070,30 @@ function teamHtml(pays, who = "campaign", source = "") {
     v.names.set(p.name, (v.names.get(p.name) || 0) + Math.abs(p.amt || 0));
     const said = String(p.pur).replace(/\s+/g, " ").trim(), pk = said.toUpperCase(), old = v.purs.get(pk);
     v.purs.set(pk, { said: old?.said || said, amt: (old?.amt || 0) + Math.abs(p.amt || 0) });
+  }
+  // known: the exact total paid to vendors and people, and (federal campaigns) the FEC's own total for each vendor.
+  // The payments above can fall short of those: recent payments under $25,000 and vendors paid under $5,000 in all aren't
+  // in the files they come from. A firm doing one kind of work here has its line raised to the FEC's total for it;
+  // whatever is still missing becomes one closing line, so the table adds up to the total on the tile.
+  let rest = 0;
+  if (known) {
+    const fecBy = new Map();
+    for (const e of known.vendors || []) {
+      const k = mk(e.sample?.recipient_name || e.key);
+      if (!k) continue;
+      const x = fecBy.get(k) || { total: 0, count: 0 };
+      x.total += e.total || 0; x.count += e.count || 0; fecBy.set(k, x);
+    }
+    for (const [k, f] of found) {
+      const e = fecBy.get(k);
+      if (!e || f.jobs.size !== 1) continue;
+      const v = jobs.get([...f.jobs][0]).get(k), gap = e.total - f.all;
+      // Only while the campaign's total has room for it, so nothing is counted twice
+      if (!v || gap < 0.5 || v.total < 0.9 * f.all || gap > known.paid - all + 0.5) continue;
+      if (Math.abs(v.total - f.all) < 0.5 && e.count > v.count) v.count = e.count;
+      v.total += gap; sorted += gap; all += gap;
+    }
+    rest = known.paid - all;
   }
   const biggest = m => [...m.entries()].sort((a, b) => b[1] - a[1])[0][0];
   const shown = names.map(n => ({ job: [n], order: TEAM_JOBS.find(x => x[0] === n)[2], list: [...jobs.get(n).values()].filter(v => v.total >= 0.5).sort((a, b) => b.total - a.total) }))
@@ -2082,12 +2108,22 @@ function teamHtml(pays, who = "campaign", source = "") {
         <td>${vendorLink(biggest(v.names))}</td><td><small class="msg">${esc(said.length > 70 ? said.slice(0, 67) + "…" : said)}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`;
     });
   });
+  // Closing lines, when the exact total is known and the parts add up to it
+  const restRow = (label, what, amt) => `<tr class="teamrest"><td><b>${label}</b></td><td colspan="2"><small class="msg">${what}</small></td><td hidden></td><td class="amt"></td><td class="amt">${money(amt)}</td></tr>`;
+  if (known && rest > -0.5) {
+    // Each figure is shown in whole dollars, so the "not sorted" line is worked out from the figures as shown: the column then adds up exactly
+    const jobsShown = shown.reduce((a, x) => a + Math.round(x.list.reduce((b, v) => b + v.total, 0)), 0);
+    const unsortedShown = Math.round(known.paid) - jobsShown - (rest >= 0.5 ? Math.round(rest) : 0);
+    if (unsortedShown >= 1) rows.push(restRow("Not sorted into a job", "Staff pay, travel, rent, food, fees and taxes, and purposes that don't name a job", unsortedShown));
+    if (rest >= 0.5) rows.push(restRow("Small and recent payments", "Recent payments under $25,000 and vendors paid less than $5,000 in all. The FEC's totals count them, but not what each was for.", rest));
+    rows.push(restRow("Total", `Paid to vendors and people by the ${who}`, known.paid));
+  }
   return `<h3>Who's on the team</h3>
     <p class="msg">The ${who}'s vendors, grouped by the kind of work written on its reports. The ${TEAM_ROWS} biggest for each job, at most.</p>
     <div class="scroll"><table class="team"><tr><th>Job</th><th>Vendor or person</th><th>What the report says</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
     ${rows.join("")}</table></div>
     <p class="note"><b>How this is sorted:</b> by the purpose the ${who} wrote on each payment, such as "direct mail" or "polling". Purposes are often vague, so a firm under "Strategy & general consulting" may be doing something more specific, a "media buy" can be TV, radio or online ads, and a firm paid for two kinds of work is listed twice.
-    Staff pay, travel, rent, food, fees and taxes aren't sorted. ${all > 0 ? `${money(sorted)} of the ${money(all)} paid to vendors and people could be sorted this way.` : ""} ${source}</p>`;
+    Staff pay, travel, rent, food, fees and taxes aren't sorted. ${all > 0 ? `${money(sorted)} of the ${money(known && rest > -0.5 ? known.paid : all)} paid to vendors and people could be sorted this way.` : ""} ${source}</p>`;
 }
 // A federal campaign's vendor payments with their purposes, from the ready-made FEC file (every payment of $25,000 or more,
 // plus smaller ones added up per vendor and purpose), so the team isn't judged from the largest payments alone
@@ -2116,7 +2152,7 @@ function teamNewer(t, ids, loaded) {
 }
 // Fills in the team section on a federal candidate's page once the campaign's committees are known.
 // loaded: the payments the page already has (the largest ones), used when there's no ready-made file for the cycle.
-async function teamFill(el, ids, cycle, loaded) {
+async function teamFill(el, ids, cycle, loaded, known = null) {
   if (!el) return;
   const t = await getTopFile(cycle).catch(() => null);
   if (!el.isConnected) return;
@@ -2129,8 +2165,10 @@ async function teamFill(el, ids, cycle, loaded) {
   const pays = full ? [...teamPaysFromTop(t, ids), ...newer.map(shape)] : loaded.map(shape);
   const staff = await staffHtml(ids, cycle, t, loaded, "campaign").catch(() => "");
   if (!el.isConnected) return;
-  el.innerHTML = teamHtml(pays, "campaign", full ? `From the FEC's full data files (through ${esc(t.as_of)}) plus large payments on newer reports; vendors paid less than $5,000 in all may be missing, so totals here can be a little below the vendor list.`
-    : "Based on the campaign's largest payments only, so vendors paid in smaller amounts may be missing.") + staff;
+  el.innerHTML = teamHtml(pays, "campaign", !full ? "Based on the campaign's largest payments only, so vendors paid in smaller amounts may be missing."
+    : `From the FEC's full data files (through ${esc(t.as_of)}) plus large payments on newer reports. ` + (known
+      ? `Smaller recent payments aren't in those, so a firm doing one kind of work is raised to the FEC's total for it, and the rest is the "Small and recent payments" line. A firm paid for two kinds of work can show a little less here than in the vendor list.`
+      : `Vendors paid less than $5,000 in all may be missing, so totals here can be a little below the vendor list.`), full ? known : null) + staff;
 }
 
 // ---------- Staff on the payroll ----------
@@ -3142,9 +3180,10 @@ function sheetTable(sec, n, short) {
 const TEAM_SHEET = 3;   // firms named on each line
 const STAFF_SHEET = 270;   // staff names printed in the detail pages (about two pages, in three columns)
 function teamSheet(table) {
-  const jobs = [];
+  const jobs = [], closing = [];
   for (const tr of table.rows) {
     if (tr.querySelector("th")) continue;
+    if (tr.classList.contains("teamrest")) { closing.push(tr); continue; }
     if (tr.dataset.job) jobs.push({ job: tr.dataset.job, sum: +tr.dataset.sum || 0, n: +tr.dataset.n || 0, firms: [] });
     const name = tr.cells[1]?.textContent.replace(/\s+/g, " ").trim();
     if (name && jobs.length) jobs.at(-1).firms.push(name);
@@ -3154,7 +3193,8 @@ function teamSheet(table) {
   return `<h3>Who's on the team</h3><p class="msg ps-sec-msg">Vendors grouped by the kind of work written on the reports. The biggest for each job.</p>
     <table class="ps-team"><tr><th>Job</th><th>Biggest vendors</th><th class="amt">Total</th></tr>
     ${jobs.map(j => { const more = j.n - Math.min(TEAM_SHEET, j.firms.length);
-      return `<tr><td><b>${esc(j.job)}</b></td><td>${esc(j.firms.slice(0, TEAM_SHEET).map(short).join("; "))}${more > 0 ? ` <small class="msg">+ ${more.toLocaleString()} more</small>` : ""}</td><td class="amt">${money(j.sum)}</td></tr>`; }).join("")}</table>`;
+      return `<tr><td><b>${esc(j.job)}</b></td><td>${esc(j.firms.slice(0, TEAM_SHEET).map(short).join("; "))}${more > 0 ? ` <small class="msg">+ ${more.toLocaleString()} more</small>` : ""}</td><td class="amt">${money(j.sum)}</td></tr>`; }).join("")}
+    ${closing.map(tr => `<tr><td><b>${esc(tr.cells[0].textContent.trim())}</b></td><td><small class="msg">${esc(tr.cells[1].textContent.trim())}</small></td><td class="amt">${esc(tr.cells[4].textContent.trim())}</td></tr>`).join("")}</table>`;
 }
 function buildPrintSheet() {
   const root = $("results");
@@ -3232,7 +3272,7 @@ function buildPrintSheet() {
   }
   const shown = factRows(k);
   const showsAll = secs.every(s => s.all <= (main.includes(s) ? shown[main.indexOf(s)] : 0))
-    && teamRows.length <= [...(teamTable?.querySelectorAll("tr.teamfirst") || [])].reduce((a, tr) => a + Math.min(TEAM_SHEET, +tr.dataset.n || 0), 0);
+    && teamRows.filter(tr => !tr.classList.contains("teamrest")).length <= [...(teamTable?.querySelectorAll("tr.teamfirst") || [])].reduce((a, tr) => a + Math.min(TEAM_SHEET, +tr.dataset.n || 0), 0);
   // Too tall: shrink it just enough. A shrunk sheet is also wider, so fewer lines wrap and it ends up shorter than a simple
   // ratio predicts; measure a few sizes and keep the largest that still fits on the page.
   if (fh > page) {
