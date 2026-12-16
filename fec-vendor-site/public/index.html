@@ -3335,7 +3335,8 @@ function sheetTable(sec, n, short) {
       }
     });
   }
-  if ((t.rows[0]?.cells.length || 0) > 7) t.classList.add("ps-wide");   // e.g. a nonprofit's "Recent years"
+  // Smaller type only for tables that really print many columns, e.g. a nonprofit's "Recent years" (columns the printout hides don't count)
+  if ([...(t.rows[0]?.cells || [])].filter(c => !c.classList.contains("bykind")).length > 7) t.classList.add("ps-wide");
   if (restN > 0 && restAmt >= 0.5 && unseen <= 0) {   // (when the page itself holds only part of the list, the note below says so instead)
     const head = [...t.rows[0].cells].map(c => c.textContent.trim());
     const col = head.findLastIndex(x => SUM_COL.test(x));
@@ -3348,6 +3349,8 @@ function sheetTable(sec, n, short) {
     t.insertAdjacentHTML("beforeend", line(esc(label), restAmt, "ps-rest") + line("<b>Total</b>", shownSum + restAmt, "ps-total"));
   }
   const more = unseen > 0 ? `<p class="note ps-more">+ ${unseen.toLocaleString()} more on the full page.</p>` : "";
+  // A list that runs onto another page gets its column headings again at the top of that page
+  if (t.rows[0]?.querySelector("th") && !t.tHead) t.createTHead().appendChild(t.rows[0]);
   return `<h3>${esc(sec.heading || "Main list")}</h3>${sec.msg ? `<p class="msg ps-sec-msg">${esc(sec.msg)}</p>` : ""}${t.outerHTML}${more}`;
 }
 // "Who's on the team" on the fact sheet: one line for each job, naming its biggest firms
