@@ -918,6 +918,18 @@ function conduitPassed(names, loadedRows, kindOf, payerName) {
   }
   return out.sort((x, y) => y.total - x.total);
 }
+// A group that mostly passes donors' gifts along, with too many gift lines to read (JStreetPAC, AIPAC's PAC): the small gifts not
+// read would otherwise sit with vendors. So its tiles come from the totals on its FEC reports: operating costs for vendors (or
+// what the named vendors add up to, if more), the gift line less the group's own gifts for passed-along money, the rest for "other".
+// ownOther: its own gifts that aren't on the gift line of the report (transfers). passListed: passed-along money listed by name.
+function officialTiles(off, ieSum, vendorNamed, giftTotal, ownOther, passListed) {
+  const line23 = off.fed_candidate_committee_contributions;
+  const pay = Math.max(off.operating_expenditures || 0, vendorNamed);
+  const own23 = Math.max(0, Math.min(giftTotal - ownOther, line23));
+  let pass = Math.max(line23 - own23, passListed), rest = off.disbursements - ieSum - pay - giftTotal - pass;
+  if (rest < 0) { pass = Math.max(passListed, pass + rest); rest = 0; }
+  return { pay, gift: giftTotal, pass, rest };
+}
 // Forwarded gifts added up by who got them: [{ id, name, total, count, sample }]
 const passGroup = (rows, into = new Map()) => {
   for (const r of rows) {
@@ -2441,7 +2453,7 @@ function topFive(ieRows, otherRows, partial, restTotal = 0, restCount = 0) {
   const pct = x => `${Math.round(100 * x / vendorTotal)}%`;
   return `<h3>Top 5 vendors</h3>
     <p class="note">Ads and all other payments added together. Money sent to other committees, loans and refunds are left out.
-    These five got <b>${money(topSum)}</b>, or <b>${pct(topSum)}</b> of the <b>${money(vendorTotal)}</b> this group paid to ${(all.length + (restTotal > 0 ? restCount : 0)).toLocaleString()} vendors and people${partial ? ". This counts only the largest payments loaded below, so the shares may be a little high, and a vendor paid many small amounts could be missing" : ""}.</p>
+    These five got <b>${money(topSum)}</b>, or <b>${pct(topSum)}</b> of the <b>${money(vendorTotal)}</b> this group paid to ${restTotal > 0 && !restCount ? "" : (all.length + (restTotal > 0 ? restCount : 0)).toLocaleString() + " "}vendors and people${partial ? ". This counts only the largest payments loaded below, so the shares may be a little high, and a vendor paid many small amounts could be missing" : ""}.</p>
     <div class="scroll"><table data-nocsv><tr><th>#</th><th>Vendor or person</th><th class="amt">Payments</th><th class="amt">Total</th><th class="amt">Share</th></tr>
     ${top.map((v, i) => `<tr><td>${i + 1}</td><td>${vendorLink(v.sample.name)}</td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td><td class="amt">${pct(v.total)}</td></tr>`).join("")}
     </table></div>`;
@@ -2489,7 +2501,10 @@ const aggLoad = (id, cycle) => CONDUITS[id] ? Promise.resolve(null) : Promise.al
   fec("/schedules/schedule_b/by_recipient_id/", { committee_id: id, cycle, per_page: 100, sort: "-total" }),
 ]).then(([p, r, c]) => ({ purposes: p.results || [], recips: r.results || [], recipCount: r.pagination?.count || 0, cmtes: c.results || [] }))
   .catch(() => null);
-function completeSplit(agg, loadedRows, kindOf, payerName) {
+// giftNames: only for a group that mostly passes donors' gifts along (see officialTiles). The names (as vendorKey) its gift lines
+// were paid to; a name with no loaded payment that is one of them, or reads like a campaign or committee, counts as a gift too.
+const CMTE_LOOKING = /\bFOR\b|\bPAC\b|COMMITTEE|VICTORY|\bPARTY\b|\bFUND\b|DEMOCRAT|REPUBLICAN|CONGRESS|SENATE|\bELECT\b|FRIENDS OF|\b20\d\d\b/;
+function completeSplit(agg, loadedRows, kindOf, payerName, giftNames = null) {
   const seenBy = new Map();
   for (const r of loadedRows) {
     if (r.memo_code === "X") continue;
@@ -2551,7 +2566,8 @@ function completeSplit(agg, loadedRows, kindOf, payerName) {
   const kindFor = (k, name) => { const seen = seenBy.get(k);
     return seen ? ["gift", "other"].reduce((b, c) => seen[c] > seen[b] ? c : b, "vendor")
       : matched.has(name) || idOf(k, name) ? "gift"
-      : isSelfPayment({ recipient_name: name, committee: { name: payerName } }) ? "other" : "vendor"; };
+      : isSelfPayment({ recipient_name: name, committee: { name: payerName } }) ? "other"
+      : giftNames && (giftNames.has(k) || CMTE_LOOKING.test(String(name || "").toUpperCase())) ? "gift" : "vendor"; };
   for (const a of recips) {
     const k = vendorKey(a.recipient_name), seen = seenBy.get(k);
     out[kindFor(k, a.recipient_name)].push({ key: a.recipient_name, total: a.total, count: a.count, sample: seen?.sample || { recipient_name: a.recipient_name, recipient_committee_id: matched.get(a.recipient_name) || idOf(k, a.recipient_name) || undefined } });
@@ -2694,14 +2710,18 @@ async function showGroup(id, name) {
     const restItems = countedItems.filter(r => kindOf(r) === "other");
     // With the FEC's complete totals (see completeSplit), processed payments come from those, and payments in reports the FEC
     // hasn't processed yet are added on top. Without them (ActBlue, WinRed, or if the FEC doesn't answer), the loaded payments are used.
-    const full = agg ? completeSplit(agg, other.rows, kindOf, cmteInfo?.name || name) : null;
+    let full = agg ? completeSplit(agg, other.rows, kindOf, cmteInfo?.name || name) : null;
     const rawOf = k => countedItems.filter(r => r.raw && kindOf(r) === k);
     const byName = rows => sumBy(rows, r => r.recipient_name, r => r.disbursement_amount);
-    const vendorRows = full ? mergeNamed(full.vendor, byName(rawOf("vendor"))) : byName(vendorItems);
-    const allGiftRows = full ? mergeNamed(full.gift, byName(rawOf("gift"))) : sumBy(giftItems, r => r.recipient_committee_id || r.recipient_name, r => r.disbursement_amount);
-    const restRows = full ? mergeNamed(full.other, byName(rawOf("other"))) : byName(restItems);
-    const allVendorTotal = full ? full.vendorTotal + sum(rawOf("vendor")) : sum(vendorItems);
-    const allGiftTotal = full ? full.giftTotal + sum(rawOf("gift")) : sum(giftItems);
+    let vendorRows, allGiftRows, restRows, allVendorTotal, allGiftTotal;
+    const lists = () => {
+      vendorRows = full ? mergeNamed(full.vendor, byName(rawOf("vendor"))) : byName(vendorItems);
+      allGiftRows = full ? mergeNamed(full.gift, byName(rawOf("gift"))) : sumBy(giftItems, r => r.recipient_committee_id || r.recipient_name, r => r.disbursement_amount);
+      restRows = full ? mergeNamed(full.other, byName(rawOf("other"))) : byName(restItems);
+      allVendorTotal = full ? full.vendorTotal + sum(rawOf("vendor")) : sum(vendorItems);
+      allGiftTotal = full ? full.giftTotal + sum(rawOf("gift")) : sum(giftItems);
+    };
+    lists();
     // Gifts the group only forwarded for donors (see passLoad). With the FEC's complete totals, the processed ones are found by
     // reading the group's gift lines, asked for only when the bulk files or the loaded payments show it forwards gifts; if there are
     // too many lines to read, the bulk files' totals fill in. Forwarded gifts in unprocessed reports come from the loaded lines.
@@ -2745,13 +2765,17 @@ async function showGroup(id, name) {
       passGroup(giftItems.filter(r => !r.raw && isPassRow(r) && !/23$/.test(String(r.line_number || ""))), m);
       passed = [...passGroup(rawOf("gift").filter(isPassRow), m).values()];
     } else if (!full && !CONDUITS[id]) passed = [...passGroup(loadedPass).values()];
+    // A group that mostly passes gifts along: the names its gift lines were paid to are gift recipients, and so are names that
+    // read like a campaign or committee, even with none of their payments among the largest loaded (see completeSplit)
+    const giftNames = passOwnOf ? new Set(passLines.map(r => vendorKey(r.recipient_name))) : null;
+    if (giftNames) { full = completeSplit(agg, other.rows, kindOf, cmteInfo?.name || name, giftNames); lists(); }
     // ActBlue and WinRed do nothing but pass donors' gifts along, in hundreds of millions of lines: far too many to load. All their
     // gift lines are passed-along money, and the tiles use the totals on their own FEC reports (off) instead of the loaded lines.
     const conduit = CONDUITS[id] || "";
-    const official = conduit ? await fecSpending([id], cycle) : null;
+    const official = conduit || passOwnOf ? await fecSpending([id], cycle) : null;   // passOwnOf: see officialTiles
     const off = official && official.disbursements > 0 && official.fed_candidate_committee_contributions > 0 ? official : null;
     // Who got the most through them: the FEC's totals by name (see conduitNames), when the report totals are there to add up to
-    const nameList = off ? await conduitNames(id, cycle) : null;
+    const nameList = off && conduit ? await conduitNames(id, cycle) : null;
     const nameRows = nameList ? conduitPassed(nameList, countedItems, kindOf, cmteInfo?.name || name) : [];
     const passByName = nameRows.length > 0 && nameRows.reduce((a, g) => a + g.total, 0) <= off.fed_candidate_committee_contributions * 1.001;
     const split = conduit ? { own: [], pass: passByName ? nameRows : allGiftRows, rest: 0, fromVendor: 0, nFromVendor: 0, passTotal: allGiftTotal }
@@ -2759,7 +2783,7 @@ async function showGroup(id, name) {
     const giftRows = split ? split.own : allGiftRows, passRows = split ? split.pass : [], passTotal = split ? split.passTotal : 0;
     const vendorTotal = allVendorTotal - (split?.fromVendor || 0), giftTotal = Math.max(0, allGiftTotal + (split?.fromVendor || 0) - passTotal);
     const restGift = split ? split.rest : full ? full.restGift : 0;
-    const restVendor = full ? full.restVendor - (split?.fromVendor || 0) : 0, restCount = full ? Math.max(0, full.restCount - (split?.nFromVendor || 0)) : 0;
+    let restVendor = full ? full.restVendor - (split?.fromVendor || 0) : 0, restCount = full ? Math.max(0, full.restCount - (split?.nFromVendor || 0)) : 0;
     if (passPartial && split) {   // the candidates table then follows the same split, through each campaign committee's candidate
       const candOf = new Map(), byCid = new Map();
       for (const r of passLines) {
@@ -2778,8 +2802,13 @@ async function showGroup(id, name) {
     const rawMsg = rawSummary(countedItems.filter(r => r.raw), extra.reports, raw?.failed);
     // what the tiles show
     const offPay = off ? off.operating_expenditures || 0 : 0, offPass = off ? off.fed_candidate_committee_contributions : 0;
-    const tile = off ? { pay: offPay, gift: 0, pass: offPass, rest: Math.max(0, off.disbursements - offPay - offPass - ieSum) }
+    const vendorNamed = vendorRows.reduce((a, v) => a + v.total, 0), passListed = passRows.reduce((a, g) => a + g.total, 0);
+    const ownOther = sum(giftItems.filter(r => !/23$/.test(String(r.line_number || "")) && !isPassRow(r)));
+    const tile = off && conduit ? { pay: offPay, gift: 0, pass: offPass, rest: Math.max(0, off.disbursements - offPay - offPass - ieSum) }
+      : off ? officialTiles(off, ieSum, vendorNamed, giftTotal, ownOther, passListed)
       : { pay: vendorTotal, gift: giftTotal, pass: passTotal, rest: otherTotal };
+    // with report totals, the vendors not listed by name are what's left of the operating costs (how many they are isn't known)
+    if (off && !conduit) { restVendor = Math.max(0, tile.pay - vendorNamed); restCount = 0; }
     const tilesPartial = off ? false : partialOther;
     const topV = vendorRows[0], topG = giftRows[0], topIe = ieVendors[0];
     const summary = lede([
@@ -2799,7 +2828,8 @@ async function showGroup(id, name) {
         ...(tile.pass > 0 ? [["pass", PASS_LABEL, tile.pass, "Gifts donors earmarked for a candidate or committee, which the group forwarded. Not its own money."]] : []),
         ...(restRows.length || tile.rest ? [["rest", "Loan repayments, refunds and other", tile.rest, "Paying back loans, refunding donors, moving money between its own accounts."]] : []),
       ], tilesPartial)}
-      ${off ? `<p class="note" data-official-totals>${esc(conduit)} is a conduit: donors give through it and choose the candidate or committee that gets the money. These totals are from its FEC reports${off.to ? ` through ${rawDay(off.to)}` : ""}. The lists below show only its largest payments.</p>`
+      ${off && !conduit ? `<p class="note" data-official-totals>This group mostly passes along gifts from donors, in more lines than can be read one by one. So these totals are from its FEC reports${off.to ? ` through ${rawDay(off.to)}` : ""}. The lists below name the largest recipients.</p>`
+        : off ? `<p class="note" data-official-totals>${esc(conduit)} is a conduit: donors give through it and choose the candidate or committee that gets the money. These totals are from its FEC reports${off.to ? ` through ${rawDay(off.to)}` : ""}. The lists below show only its largest payments.</p>`
         : partialOther ? full ? `<p class="note">Some payments in reports the FEC hasn't finished processing may be missing, so the real totals may be higher.</p>`
         : `<p class="note">These totals count the ${(other.rows.length + extra.rows.length).toLocaleString()} largest of ${(other.total + (raw?.total || 0)).toLocaleString()} payment records, so the real totals are higher.</p>` : ""}
       ${off ? "" : rawMsg}
@@ -2824,12 +2854,12 @@ async function showGroup(id, name) {
     }
     html += `<h3>Vendors and people paid</h3><p class="note">Staff, consultants, ad firms, lawyers, rent and fees.</p>`;
     html += vendorRows.length
-      ? (full ? (restVendor >= 1 ? `<p class="note">The biggest are listed. Another <b>${money(restVendor)}</b> went in smaller amounts to ${restCount.toLocaleString()} more recipients.</p>` : "")
+      ? (full ? (restVendor >= 1 ? `<p class="note">The biggest are listed. Another <b>${money(restVendor)}</b> went in smaller amounts to ${restCount > 0 ? `${restCount.toLocaleString()} more recipients` : "others not listed by name"}.</p>` : "")
           + `<p class="note">Payroll companies and credit cards (such as Rippling or American Express) include pay passed on to staff and others. To look up one person, use the box below.</p>`
         : loadedNote(other.rows.length, other.total)) + findPaidBox(id, cycle) + `<div class="scroll"><table data-nocsv><tr><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
          ${vendorRows.slice(0, 50).map(v => `<tr><td>${vendorLink(v.key)}${memoNote(v.sample)}${eachPayBtn(id, cycle, v)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
          </table></div>
-         ${allVendorsCsv(vendorRows, v => v.key, off ? Math.max(0, tile.pay - vendorTotal) : restVendor >= 1 ? restVendor : 0, restCount, full ? restVendor < 1 : !partialOther)}${paysCsv(otherItems, [id], cycle, kindLabel, [other.next], [...other.rows, ...extra.rows])}${paysDetails(byAmount(vendorItems))}`
+         ${allVendorsCsv(vendorRows, v => v.key, off && conduit ? Math.max(0, tile.pay - vendorTotal) : restVendor >= 1 ? restVendor : 0, restCount, full ? restVendor < 1 : !partialOther)}${paysCsv(otherItems, [id], cycle, kindLabel, [other.next], [...other.rows, ...extra.rows])}${paysDetails(byAmount(vendorItems))}`
       : `<p class="msg">None reported this cycle.</p>`;
     html += `<div id="gstaff"></div>`;
     if (giftRows.length) html += `<h3>Money sent to other groups</h3><p class="note">Gifts and transfers to other PACs, super PACs, parties and campaigns. Money paid to a party or PAC for something, like voter file access, is here too: the Purpose column says what it was for. "Affiliated" groups are part of the same organization. Click a name to see what that group spent.</p>
@@ -2840,17 +2870,17 @@ async function showGroup(id, name) {
       : conduit ? `Donors gave this money through ${esc(conduit)} and chose the candidate or committee it was for. Only the largest payments are listed here${off ? `; the total at the top of the page counts all of them` : ""}.` : `Donors gave this money through the group and chose the candidate or committee it was for (earmarked gifts). The group forwarded it, so it isn't counted as the group's own giving. Found by the words "earmarked" or "conduit" on its FEC reports.`}${passPartial ? ` This group has too many gift lines to read one by one. So ${passOwnOf ? "everything a candidate or committee got" : "for each candidate or committee that got earmarked gifts, everything it got"} is counted as passed along, except the group's own gifts to it.` : ""}</p>
       <div class="scroll"><table data-nocsv><tr><th>Passed along to</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${passRows.slice(0, 50).map(g => `<tr><td>${g.sample?.recipient_committee_id ? groupLink(g.sample.recipient_committee_id, g.sample.recipient_name || g.sample.recipient_committee_id) : esc(g.sample?.recipient_name || g.key || "")}</td><td class="amt">${g.count.toLocaleString()}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
-      </table></div>${passRows.length > 50 ? `<p class="msg no-print" style="margin-top:4px">The 50 biggest of ${passRows.length.toLocaleString()}. The spreadsheet lists every one.</p>` : ""}${allPassedCsv(passRows, [id], cycle, off ? tile.pass - passRows.reduce((a, g) => a + g.total, 0) : 0, passByName)}`;
+      </table></div>${passRows.length > 50 ? `<p class="msg no-print" style="margin-top:4px">The 50 biggest of ${passRows.length.toLocaleString()}. The spreadsheet lists every one.</p>` : ""}${allPassedCsv(passRows, [id], cycle, off ? Math.max(0, tile.pass - passListed) : 0, passByName)}`;
     const restShown = restRows.slice(0, 25).reduce((a, v) => a + v.total, 0), restLeft = tile.rest - restShown;
-    if (restRows.length) html += `<h3>Loan repayments, refunds and other</h3><p class="note">Not spending on vendors or other groups: paying back loans, refunding donors and moving money between the group's own accounts.</p>
-      <div class="scroll"><table><tr><th>Paid to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+    if (restRows.length || restLeft >= 1) html += `<h3>Loan repayments, refunds and other</h3><p class="note">Not spending on vendors or other groups: paying back loans, refunding donors and moving money between the group's own accounts.</p>
+      <div class="scroll"><table data-rest><tr><th>Paid to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${restRows.slice(0, 25).map(v => `<tr><td>${esc(v.key)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
       ${restLeft >= 1 ? `<tr><td>Everything else of this kind (not listed by name)</td><td></td><td class="amt"></td><td class="amt">${money(restLeft)}</td></tr>` : ""}
       </table></div>`;
     $("results").innerHTML = html + `<span hidden data-fec-ids="${esc(id)}" data-fec-cycle="${cycle}"></span></div>`;
     // The FEC's totals name only the 100 biggest recipients; the spreadsheet asks for the rest when it's made (see fullRecipients)
     fullExport = full && full.restCount > 0 ? { ids: [id], cycle, aggs: [agg], loaded: [other.rows], kindOf, payers: [cmteInfo?.name || name],
-      rawVendor: byName(rawOf("vendor")), rawGift: byName(rawOf("gift")), passed, passOwnOf, done: false } : null;
+      rawVendor: byName(rawOf("vendor")), rawGift: byName(rawOf("gift")), passed, passOwnOf, giftNames, off: off && !conduit ? { totals: off, ieSum, ownOther } : null, done: false } : null;
     staffFill($("gstaff"), [id], cycle);
     appendOrgReports(cycle, r => r.committee_id === id, r => r.committee_id === id);
   } catch (err) { showError($("results"), err); }
@@ -6461,7 +6491,7 @@ async function fullRecipients(fx, progress) {
     const cmtes = await all("/schedules/schedule_b/by_recipient_id/", fx.ids[i], c1);
     // Refunds to donors: the full name list doesn't say which names were refunds, so look them up (one or two lookups) to keep them out of the vendor list
     const refunds = await fecAll("/schedules/schedule_b/", { committee_id: fx.ids[i], two_year_transaction_period: fx.cycle, line_number: REFUND_LINES }, 2).catch(() => ({ rows: [] }));
-    const f = completeSplit({ purposes: fx.aggs[i].purposes, recips, recipCount: r1.pagination?.count || recips.length, cmtes }, [...fx.loaded[i], ...refunds.rows], fx.kindOf, fx.payers[i]);
+    const f = completeSplit({ purposes: fx.aggs[i].purposes, recips, recipCount: r1.pagination?.count || recips.length, cmtes }, [...fx.loaded[i], ...refunds.rows], fx.kindOf, fx.payers[i], fx.giftNames || null);
     vendorLists.push(f.vendor); giftLists.push(f.gift);
     restVendor += f.restVendor; restGift += f.restGift; restCount += f.restCount;
   }
@@ -6470,16 +6500,29 @@ async function fullRecipients(fx, progress) {
   const swap = (old, html) => { if (!old) return; const tmp = document.createElement("div"); tmp.innerHTML = html; old.previousElementSibling?.matches("h3.csv-only") && old.previousElementSibling.remove(); old.replaceWith(...tmp.children); };
   const sp = fx.passed?.length ? splitPassed(gifts, restGift, fx.passed, restVendor, fx.passOwnOf) : null;
   if (sp) { restVendor -= sp.fromVendor; restCount = Math.max(0, restCount - sp.nFromVendor); if (restVendor < 1) restVendor = 0; }
-  swap(vt, allVendorsCsv(vendors, v => v.key, restVendor, restCount, restVendor <= 0));
   const ownGifts = sp ? sp.own : gifts, ownRest = sp ? sp.rest : restGift;
+  const sumOf = l => l.reduce((a, e) => a + (e.total || 0), 0);
+  // Tiles from the FEC's report totals (see officialTiles): worked out again from the full lists, so the tabs still add up to them
+  const ot = fx.off && sp ? officialTiles(fx.off.totals, fx.off.ieSum, sumOf(vendors), sumOf(ownGifts) + ownRest, fx.off.ownOther, sumOf(sp.pass)) : null;
+  if (ot) { restVendor = Math.max(0, ot.pay - sumOf(vendors)); restCount = 0; if (restVendor < 1) restVendor = 0; }
+  swap(vt, allVendorsCsv(vendors, v => v.key, restVendor, restCount, restVendor <= 0));
   swap(gt, allGiftsCsv(ownGifts, ownRest, fx.ids, fx.cycle));
-  if (sp) swap($("results").querySelector("table[data-passed]"), allPassedCsv(sp.pass, fx.ids, fx.cycle));
+  if (sp) swap($("results").querySelector("table[data-passed]"), allPassedCsv(sp.pass, fx.ids, fx.cycle, ot ? Math.max(0, ot.pass - sumOf(sp.pass)) : 0));
   // The tiles were split using only the 100 biggest names; the full lists sort the rest more exactly, so move the tiles to match
   // (the total stays the same), so the spreadsheet's summary agrees with its tabs
-  if (gt) {
-    const sumOf = l => l.reduce((a, e) => a + (e.total || 0), 0);
-    retile({ "Paid to vendors and people": sumOf(vendors) + restVendor, "Sent to other groups": sumOf(ownGifts) + ownRest, ...(sp ? { [PASS_LABEL]: sp.passTotal } : {}) });
+  if (gt && ot) {
+    retile({ "Paid to vendors and people": ot.pay, "Sent to other groups": ot.gift, [PASS_LABEL]: ot.pass, "Loan repayments, refunds and other": ot.rest });
+    // the "other" list's last row is what its tile has left after the rows listed by name
+    const rt = $("results").querySelector("table[data-rest]");
+    if (rt) {
+      const rows = [...rt.rows].slice(1), last = rows.find(r => r.cells[0].textContent.startsWith("Everything else of this kind"));
+      const left = ot.rest - rows.filter(r => r !== last).reduce((a, r) => a + (Number(r.cells[3].textContent.replace(/[^0-9.-]/g, "")) || 0), 0);
+      if (last && left >= 1) last.cells[3].textContent = money(left);
+      else if (last) last.remove();
+      else if (left >= 1) rt.insertAdjacentHTML("beforeend", `<tr><td>Everything else of this kind (not listed by name)</td><td></td><td class="amt"></td><td class="amt">${money(left)}</td></tr>`);
+    }
   }
+  else if (gt) retile({ "Paid to vendors and people": sumOf(vendors) + restVendor, "Sent to other groups": sumOf(ownGifts) + ownRest, ...(sp ? { [PASS_LABEL]: sp.passTotal } : {}) });
   fx.done = true;
 }
 
