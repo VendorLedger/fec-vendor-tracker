@@ -94,8 +94,12 @@ if (SIGN_IN) {
   .tabrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .tablbl { font-weight: 600; font-size: 13px; color: var(--muted); width: 82px; flex: none; }
   @media (max-width: 600px) { .tablbl { width: 100%; } }   /* on phones the label sits above its buttons */
-  .tabs label { cursor: pointer; }
-  .tabs input { display: none; }
+  .tabs label { cursor: pointer; position: relative; }
+  /* The tab buttons are radio buttons: hidden from view but still reachable with Tab and the arrow keys */
+  .tabs input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+  .tabs input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* Text only screen readers hear */
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   .tabs span { display: inline-block; padding: 8px 14px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
   .tabs input:checked + span { background: var(--accent); border-color: var(--accent); color: #fff; }
   .tabs .ico { font-style: normal; margin-right: 6px; }
@@ -314,6 +318,9 @@ if (SIGN_IN) {
     .jump { font-size: 14px; line-height: 1.8; }
     h3 { font-size: 16px; margin-top: 20px; }
     #toTop { right: 10px; bottom: 10px; padding: 8px 13px; }
+    /* Wide tables scroll sideways; keep the Amount column (the last one) in view */
+    .scroll th.amt:last-child, .scroll td.amt:last-child { position: sticky; right: 0; background: var(--card); box-shadow: -6px 0 6px -6px rgba(0,0,0,.3); }
+    body { padding-bottom: 72px; }   /* so the Home button and the host's badge don't cover the last lines */
   }
   /* Short definitions: terms with a dotted underline (and an info mark in headers and labels) show a small pop-up */
   .term { border-bottom: 1px dotted currentColor; cursor: help; }
@@ -424,9 +431,9 @@ if (SIGN_IN) {
       </span>
       <select id="stPick" hidden aria-label="State"></select>
       <select id="side" hidden>
-        <option value="dem" selected>Democratic side only</option>
+        <option value="dem">Democratic side only</option>
         <option value="rep">Republican side only</option>
-        <option value="all">Both parties</option>
+        <option value="all" selected>Both parties</option>
       </select>
       <select id="cycle"></select>
       <button type="submit">Search</button>
@@ -482,6 +489,7 @@ if (SIGN_IN) {
   </div>
 
   <div id="results"></div>
+  <div id="srStatus" class="sr-only" aria-live="polite"></div>
   <p id="csvLine" class="note no-print">Need plain data for another program? <button type="button" class="link" data-csv>Download this page as a CSV file</button></p>
   <button type="button" id="toTop" class="no-print" data-newsearch data-home hidden title="Back to the start page">⌂ Home</button>
   <!-- About the data: what each source covers and what's left out. "About the data →" at the top opens it. -->
@@ -684,11 +692,30 @@ $("tabs").addEventListener("change", () => {
   setMode(mode());
   const had = $("results").childElementCount || $("picks").childElementCount;
   $("q").value = ""; $("picks").innerHTML = ""; $("results").innerHTML = ""; pickTopic(null);
-  $("side").value = mode() === "vendor" ? "all" : "dem";
+  $("side").value = "all";
   try { if (had && location.search) history.pushState({ n: pageNo() + 1 }, "", location.pathname); } catch (err) { /* opened as a file */ }
   if (mode() === "dems28") showDems28();
+  // The leaderboards are ready-made and quick, so show them right away (no second click on "Show leaderboard")
+  if (mode() === "top" || mode() === "spenders") $("searchForm").requestSubmit();
 });
 setMode("candidate");
+// After a search or a click that opens a page: once results (or a list of matches) appear, tell screen readers,
+// and on phones (where the search card fills the first screen) bring them into view
+let revealNext = false;
+document.addEventListener("submit", () => { revealNext = true; }, true);
+document.addEventListener("click", e => {
+  if (e.target.closest("[data-cand],[data-group],[data-vendor],[data-stcand],[data-irsgroup],[data-npo],[data-ex],[data-tovendors],[data-pgroup],[data-goto],input[name=mode]")) revealNext = true;
+}, true);
+for (const id of ["results", "picks"]) {
+  new MutationObserver(() => {
+    const box = $(id);
+    if (!revealNext || !box.childElementCount) return;
+    revealNext = false;
+    const h = box.querySelector("h2, h3");
+    $("srStatus").textContent = h ? "Results: " + h.textContent.trim().slice(0, 120) : "Showing results";
+    if (matchMedia("(max-width: 700px)").matches && box.getBoundingClientRect().top > innerHeight * 0.5) box.scrollIntoView({ block: "start" });
+  }).observe($(id), { childList: true });
+}
 // "Looking for a group?" links: switch the search type, keep what was typed and search again
 function switchSearch(m) {
   setMode(m);
@@ -3203,7 +3230,7 @@ async function showVendor(q) {
       // Nonprofit staff pay that came from related groups: shown, not added
       const relPay = active.filter(p => p.staff && p.rel > 0);
       const relSum = relPay.reduce((a, p) => a + p.rel, 0);
-      html += `<p class="note">The FEC matches names loosely, so results can include similarly named vendors. Click a name to search for it exactly.</p>
+      html += `${who.camp || who.outside || who.party ? `<p class="note">The FEC matches names loosely, so results can include similarly named vendors. Click a name to search for it exactly.</p>` : ""}
         <div class="race">
           <div class="racetop"><div>Total received by “${esc(q)}”${want ? ` from ${sideWord}-side payers` : ""}${memoSum > 0 ? `<div class="racesub">Includes ${money(memoSum)} paid through a payroll company or credit card (${plural(memoPay.length, "payment", "payments")})</div>` : ""}</div><div class="num">${money(total)}</div></div>
           <div class="racebar" aria-hidden="true">${total > 0 ? kinds.map(k => byKind(k) > 0 ? `<span class="k-${k}" style="width:${(100 * byKind(k) / total).toFixed(2)}%" title="${KIND[k].col}"></span>` : "").join("") : ""}</div>
@@ -4516,7 +4543,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
       ${multi ? `<div class="racebar" aria-hidden="true">${grand > 0 ? kinds.map(k => byKind(k) > 0 ? `<span class="k-${k}" style="width:${(100 * byKind(k) / grand).toFixed(2)}%" title="${KIND[k].col}: ${money(byKind(k))}"></span>` : "").join("") : ""}</div>
       <div class="totals">${kinds.map(k => `<div class="total ${k === "irs" || k === "npo" || k === "state" ? k : "n"}"><div><i class="sw k-${k}"></i>${KIND[k].col}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}</div><div class="num">${money(byKind(k))}</div>${byKind(k) > 0 ? `<div class="share">${share(byKind(k))}% of the total</div>` : ""}</div>`).join("")}</div>` : ""}
     </div>
-    <p class="note">Biggest vendor: <b>${esc(vList[0].name)}</b>, ${money(vList[0].total)} (${share(vList[0].total)}% of the total) · Paid by <b>${gList.length.toLocaleString()}</b> ${gList.length === 1 ? "committee" : "committees"} <button type="button" class="link no-print" data-jump="whoPaidH">See which ↓</button></p>
+    <p class="note">Biggest vendor: <b>${esc(vList[0].name)}</b>, ${money(vList[0].total)} (${share(vList[0].total)}% of the total), paid by ${vList[0].groups.size.toLocaleString()} ${vList[0].groups.size === 1 ? "committee" : "committees"}. In all, <b>${gList.length.toLocaleString()}</b> ${gList.length === 1 ? "committee" : "committees"} paid these vendors. <button type="button" class="link no-print" data-jump="whoPaidH">See which ↓</button></p>
     ${gList.length ? `<div class="pcallout no-print"><b>${opts.state ? `Top spenders in ${esc(stName)}:` : opts.match ? "Who paid for it the most:" : "Top spenders:"}</b> ${[15, 25, 50, 100].map(n => `<button type="button" class="link" data-gtopn="${n}">Top ${n}</button>`).join(" · ")}</div>` : ""}
     ${complete ? "" : `<p class="err">Partial results: loaded ${loadedN.toLocaleString()} of ${totalN.toLocaleString()} payments. ${hasOwnKey() ? "The FEC limits how many can be looked up at once." : "Add your own API key for the full list."}</p>`}
     <h3>Top vendors</h3>
