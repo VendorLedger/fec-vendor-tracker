@@ -1030,6 +1030,7 @@ function applyMemos(rows, amt, name) {
 }
 const memoNote = r => r._for ? `<br><small class="msg">in-kind help for ${esc(r._for)}</small>` : r._via ? `<br><small class="msg">paid through ${esc(r._via)}</small>`
   : r._remainder ? `<br><small class="msg">part of this payment not broken down by vendor</small>`
+  : r._lone ? `<br><small class="msg">memo line, not counted in the totals</small>`
   : r.memo_code === "X" ? `<br><small class="msg">paid through another vendor</small>` : "";
 
 const loadedNote =(shown, total) => shown < total
@@ -2534,6 +2535,10 @@ async function showGroup(id, name) {
     }
     ie.rows = applyMemos(ie.rows, "expenditure_amount", "payee_name");
     const otherItems = applyMemos([...other.rows, ...extra.rows], "disbursement_amount", "recipient_name");
+    // A memo line that points to no parent payment (say, a group moving money between its own accounts) isn't part of the
+    // FEC's totals, so it isn't counted here either, in processed or unprocessed reports. It stays in the list of payments, marked.
+    for (const r of otherItems) if (r.memo_code === "X" && !r.back_reference_transaction_id && !r._for) r._lone = true;
+    const countedItems = otherItems.filter(r => !r._lone);
     const ieVendors = sumBy(ie.rows, r => r.payee_name, r => r.expenditure_amount);
     // Ads for and against candidates: the loaded lines when every one was loaded (newest), otherwise the complete totals
     // from the FEC's bulk files (fec_bycand), since only the largest lines are loaded. Same choice of 24/48-hour or
@@ -2554,13 +2559,13 @@ async function showGroup(id, name) {
     const isGift = r => isTransfer(r) && !/LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|LOSS|LIQUIDAT/i.test(purposeText(r))
       && (!!r.recipient_committee_id || /CONTRIBUTION|DONATION|TRANSFER/i.test(purposeText(r)));
     const kindOf = r => conduitOk(r) && !isTransfer(r) && !isSelfPayment(r) ? "vendor" : isGift(r) && !isSelfPayment(r) ? "gift" : "other";
-    const vendorItems = otherItems.filter(r => kindOf(r) === "vendor");
-    const giftItems = otherItems.filter(r => kindOf(r) === "gift");
-    const restItems = otherItems.filter(r => kindOf(r) === "other");
+    const vendorItems = countedItems.filter(r => kindOf(r) === "vendor");
+    const giftItems = countedItems.filter(r => kindOf(r) === "gift");
+    const restItems = countedItems.filter(r => kindOf(r) === "other");
     // With the FEC's complete totals (see completeSplit), processed payments come from those, and payments in reports the FEC
     // hasn't processed yet are added on top. Without them (ActBlue, WinRed, or if the FEC doesn't answer), the loaded payments are used.
     const full = agg ? completeSplit(agg, other.rows, kindOf, cmteInfo?.name || name) : null;
-    const rawOf = k => otherItems.filter(r => r.raw && kindOf(r) === k);
+    const rawOf = k => countedItems.filter(r => r.raw && kindOf(r) === k);
     const byName = rows => sumBy(rows, r => r.recipient_name, r => r.disbursement_amount);
     const vendorRows = full ? mergeNamed(full.vendor, byName(rawOf("vendor"))) : byName(vendorItems);
     const giftRows = full ? mergeNamed(full.gift, byName(rawOf("gift"))) : sumBy(giftItems, r => r.recipient_committee_id || r.recipient_name, r => r.disbursement_amount);
@@ -2569,7 +2574,7 @@ async function showGroup(id, name) {
     const giftTotal = full ? full.giftTotal + sum(rawOf("gift")) : sum(giftItems);
     const otherTotal = full ? full.otherTotal + sum(rawOf("other")) : sum(restItems);
     const partialOther = full ? extra.partial : other.rows.length < other.total || extra.partial;
-    const rawMsg = rawSummary(otherItems.filter(r => r.raw), extra.reports, raw?.failed);
+    const rawMsg = rawSummary(countedItems.filter(r => r.raw), extra.reports, raw?.failed);
     const topV = vendorRows[0], topG = giftRows[0], topIe = ieVendors[0];
     const summary = lede([
       `In ${cyc(cycle)}, ${esc(name)}`,
@@ -5701,6 +5706,9 @@ const TAB_WHAT = [
   [/^What the money was for/i, "Spending added up by the purpose words written on the reports."],
   [/^Money (given|sent) to/i, "Money passed on to candidates and other committees, not paid to vendors."],
   [/^Individual payments/i, "The payments themselves, one per row."],
+  [/^[\d,]+ largest payments/i, "The largest payments of every kind, one per row. Not every payment."],
+  [/^Paid through cards/i, "Vendors paid through a credit card, payroll company or other go-between."],
+  [/^Loan repayments, refunds/i, "Paying back loans, refunding donors and moving money between the group's own accounts."],
   [/^Spellings found/i, "The spellings of the name that were added together."],
   [/^Who paid them$/i, "Each campaign, group or party that paid this vendor."],
 ];
@@ -5712,7 +5720,10 @@ const COL_WHAT = [
   [/^Biggest client$/i, "The committee that paid the vendor the most."],
   [/^What it was for$/i, "The purpose words written on the reports: the three with the most money."],
   [/^Purpose( as filed)?$/i, "The words the committee wrote on its report to say what the payment was for."],
-  [/^Kind$/i, "What kind of payer or giver it is, such as a candidate campaign, outside group, party committee, 527 group, nonprofit or state committee."],
+  [/^Kind$/i, "What kind of payer or giver it is, such as a candidate campaign, outside group, party committee, 527 group, nonprofit or state committee.", "", /^Who (paid|gave)|^Top spenders/i],
+  [/^Kind$/i, "What kind of payment it is: to a vendor or person, to another group, or other (a transfer, refund or loan).", "", /payments$/i],
+  [/^Example purpose$/i, "One of the purposes the committee wrote on its reports for this vendor."],
+  [/^Paid through$/i, "The card, payroll company or other go-between the payment went through."],
   [/^Vendor rank$/i, "The vendor's place in the list, by money received."],
   [/^Job$/i, "The kind of work, sorted by this site from the purpose words on the reports."],
   [/^Source$/i, "Where the record comes from: the FEC, the IRS (527 groups), a Form 990 (nonprofits) or a state."],
@@ -5761,9 +5772,9 @@ function aboutData(page, tabs) {
     const what = t.what || TAB_WHAT.find(([re]) => re.test(t.heading))?.[1] || (t.cols?.length ? `Columns: ${t.cols.join(", ")}.` : "");
     return { label: t.name, text: `${what}${t.n ? ` ${t.n.toLocaleString()} ${t.n === 1 ? "row" : "rows"}.` : ""}`.trim(), sheetLink: t.name };
   }) });
-  const heads = [...new Set(tabs.flatMap(t => t.cols || []))], cols = [], seen = new Set();
-  for (const [re, what, label] of COL_WHAT) {
-    const hit = heads.find(h => re.test(h));
+  const heads = tabs.flatMap(t => (t.cols || []).map(h => ({ h, tab: t.heading }))), cols = [], seen = new Set();
+  for (const [re, what, label, tabRe] of COL_WHAT) {
+    const hit = heads.find(x => re.test(x.h) && (!tabRe || tabRe.test(x.tab)))?.h;
     if (hit && !seen.has(what)) { seen.add(what); cols.push({ label: label || hit, text: what }); }
   }
   if (cols.length) out.push({ head: "Columns", rows: cols });
