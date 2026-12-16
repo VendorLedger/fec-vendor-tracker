@@ -241,10 +241,17 @@ if (SIGN_IN) {
   .jump.more::after { content: ""; position: sticky; right: -20px; flex: none; align-self: stretch; width: 48px; margin-left: -54px; pointer-events: none; background: linear-gradient(to right, rgba(232,238,247,0), var(--accent-bg)); }
   .jump b { margin-right: 2px; color: var(--muted); font-weight: 600; }
   .jump .link { flex: none; padding: 4px 11px; border-radius: 999px; background: #fff; box-shadow: inset 0 0 0 1px #c5d3e8; text-decoration: none; }
+  .jump .link[hidden] { display: none; }
   .jump .link:hover { background: #f4f7fc; box-shadow: inset 0 0 0 1px var(--accent); }
   /* The section being read: gold, a color used nowhere else on the page (green and red mean support and oppose) */
   .jump .link.on { background: #f4b63f; color: var(--ink); box-shadow: none; -webkit-text-stroke: .35px currentColor; }
-  #results h3, #nextbox { scroll-margin-top: 58px; }
+  #results h3, #nextbox { scroll-margin-top: calc(var(--stick, 46px) + 12px); }
+  /* The page's header (Back, the buttons, the name, the line under it) and the section bar in one box that stays on screen.
+     The negative top tucks the box's top padding out of view once it sticks (on phones: also Back and the buttons, see markJump) */
+  .stickhead { display: flow-root; }
+  .stickhead:has(.jump) { position: sticky; top: -10px; z-index: 40; background: var(--card); margin: -20px -20px 6px; padding: 20px 20px 0; border-radius: 12px 12px 0 0; }
+  .stickhead.stuck { border-radius: 0; box-shadow: 0 5px 8px -5px rgba(0,0,0,.25); }
+  .stickhead .jump { position: static; margin: 10px -20px 0; }
   .nextbox { margin-top: 18px; padding: 12px 16px; border-radius: 8px; background: #eef3fa; font-size: 15px; }
   .nextbox h3 { margin: 0 0 6px; font-size: 16px; }
   .nextbox ul { margin: 0; padding-left: 20px; line-height: 1.9; }
@@ -276,6 +283,7 @@ if (SIGN_IN) {
     main { max-width: none; padding: 0; }
     main > h1, main > .sub, main > .card, .no-print, .toolbar, .showall, button.secondary { display: none !important; }
     .card { border: none; padding: 0; margin: 0; }
+    .stickhead { position: static !important; margin: 0 !important; padding: 0 !important; box-shadow: none !important; }
     .print-only { display: block !important; }
     .scroll { overflow: visible; }
     table { font-size: 9.5pt; }
@@ -327,6 +335,8 @@ if (SIGN_IN) {
     table { font-size: 14px; }
     th, td { padding: 7px 4px; }
     .jump { margin-left: -12px; margin-right: -12px; padding: 7px 12px; }
+    .stickhead:has(.jump) { margin: -14px -12px 6px; padding: 14px 12px 0; }
+    .stickhead .jump { margin: 8px -12px 0; }
     .jump b { display: none; }
     .jump.more::after { right: -12px; }
     h3 { font-size: 16px; margin-top: 20px; }
@@ -5194,7 +5204,7 @@ const JUMP_SHORT = [
   [/^Money (given )?to PACs/, "To PACs & campaigns"], [/^Money given to other nonprofits/, "Grants given"], [/^Money received from other nonprofits/, "Grants received"],
   [/^Grants from private foundations/, "Foundation grants"], [/^Individual payments|largest payments$/, "Payments"], [/^Paid through cards/, "Cards & payroll"],
   [/^Paid for ads & outreach/, "Ads & outreach"], [/^Loan repayments/, "Loans & refunds"], [/^Coordinated with/, "Coordinated"],
-  [/^Top spenders/, "Top spenders"], [/^Top vendors/, "Top vendors"],
+  [/^Latest return/, "Latest return"], [/^Top spenders/, "Top spenders"], [/^Top vendors/, "Top vendors"],
   [/^Paid to professional fundraisers/, "Fundraisers"], [/^Top paid contractors/, "Contractors"], [/^Nonprofits tied to/, "Related nonprofits"],
 ];
 const jumpShort = text => { const hit = JUMP_SHORT.find(x => x[0].test(text)); return hit ? hit[1] : text.length > 28 ? text.slice(0, 26).trimEnd() + "…" : text; };
@@ -5204,7 +5214,22 @@ function markJump() {
   jumpTick = 0;
   const bar = $("results").querySelector(".jump");
   if (!bar) return;
-  const links = [...bar.querySelectorAll("[data-jump]")], line = bar.getBoundingClientRect().bottom + 40;
+  // A section that isn't showing right now (inside a part of the page that's folded away) gets no link
+  const every = [...bar.querySelectorAll("[data-jump]")];
+  for (const l of every) { const h = document.getElementById(l.dataset.jump); l.hidden = !h || !h.getClientRects().length; }
+  // The box that stays on screen: the whole header when the bar is inside one, else the bar itself
+  const head = bar.closest(".stickhead"), box = head || bar;
+  let tall = bar.offsetHeight;   // how much of the box shows once it sticks: headings a link jumps to stop just under it
+  if (head) {
+    // On phones the buttons take two rows, so there only the name, the line under it and the bar stay: the box sticks higher up
+    const h2 = head.querySelector("h2"), up = window.innerWidth <= 600 && h2 ? Math.max(10, h2.offsetTop - 8) : 10;
+    if (head.style.top !== `-${up}px`) head.style.top = `-${up}px`;
+    head.classList.toggle("stuck", head.getBoundingClientRect().top <= -up + 1);
+    tall = head.offsetHeight - up;
+  }
+  if (bar.dataset.tall !== String(tall)) { bar.dataset.tall = tall; $("results").style.setProperty("--stick", tall + "px"); }
+  const rect = box.getBoundingClientRect();
+  const links = every.filter(l => !l.hidden), line = rect.bottom + 40;
   const top = l => document.getElementById(l.dataset.jump)?.getBoundingClientRect().top;
   let on = null;
   for (const l of links) if (top(l) <= line) on = l;
@@ -5214,7 +5239,7 @@ function markJump() {
     const picked = jumpPick && links.find(l => l.dataset.jump === jumpPick.id && top(l) < window.innerHeight);
     on = picked || links.filter(l => top(l) < window.innerHeight / 2).at(-1) || on;
   } else if (jumpPick && Date.now() - jumpPick.at > 1500) jumpPick = null;
-  for (const l of links) l.classList.toggle("on", l === on);
+  for (const l of every) l.classList.toggle("on", l === on);
   if (on && bar.scrollWidth > bar.clientWidth) {
     const left = on.offsetLeft - bar.offsetLeft, right = left + on.offsetWidth;
     if (left < bar.scrollLeft + 30) bar.scrollLeft = Math.max(0, left - 40);
@@ -5225,6 +5250,7 @@ function markJump() {
 const markJumpSoon = () => { if (!jumpTick) jumpTick = requestAnimationFrame(markJump); };
 window.addEventListener("scroll", markJumpSoon, { passive: true });
 window.addEventListener("resize", markJumpSoon);
+document.addEventListener("click", () => setTimeout(markJumpSoon, 60));   // a click can fold a section open or shut
 document.addEventListener("scroll", e => { if (e.target.classList?.contains("jump")) markJumpSoon(); }, { capture: true, passive: true });
 let guideTimer = 0, secCount = 0;   // secCount: every section gets its own number, so one that arrives late never shares an id with one already there
 function updateGuides() {
@@ -5240,10 +5266,26 @@ function updateGuides() {
   else {
     if (!jump) {
       jump = document.createElement("nav"); jump.className = "jump no-print"; jump.setAttribute("aria-label", "Sections on this page");
-      const after = card.querySelector(".lede") || card.querySelector("h2 ~ p.msg") || card.querySelector("h2");
-      (after || card.firstChild).after(jump);
+      // The header goes in one box with the bar, so the whole of it stays on screen: Back and the buttons, the name,
+      // and the line right under the name. Only when the card starts with exactly those; otherwise the bar stands alone.
+      const h2 = card.querySelector(":scope > h2"), before = h2 ? [...card.children].slice(0, [...card.children].indexOf(h2)) : [];
+      if (h2 && before.every(x => x.matches(".backbtn, .toolbar"))) {
+        const head = document.createElement("div"); head.className = "stickhead";
+        let last = h2;
+        while (last.nextElementSibling?.matches("p.print-only")) last = last.nextElementSibling;
+        // ...when it is a short line (or the state picker); a long paragraph there would make the box too tall.
+        // Not on phones: the line wraps to two or three rows there, and with it the box would cover a quarter of the screen
+        const sub = last.nextElementSibling;
+        if (sub?.matches("p.msg") && window.innerWidth > 600 && (sub.querySelector("select") || sub.textContent.trim().length <= 140)) last = sub;
+        const move = [...card.children].slice(0, [...card.children].indexOf(last) + 1);
+        card.prepend(head); head.append(...move, jump);
+      } else {
+        const after = card.querySelector(".lede") || card.querySelector("h2 ~ p.msg") || card.querySelector("h2");
+        (after || card.firstChild).after(jump);
+      }
     }
-    if (jump.innerHTML !== jumpHtml) { jump.innerHTML = jumpHtml; markJumpSoon(); }
+    if (jump.innerHTML !== jumpHtml) jump.innerHTML = jumpHtml;
+    markJumpSoon();
   }
   // Try next: what clicking names on this page does, based on the kinds of links it has
   const has = sel => !!res.querySelector(sel);
@@ -5311,6 +5353,8 @@ const citeText = card => {
   return `Where the Money Goes, “${title},” ${cyc ? `${cyc - 1}–${cyc} election cycle` : ""}${src ? `. Data: ${src}` : ""}${asOf ? `; FEC data through ${asOf}` : ""}. Accessed ${today}. ${location.href}`;
 };
 document.addEventListener("click", async e => {
+  // The citation sits in the header, which stays on screen, so it can be closed
+  if (e.target.closest("[data-citeclose]")) { e.target.closest(".citebox")?.remove(); return; }
   const b = e.target.closest("[data-cite]");
   if (!b) return;
   const card = b.closest(".card") || $("results");
@@ -5321,7 +5365,7 @@ document.addEventListener("click", async e => {
     box.className = "citebox no-print";
     (card.querySelector("h2") || b.parentElement).after(box);
   }
-  box.innerHTML = `<b>Cite this page</b><p>${esc(text)}</p>`;
+  box.innerHTML = `<button type="button" class="link" data-citeclose style="float:right">Close ✕</button><b>Cite this page</b><p>${esc(text)}</p>`;
   const done = t => { const old = b.textContent; b.textContent = t; setTimeout(() => b.textContent = old, 2000); };
   try { await navigator.clipboard.writeText(text); done("✓ Citation copied"); }
   catch { const r = document.createRange(); r.selectNodeContents(box.querySelector("p")); getSelection().removeAllRanges(); getSelection().addRange(r); done("Copy the citation below"); }
@@ -5360,7 +5404,7 @@ function resultsTables() {
   };
   const h2 = root.querySelector("h2");
   const page = { title: h2 ? text(h2) : "Where the Money Goes", headline: root.querySelector(".headline") ? text(root.querySelector(".headline")) : "",
-    sub: root.querySelector(".card > p.msg") ? text(root.querySelector(".card > p.msg")) : "", tiles: [], tables: [], empty: emptySections(root) };
+    sub: root.querySelector(".card > p.msg, .card > .stickhead > p.msg") ? text(root.querySelector(".card > p.msg, .card > .stickhead > p.msg")) : "", tiles: [], tables: [], empty: emptySections(root) };
   // The summary tiles at the top (totals and their parts); a group of tiles right under a heading keeps that heading
   for (const el of root.querySelectorAll(".racetop, .totals > .total")) {
     if (el.closest(".csv-only, tr[hidden]")) continue;
