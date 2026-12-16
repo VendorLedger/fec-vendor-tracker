@@ -186,18 +186,32 @@ if (SIGN_IN) {
   table.team td:first-child { min-width: 9em; }
   tr.d28top td { border-bottom: none; padding-bottom: 3px; }   /* a person's committees, one per line, kept together */
   tr.d28more td { padding-top: 3px; }
-  tr.d28first td { border-top: 1px solid var(--line); }
-  tr.d28first, #d28names, #d28npo-sec { scroll-margin-top: 12px; }
-  tr.d28small { display: none; }   /* small committees, folded away until "Show more" */
-  tr.d28small.show { display: table-row; }
-  tr.d28acts td { border-bottom: none; padding: 4px 6px 12px; }   /* Vendors / Staff / Gifts under each person */
-  tr.d28acts td > div { position: sticky; left: 6px; max-width: calc(100vw - 58px); }   /* on a phone the table is wider than the screen: keep the buttons in view, wrapping */
-  tr.d28acts .msg { margin-right: 4px; }
-  tr.d28acts .link { margin-right: 14px; font-size: 14px; }
-  .d28btn { margin: 0 6px 4px 0; padding: 5px 12px; }
-  .d28btn[aria-pressed="true"] { background: #f4b63f; border-color: #f4b63f; color: var(--ink); }
-  .d28names { line-height: 2; }
-  .d28names .link { margin-left: 10px; white-space: nowrap; }
+  /* 2028 list: one short row per person; everything else opens under it */
+  .d28list { margin-top: 10px; }
+  .d28head { display: flex; justify-content: space-between; gap: 12px; padding: 0 2px 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .d28p { display: grid; grid-template-columns: 1fr minmax(150px, 270px); grid-template-areas: "who num" "btns side"; gap: 6px 16px; padding: 11px 2px 12px; border-top: 1px solid var(--line); }
+  .d28who { grid-area: who; }
+  .d28who b, .d28who > .link { font-size: 16.5px; font-weight: 700; }
+  .d28who .msg { font-size: 13.5px; margin-left: 4px; }
+  .d28num { grid-area: num; text-align: right; font-size: 17.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .d28btns { grid-area: btns; }
+  .d28side { grid-area: side; text-align: right; }
+  .d28side small { display: block; margin-top: 4px; font-size: 12.5px; line-height: 1.3; color: var(--muted); }
+  .d28bar { height: 6px; background: var(--accent-bg); border-radius: 3px; }
+  .d28bar span { display: block; height: 6px; margin-left: auto; border-radius: 3px; background: var(--accent); }
+  .d28open { grid-column: 1 / -1; min-width: 0; }
+  .d28open h4 { margin: 8px 0 4px; }
+  button.d28btn { padding: 2px 11px; margin: 0 6px 4px 0; border-radius: 999px; border-color: #b9c6dc; font-size: 13px; font-weight: 600; }
+  button.d28btn[aria-pressed="true"] { background: #f4b63f; border-color: #f4b63f; color: var(--ink); }
+  button.d28btn[data-pane="cmtes"]::after { content: " ▾"; }
+  button.d28btn[data-pane="cmtes"][aria-pressed="true"]::after { content: " ▴"; }
+  @media (max-width: 600px) {
+    .d28p { grid-template-columns: 1fr auto; grid-template-areas: "who num" "side side" "btns btns"; }
+    .d28who .msg { display: block; margin-left: 0; }
+    .d28side { text-align: left; }
+    .d28bar span { margin-left: 0; }
+    .scroll table.d28c .amt:last-child { position: static; box-shadow: none; }   /* its last column is cash on hand, not a total worth pinning */
+  }
   th { color: var(--muted); font-weight: 600; font-size: 13px; }
   td.amt, th.amt { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .tag { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
@@ -355,7 +369,6 @@ if (SIGN_IN) {
     #toTop { right: 10px; bottom: 10px; padding: 8px 13px; }
     /* Wide tables scroll sideways; keep the Amount column (the last one) in view */
     .scroll th.amt:last-child, .scroll td.amt:last-child { position: sticky; right: 0; background: var(--card); box-shadow: -6px 0 6px -6px rgba(0,0,0,.3); }
-    .scroll table.d28t > tbody > tr > .amt:last-child { position: static; box-shadow: none; }   /* 2028 list: its last column is cash on hand, not a total worth pinning */
     body { padding-bottom: 72px; }   /* so the Home button and the host's badge don't cover the last lines */
   }
   /* Short definitions: terms with a dotted underline (and an info mark in headers and labels) show a small pop-up */
@@ -2799,6 +2812,12 @@ const DEMS_2028 = {
     { name: "Don Lemon", office: "News anchor", cmtes: [] },
   ],
 };
+// Committee names filed in capitals ("JON OSSOFF FOR SENATE") read better in ordinary capitals; names already in mixed case are left alone
+const D28_KEEP = /^(PAC|LLC|LLP|USA|US|DSCC|DCCC|DNC|DGA|NJ|PA|JB|II|III|IV|IE)$/;
+const d28Title = name => /[a-z]/.test(name) ? name : name.toLowerCase().replace(/[a-z0-9']+/g, (w, i) => {
+  const up = w.toUpperCase();
+  return D28_KEEP.test(up) ? up : i > 0 && /^(for|of|the|and|in|to|a|on)$/.test(w) ? w : w[0].toUpperCase() + w.slice(1);
+});
 // A person's federal committees for a cycle: some committees belonged to someone else before
 // (Harris's 2024 committee was Joe Biden's campaign until July 2024, so it's left out before then)
 const d28Cmtes = (p, cycle) => p.cmtes.filter(c => !c[2] || Number(cycle) >= c[2]);
@@ -2821,7 +2840,7 @@ async function pres28FiledHtml() {
     <p class="msg" style="margin:0">Democrats who filed with the FEC to run for president in 2028 ${srcBadge("fec")}</p>
     <p class="note">${all.toLocaleString("en-US")} Democrats have filed so far. Most are little-known people who never raise money, so this lists only those who have raised more than $5,000.
     ${over.some(known) ? "People who are also on Ballotpedia's list below are marked." : "None of them is on Ballotpedia's list below."}</p>
-    ${over.length ? `<div class="scroll"><table><tr><th>Candidate</th><th>Filed</th><th class="amt">Raised</th><th class="amt">Spent</th><th class="amt">Cash on hand</th></tr>
+    ${over.length ? `<h3 class="csv-only">Already filed for president</h3><div class="scroll"><table><tr><th>Candidate</th><th>Filed</th><th class="amt">Raised</th><th class="amt">Spent</th><th class="amt">Cash on hand</th></tr>
       ${over.map(r => `<tr><td><button class="link" data-cand="${esc(r.candidate_id)}" data-name="${esc(r.name)}">${esc(r.name)}</button>${known(r) ? ` <small class="msg">· on Ballotpedia's list</small>` : ""}</td>
         <td>${day(r.last_f2_date || r.first_file_date)}</td><td class="amt">${money(r.receipts)}</td><td class="amt">${money(r.disbursements)}</td>
         <td class="amt">${money(r.cash_on_hand_end_period)}${r.coverage_end_date ? `<br><small class="msg">as of ${day(r.coverage_end_date)}</small>` : ""}</td></tr>`).join("")}
@@ -2857,78 +2876,88 @@ async function showDems28() {
     const current = Number(cycle) >= Number($("cycle").options[0].value);
     const inCycle = r => { const y = Number(String(r.end).slice(0, 4)); return y === Number(cycle) || y === Number(cycle) - 1; };
     const npoGroups = (npoInfo?.groups || []).map((g, i) => ({ ...g, i, last: current ? g.returns[0] : g.returns.find(inCycle) })).filter(g => g.last);
+    const npoExp = p => p.ns.reduce((a, g) => a + (g.last.exp || 0), 0);
     const people = DEMS_2028.people.map((p, i) => {
       const cs = d28Cmtes(p, cycle).map(([id, what]) => ({ id, what, t: tot[id] })).filter(c => c.t);
       const ss = (p.st || []).map(([st, id, what]) => ({ st, id, what, ...(stPaid.get(st + "|" + id) || {}) })).filter(c => c.n);
       const ns = npoGroups.filter(g => g.person === p.name);
       return { ...p, i, cs, ss, ns, spent: cs.reduce((a, c) => a + (c.t.disbursements || 0), 0) + ss.reduce((a, c) => a + c.amt, 0) };
-    }).sort((a, b) => b.spent - a.spent || a.name.localeCompare(b.name));
+    }).sort((a, b) => b.spent - a.spent || npoExp(b) - npoExp(a) || a.name.localeCompare(b.name));   // people with only a nonprofit come last, biggest first
     const active = people.filter(p => p.cs.length || p.ss.length || p.ns.length);
     const none = people.filter(p => !active.includes(p));
     // One line per committee or group, each with its own numbers. A campaign and a leadership PAC are separate pots of money
     // (a leadership PAC can give the same person's campaign only $5,000 per election), so they aren't added together.
     const asOf = d => d ? new Date(d.slice(0, 10) + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
     const dash = `<span class="msg" title="Not in this source's data">–</span>`;
-    const SMALL = 25000;   // a line under this (raised, spent and cash) is folded away when the person has bigger ones
     const candOf = id => { const c = DEMS_2028.cand[id]; return c && Number(cycle) >= (c[1] || 0) ? c[0] : ""; };
-    const row = p => {
-      const lines = [
-        ...p.cs.map(c => ({ size: Math.max(c.t.receipts || 0, c.t.disbursements || 0, c.t.last_cash_on_hand_end_period || 0), cells: [
-          `${candOf(c.id) ? `<button class="link" data-cand="${esc(candOf(c.id))}" data-name="${esc(p.name)}" title="Open ${esc(p.name)}'s candidate page">${esc(c.t.committee_name || c.id)}</button>` : groupLink(c.id, c.t.committee_name || c.id)} ${srcBadge("fec")}<br><span class="msg">${esc(c.what)}</span>`,
-          money(c.t.receipts), money(c.t.disbursements),
-          money(c.t.last_cash_on_hand_end_period) + (c.t.coverage_end_date ? `<br><small class="msg">as of ${asOf(c.t.coverage_end_date)}</small>` : "")] })),
-        ...p.ss.map(c => ({ size: c.amt || 0, cells: [`<button class="link" data-stcand="${esc(c.st + "|" + c.id)}" data-name="${esc(c.org)}">${esc(c.org)}</button> ${srcBadge("state")}<br><span class="msg">${esc(STATE_NAME[c.st])} · ${esc(c.what)}</span>`,
-          dash, `${money(c.amt)}<br><small class="msg">paid to vendors</small>`, dash] })),
-        ...p.ns.map(g => ({ size: Math.max(g.last.rev || 0, g.last.exp || 0), cells: [`<button class="link" data-npo="${esc(g.ein)}" data-name="${esc(g.name)}">${esc(g.name)}</button> ${srcBadge("npo")}<br><span class="msg">nonprofit · ${esc(yearEnding(g.last.end))} tax return</span>`,
-          `${money(g.last.rev)}<br><small class="msg">revenue</small>`, `${money(g.last.exp)}<br><small class="msg">expenses</small>`, dash] })),
-      ];
-      const big = lines.filter(l => l.size >= SMALL), small = big.length ? lines.filter(l => l.size < SMALL) : [];
-      const tr = (l, k, isSmall) => `<tr class="d28top${k ? " d28more" : " d28first"}${isSmall ? " d28small" : ""}"${k ? "" : ` id="d28p-${p.i}"`}${isSmall ? ` data-p="${p.i}"` : ""}>
-        <td>${k ? `<span style="display:none">${esc(p.name)}</span>` : `<b>${esc(p.name)}</b><br><small class="msg">${esc(p.office)}</small>`}</td>
-        <td><small>${l.cells[0]}</small></td><td class="amt">${l.cells[1]}</td><td class="amt">${l.cells[2]}</td><td class="amt">${l.cells[3]}</td></tr>`;
-      // Under each person: what their committees paid for, who is on the payroll, and which groups they gave to (federal reports only for the last two)
-      const btn = (k, label) => `<button type="button" class="secondary d28btn" data-d28="${p.i}" data-pane="${k}" aria-pressed="false">${label}</button>`;
-      const foldLabel = `Show ${small.length} more (under $25,000)`;
-      const acts = `<tr class="d28more d28acts no-print"><td colspan="5"><div>${p.cs.length || p.ss.length ? `<span class="msg">See ${esc(p.name)}'s:</span> ${btn("vendors", "Vendors")}${p.cs.length ? btn("staff", "Staff") + btn("gifts", "Gifts to groups and candidates") : ""}` : ""}
-        ${small.length ? `<button type="button" class="link" data-d28small="${p.i}" data-label="${foldLabel}">${foldLabel}</button>` : ""}
-        <button type="button" class="link d28up" data-d28go="top">↑ All names</button></div></td></tr>`;
-      return [...(big.length ? big : lines).map((l, k) => tr(l, k, false)), ...small.map((l, k) => tr(l, big.length + k, true))].join("") + acts
-        + `<tr class="d28row" id="d28-${p.i}" hidden><td colspan="5"><div data-pane="vendors" hidden></div><div data-pane="staff" hidden></div><div data-pane="gifts" hidden></div></td></tr>`;
+    // What's on the page for each person: one short row (name, what their committees spent, a bar to compare, and buttons).
+    // Each committee's own numbers are behind the last button. The same lines also fill the spreadsheet's committee tab.
+    const linesOf = p => [
+      ...p.cs.map(c => [`${candOf(c.id) ? `<button class="link" data-cand="${esc(candOf(c.id))}" data-name="${esc(p.name)}" title="Open ${esc(p.name)}'s candidate page">${esc(d28Title(c.t.committee_name || c.id))}</button>` : groupLink(c.id, d28Title(c.t.committee_name || c.id))} ${srcBadge("fec")}<br><span class="msg">${esc(c.what)}</span>`,
+        money(c.t.receipts), money(c.t.disbursements),
+        money(c.t.last_cash_on_hand_end_period) + (c.t.coverage_end_date ? `<br><small class="msg">as of ${asOf(c.t.coverage_end_date)}</small>` : "")]),
+      ...p.ss.map(c => [`<button class="link" data-stcand="${esc(c.st + "|" + c.id)}" data-name="${esc(c.org)}">${esc(d28Title(c.org))}</button> ${srcBadge("state")}<br><span class="msg">${esc(STATE_NAME[c.st])} · ${esc(c.what)}</span>`,
+        dash, `${money(c.amt)}<br><small class="msg">paid to vendors</small>`, dash]),
+      ...p.ns.map(g => [`<button class="link" data-npo="${esc(g.ein)}" data-name="${esc(g.name)}">${esc(g.name)}</button> ${srcBadge("npo")}<br><span class="msg">nonprofit · ${esc(yearEnding(g.last.end))} tax return</span>`,
+        `${money(g.last.rev)}<br><small class="msg">revenue</small>`, `${money(g.last.exp)}<br><small class="msg">expenses</small>`, dash]),
+    ];
+    // Which committee most of a person's number came from, in a few words ("Senate campaign", "mostly his ballot measure committee")
+    const madeOf = p => {
+      const parts = [...p.cs.map(c => ({ amt: c.t.disbursements || 0, what: c.what })), ...p.ss.map(c => ({ amt: c.amt || 0, what: c.what }))].sort((x, y) => y.amt - x.amt);
+      if (!parts.length) return p.ns.length ? `nonprofit expenses, not campaign money` : "";
+      const what = parts[0].what.replace(/\s*\(.*?\)/g, ""), share = p.spent > 0 ? parts[0].amt / p.spent : 1;
+      const the = /^(his|her|their)\b/.test(what) ? what : `the ${what}`;   // "mostly the Senate campaign", "mostly his PAC"
+      return parts.length === 1 ? what : share >= 0.9 ? `nearly all ${the}` : share >= 0.5 ? `mostly ${the}` : `spread across ${parts.length} committees`;
     };
-    // Jump to a person: names A to Z by last name (two people with the same last name get their full names)
-    const lastOf = p => p.short || p.name.split(" ").pop();
-    const lastCount = {};
-    for (const p of active) lastCount[lastOf(p)] = (lastCount[lastOf(p)] || 0) + 1;
-    const namesRow = `<p class="note d28names no-print" id="d28names"><b>Jump to:</b> ${[...active].sort((a, b) => lastOf(a).localeCompare(lastOf(b)) || a.name.localeCompare(b.name))
-      .map(p => `<button type="button" class="link" data-d28go="${p.i}">${esc(lastCount[lastOf(p)] > 1 ? p.name : lastOf(p))}</button>`).join("")}<button type="button" class="link" data-d28go="npo">Nonprofits ↓</button></p>`;
+    const top = Math.max(1, ...active.map(p => p.spent));
+    const short = n => n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}K` : money(n);
+    const row = p => {
+      const lines = linesOf(p), n = p.cs.length + p.ss.length, shown = n ? p.spent : npoExp(p);
+      const cand = p.cs.map(c => candOf(c.id)).find(Boolean);
+      const btn = (k, label) => `<button type="button" class="secondary d28btn" data-d28="${p.i}" data-pane="${k}" aria-pressed="false">${label}</button>`;
+      const count = !p.ns.length ? plural(n, "committee", "committees") : !n ? plural(p.ns.length, "nonprofit", "nonprofits") : `${lines.length} committees & groups`;
+      return `<div class="d28p" id="d28p-${p.i}">
+        <div class="d28who">${cand ? `<button class="link" data-cand="${esc(cand)}" data-name="${esc(p.name)}" title="Open ${esc(p.name)}'s candidate page">${esc(p.name)}</button>` : `<b>${esc(p.name)}</b>`} <span class="msg">${esc(p.office)}</span></div>
+        <div class="d28num${n ? "" : " msg"}" title="${money(shown)}">${short(shown)}</div>
+        <div class="d28btns no-print">${n ? btn("vendors", "Vendors") : ""}${p.cs.length ? btn("staff", "Staff") + btn("gifts", "Gave to") : ""}${btn("cmtes", count)}</div>
+        <div class="d28side"><div class="d28bar"><span style="width:${n ? Math.max(1.5, 100 * p.spent / top).toFixed(1) : 0}%"></span></div><small>${esc(madeOf(p))}</small></div>
+        <div class="d28open d28pane" id="d28-${p.i}" hidden><div data-pane="vendors" hidden></div><div data-pane="staff" hidden></div><div data-pane="gifts" hidden></div>
+          <div data-pane="cmtes" data-loaded="1" hidden><h4>${esc(p.name)}: ${n ? "committees" : ""}${n && p.ns.length ? " and " : ""}${p.ns.length ? "nonprofits" : ""}</h4>
+            <div class="scroll"><table class="d28c" data-nocsv><tr><th>Committee or group</th><th class="amt">Raised</th><th class="amt">Spent</th><th class="amt">Cash on hand</th></tr>
+            ${lines.map(l => `<tr><td><small>${l[0]}</small></td><td class="amt">${l[1]}</td><td class="amt">${l[2]}</td><td class="amt">${l[3]}</td></tr>`).join("")}</table></div></div></div></div>`;
+    };
+    // For the print summary (one line per person) and the spreadsheet (that, plus every committee on its own line)
+    const peopleTable = `<div hidden><table><tr><th>Person</th><th>Office</th><th>Where most of it was spent</th><th class="amt">Spent by their committees</th></tr>
+      ${active.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.office)}</td><td>${p.cs.length + p.ss.length ? esc(madeOf(p)) : "nonprofit only"}</td><td class="amt">${money(p.spent)}</td></tr>`).join("")}</table></div>`;
+    const cmteTable = `<h3 class="csv-only">Committees and groups</h3><table class="csv-only"><tr><th>Person</th><th>Committee or group</th><th class="amt">Raised</th><th class="amt">Spent</th><th class="amt">Cash on hand</th></tr>
+      ${active.map(p => linesOf(p).map(l => `<tr><td>${esc(p.name)}</td><td>${l[0]}</td><td class="amt">${l[1]}</td><td class="amt">${l[2]}</td><td class="amt">${l[3]}</td></tr>`).join("")).join("")}</table>`;
     d28state = { stInfo, names: Object.fromEntries(Object.entries(tot).map(([id, t]) => [id, t.committee_name || id])), forms: Object.fromEntries(Object.entries(tot).map(([id, t]) => [id, t._form])) };
     const stNote = !STATE_CYCLES.includes(Number(cycle)) ? ` State committees are only available for ${STATE_CYCLES.map(c => `${c - 1}–${c}`).join(" and ")}.` : "";
     const filedHtml = await filedP;
-    $("results").innerHTML = filedHtml.replace('<div class="card">', `<div class="card">${printBar()}`) + `<div class="card"><h2>Possible 2028 Democratic presidential candidates</h2>${printStamp(["fec", "state", "npo"])}
+    $("results").innerHTML = `<div class="card">${printBar()}<h2>Possible 2028 Democratic presidential candidates</h2>${printStamp(["fec", "state", "npo"])}
       <p class="msg" style="margin:0">${cycle - 1}–${cycle} election cycle · federal committees ${srcBadge("fec")}, state committees ${srcBadge("state")} and tied nonprofits ${srcBadge("npo")}</p>
-      <p class="note">People listed by <a href="${DEMS_2028.source}" target="_blank">Ballotpedia</a> as possible candidates for the 2028 Democratic nomination (as of ${DEMS_2028.asOf}),
-      with each person's federal campaign committee and the PACs they sponsor, their state committees, and nonprofits tied to them, each on its own line.
-      Under each person, <b>Vendors</b>, <b>Staff</b> and <b>Gifts to groups and candidates</b> show who their committees paid, who is on the payroll and which groups they gave money to.
-      Click a campaign to open the candidate's page, or a PAC or nonprofit to open its own page.${stNote}</p>
-      ${namesRow}
-      <div class="scroll"><table class="d28t"><tr><th>Person</th><th>Committee or group</th><th class="amt">Raised</th><th class="amt">Spent</th><th class="amt">Cash on hand</th></tr>
-      ${active.map(row).join("")}</table></div>
+      <p class="note">People <a href="${DEMS_2028.source}" target="_blank">Ballotpedia</a> lists as possible candidates for the 2028 Democratic nomination (as of ${DEMS_2028.asOf}), biggest spenders first.
+      Use the buttons to see who each person's committees paid, who is on the payroll, which groups they gave to, and each committee's own numbers.${stNote}</p>
+      ${peopleTable}
+      <div class="d28list"><div class="d28head"><span>Person</span><span>Spent by their committees, ${cycle - 1}–${cycle}</span></div>
+      ${active.map(row).join("")}</div>
+      ${cmteTable}
       ${none.length ? `<p class="note"><b>Nothing found this cycle for:</b> ${none.map(p => `${esc(p.name)} (${esc(p.office)})`).join(", ")}.
       The app has state data for ${STATES.length} states only, so committees in states like Hawaii, Connecticut and South Carolina aren't included. Some of these people have federal committees in other cycles; pick another cycle above to check.</p>` : ""}
       ${d28NonprofitSection(npoInfo)}
       <h3>About these numbers</h3>
-      <p class="note">Raised, spent and cash on hand are shown for each committee separately. ${srcBadge("fec")} Federal numbers are from the FEC's summary of each committee's reports, with cash on hand as of the end of its latest report.
+      <p class="note"><b>The number beside each person</b> adds up what their federal and state committees spent this cycle, and the line under it says which committee most of it came from.
+      It is a rough guide for comparing people, not an official total. The committees are separate pots of money with their own rules: a campaign committee can only pay for that person's own race
+      (though its money can later move to a new federal campaign of theirs), a leadership PAC can give that person's campaign only $5,000 per election, and a super PAC can't give to or coordinate with any campaign.
+      When one of a person's committees pays another (for example, a leadership PAC repaying the campaign for shared staff), that money is counted twice. Nonprofits are not counted in it.
+      Open the committees button to see each one's own raised, spent and cash on hand.
+      ${srcBadge("fec")} Federal numbers are from the FEC's summary of each committee's reports, with cash on hand as of the end of its latest report.
       ${srcBadge("state")} State numbers are what the committee paid vendors and people in this cycle, from the state's campaign finance reports; the app's state files don't include money raised, gifts to other committees or cash on hand, so those show as –.
       State committees were found by searching the state files for each person's name and committees; a committee in a state without data in the app isn't shown.
       ${srcBadge("npo")} Nonprofit numbers are revenue and expenses from the group's latest Form 990 tax return, which covers its own fiscal year rather than the election cycle (see Nonprofits tied to these people, above).
-      They aren't added up per person, because each committee is its own pot of money with its own rules: a campaign committee can only pay for that person's own race (though its money can later move to a new federal campaign of theirs),
-      a leadership PAC can give that person's campaign only $5,000 per election, and a super PAC can't give to or coordinate with any campaign.
-      Some committees also pay each other (for example, a leadership PAC repaying the campaign for shared staff), so adding them up would count that money twice.
-      People are listed by how much all their committees spent, federal and state together.
-      The Vendors list leaves out money sent to other committees (that is under Gifts to groups and candidates), so it only counts payments to outside vendors and people.
-      Staff and gifts come from federal reports only; state committees' staff and gifts aren't in the app's state files.
-      A committee or nonprofit that raised, spent and held less than $25,000 is folded away under "Show more" when the person has bigger ones.
-      Super PACs that support a person but aren't run by them are not included.</p></div>`;
+      The Vendors list leaves out money sent to other committees (that is under Gave to), so it only counts payments to outside vendors and people.
+      Staff and Gave to come from federal reports only; state committees' staff and gifts aren't in the app's state files.
+      Super PACs that support a person but aren't run by them are not included.</p></div>` + filedHtml;
   } catch (err) { showError($("results"), err); }
 }
 // Nonprofits tied to these people (501(c)(4) groups and the like), from their IRS Form 990s.
@@ -3005,9 +3034,9 @@ async function d28Vendors(p, cycle) {
   const all = vendors.reduce((a, v) => a + v.total, 0);
   return `<h4>${esc(p.name)}: top vendors</h4>` + (!vendors.length ? `<p class="msg">No itemized payments to vendors this cycle.</p>`
     : (d28Cmtes(p, cycle).length ? loadedNote(raw.length, total).replace(/records/, "FEC records") : "") + `<p class="note">${esc(p.name)}'s committees paid <b>${money(all)}</b> to ${vendors.length.toLocaleString()} vendors and people. Money sent to other committees, loans and refunds are left out.</p>
-      <table><tr><th>#</th><th>Vendor or person</th><th>Paid by</th><th class="amt">Payments</th><th class="amt">Total</th><th class="amt">Share</th></tr>
+      <div class="scroll"><table><tr><th>#</th><th>Vendor or person</th><th>Paid by</th><th class="amt">Payments</th><th class="amt">Total</th><th class="amt">Share</th></tr>
       ${vendors.slice(0, 15).map((v, i) => `<tr><td>${i + 1}</td><td>${vendorLink(v.sample.recipient_name)}</td><td><small class="msg">${esc([...new Set(items.filter(r => vendorMatchKey(r.recipient_name) === v.key).map(r => r.committee?.name))].join(", "))}</small></td>
-        <td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td><td class="amt">${Math.round(100 * v.total / all)}%</td></tr>`).join("")}</table>`);
+        <td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td><td class="amt">${Math.round(100 * v.total / all)}%</td></tr>`).join("")}</table></div>`);
 }
 // Staff: names from the federal data files the site already has (no lookups), all of the person's federal committees together
 async function d28Staff(p, cycle) {
@@ -3065,23 +3094,23 @@ async function d28Gifts(p, cycle) {
   for (const g of by.values()) g.total -= Math.min(g.total, Math.max(0, back.get(g.id) || 0));
   const list = [...by.values()].filter(g => g.total >= 0.5).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
   const all = list.reduce((a, g) => a + g.total, 0), many = ids.length > 1, ROWS = 25;
-  return `<h4>${esc(p.name)}: gifts to groups and candidates</h4>` + (!list.length ? `<p class="msg">No money sent to other groups found in the FEC's records for this cycle.</p>`
+  return `<h4>${esc(p.name)}: gave to</h4>` + (!list.length ? `<p class="msg">No money sent to other groups found in the FEC's records for this cycle.</p>`
     : `<p class="note">${esc(p.name)}'s ${many ? "committees" : "committee"} sent <b>${money(all)}</b> to ${list.length.toLocaleString()} other ${list.length === 1 ? "group" : "groups"}: PACs, parties, other candidates' campaigns and state-level groups. Click a name to see what that group spent.</p>
-      <div class="limited"><table><tr><th>#</th><th>Sent to</th>${many ? "<th>Given by</th>" : ""}<th class="amt">Payments</th><th class="amt">Total</th></tr>
+      <div class="limited"><div class="scroll"><table><tr><th>#</th><th>Sent to</th>${many ? "<th>Given by</th>" : ""}<th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${limitRows(list.map((g, i) => `<tr><td>${i + 1}</td><td>${g.id ? groupLink(g.id, g.name) : esc(g.name)}</td>${many ? `<td><small class="msg">${esc([...g.from].join(", "))}</small></td>` : ""}<td class="amt">${g.count.toLocaleString()}</td><td class="amt">${money(g.total)}</td></tr>`), ROWS)}
-      </table>${showAllBtn(list.length, ROWS, "groups")}</div>
+      </table></div>${showAllBtn(list.length, ROWS, "groups")}</div>
       <p class="note">From the FEC's totals for reports it has finished processing${more ? "; only each committee's 100 biggest recipients are counted" : ""}.
       ${pays ? "Gifts to groups outside the FEC's system, such as state ballot committees, are counted when they are among the biggest payments the page loads." : "Gifts to groups outside the FEC's system couldn't be checked just now."} Money moved between ${esc(p.name)}'s own committees is left out${refundsOk ? ", and so are donations handed back to another committee" : ""}. Gifts by state committees aren't in the app's state files.</p>`);
 }
 document.addEventListener("click", async e => {
-  const b = e.target.closest("[data-d28]");
+  const b = e.target.closest("button[data-d28]");
   if (!b) return;
-  const p = DEMS_2028.people[Number(b.dataset.d28)], tr = $(`d28-${b.dataset.d28}`), kind = b.dataset.pane || "vendors";
-  const pane = tr.querySelector(`[data-pane="${kind}"]`), wasOpen = !tr.hidden && !pane.hidden;
-  tr.querySelectorAll("[data-pane]").forEach(x => { x.hidden = true; });
-  b.closest("tr").querySelectorAll("[data-d28]").forEach(x => x.setAttribute("aria-pressed", "false"));
-  if (wasOpen) { tr.hidden = true; return; }   // a second click on the open one closes it
-  tr.hidden = false; pane.hidden = false; b.setAttribute("aria-pressed", "true");
+  const p = DEMS_2028.people[Number(b.dataset.d28)], box = $(`d28-${b.dataset.d28}`), kind = b.dataset.pane || "vendors";
+  const pane = box.querySelector(`[data-pane="${kind}"]`), wasOpen = !box.hidden && !pane.hidden;
+  box.querySelectorAll(":scope > [data-pane]").forEach(x => { x.hidden = true; });
+  b.closest(".d28p").querySelectorAll("button[data-d28]").forEach(x => x.setAttribute("aria-pressed", "false"));
+  if (wasOpen) { box.hidden = true; return; }   // a second click on the open one closes it
+  box.hidden = false; pane.hidden = false; b.setAttribute("aria-pressed", "true");
   if (pane.dataset.loaded) return;
   pane.innerHTML = `<p class="msg">Loading…</p>`;
   try {
@@ -3089,20 +3118,6 @@ document.addEventListener("click", async e => {
     pane.innerHTML = await (kind === "staff" ? d28Staff : kind === "gifts" ? d28Gifts : d28Vendors)(p, cycle);
     pane.dataset.loaded = "1";
   } catch (err) { showError(pane, err); }
-});
-// Jump to a person (or back up to the names), and show or hide a person's small committees
-document.addEventListener("click", e => {
-  const go = e.target.closest("[data-d28go]");
-  if (go) {
-    const to = go.dataset.d28go === "top" ? $("d28names") : go.dataset.d28go === "npo" ? $("d28npo-sec") : $(`d28p-${go.dataset.d28go}`);
-    to?.scrollIntoView({ behavior: "smooth", block: "start" });
-    return;
-  }
-  const sm = e.target.closest("[data-d28small]");
-  if (!sm) return;
-  const rows = [...document.querySelectorAll(`tr.d28small[data-p="${sm.dataset.d28small}"]`)], show = !rows[0]?.classList.contains("show");
-  rows.forEach(r => r.classList.toggle("show", show));
-  sm.textContent = show ? "Hide the small ones" : sm.dataset.label;
 });
 
 // "Who paid them" on Top vendors: every committee that paid one vendor, from the payments already loaded
@@ -3219,7 +3234,7 @@ const SHEET_MAX = [[/^Recent years/, 4]];   // lists that never need more rows t
 function emptySections(root) {
   const out = [];
   for (const h of root.querySelectorAll("h3, h4")) {
-    if (h.closest("tr.d28row, .csv-only, details, .no-print")) continue;
+    if (h.closest("tr.d28row, .d28pane, .csv-only, details, .no-print")) continue;
     const heading = h.textContent.trim();
     if (!(SUMMARY_KEEP.test(heading) || /^Highest-paid staff$/.test(heading)) || out.some(s => s.heading === heading)) continue;
     let msg = "", table = false, links = [];
@@ -3238,7 +3253,7 @@ function summarySections(root) {
   const out = [];
   let cur = { heading: "", keep: true, msg: "" };   // a table before any heading (like the 2028 list) is the page's main table
   for (const el of root.querySelectorAll("h3, h4, table")) {
-    if (el.closest("tr.d28row, .csv-only, details, .no-print, [data-xlsonly]")) continue;
+    if (el.closest("tr.d28row, .d28pane, .csv-only, details, .no-print, [data-xlsonly]")) continue;
     if (el.tagName !== "TABLE") {
       const heading = el.textContent.trim();
       cur = { heading, keep: SUMMARY_KEEP.test(heading), msg: "" };
