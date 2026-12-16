@@ -364,6 +364,11 @@ if (SIGN_IN) {
   #printSheet .ps-detail { break-before: page; }
   #printSheet .ps-detail h3 { margin-top: 14px; }
   #printSheet tr { break-inside: avoid; }
+  #printSheet h3, #printSheet .ps-sec-msg { break-after: avoid; }
+  #printSheet table.ps-team td:first-child { width: 27%; }
+  #printSheet table.ps-team td.amt { width: 14%; }
+  #printSheet table.team td { border-top: none; }
+  #printSheet table.team tr.teamfirst td { border-top: 1.5px solid #999; }
   #printChoice { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; z-index: 1000; }
   #printChoice > div { background: var(--card, #fff); border-radius: 12px; padding: 20px 22px; max-width: 400px; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
   #printChoice h3 { margin: 0 0 6px; }
@@ -2063,7 +2068,7 @@ function teamHtml(pays, who = "campaign", source = "") {
     // Tiny side payments (a $150 email under Fundraising next to a $150,000 consultant) are left off the list, though not out of the job's total
     return list.filter(v => v.total >= list[0].total / 100).slice(0, TEAM_ROWS).map((v, i) => {
       const said = [...v.purs.values()].sort((a, b) => b.amt - a.amt)[0].said;
-      return `<tr${i ? "" : ` class="teamfirst"`}><td>${i ? `<span class="sr-only">${esc(job[0])}</span>` : `<b>${esc(job[0])}</b><span class="teamsum"><br><small class="msg">${money(sum)}${more > 0 ? ` · ${list.length} vendors` : ""}</small></span>`}</td>
+      return `<tr${i ? "" : ` class="teamfirst" data-job="${esc(job[0])}" data-sum="${Math.round(sum)}" data-n="${list.length}"`}><td>${i ? `<span class="sr-only">${esc(job[0])}</span>` : `<b>${esc(job[0])}</b><span class="teamsum"><br><small class="msg">${money(sum)}${more > 0 ? ` · ${list.length} vendors` : ""}</small></span>`}</td>
         <td>${vendorLink(biggest(v.names))}</td><td><small class="msg">${esc(said.length > 70 ? said.slice(0, 67) + "…" : said)}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`;
     });
   });
@@ -2904,7 +2909,7 @@ const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary sho
 // The sections a one-page summary keeps (by heading), and how many rows of each list
 const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most|Who paid for it the most|Top spenders in |Top paid contractors|Money given to other nonprofits|Money received from other nonprofits|Coordinated with candidates' campaigns)/;
 // "Print summary": page 1 is a fact sheet with the same layout for every page (title, totals, the top rows of up to four main
-// lists, the largest payments), shrunk if needed to fit one page. "Summary + detail" adds the top 50 of every main list after it.
+// lists, the largest payments), shrunk if needed to fit one page. A candidate's fact sheet also lists who's on the team, and may take two. "Summary + detail" adds the top 50 of every main list after it.
 const SHEET_ROWS = [[20], [20, 20], [20, 10, 8], [20, 8, 5, 5]];   // the first list always shows its top 20   // rows per list on the fact sheet, by how many lists there are
 const DETAIL_ROWS = 50;
 const SHEET_MAX = [[/^Recent years/, 4]];   // lists that never need more rows than this on the fact sheet
@@ -3025,6 +3030,23 @@ function sheetTable(sec, n, short) {
   const more = unseen > 0 ? `<p class="note ps-more">+ ${unseen.toLocaleString()} more on the full page.</p>` : "";
   return `<h3>${esc(sec.heading || "Main list")}</h3>${sec.msg ? `<p class="msg ps-sec-msg">${esc(sec.msg)}</p>` : ""}${t.outerHTML}${more}`;
 }
+// "Who's on the team" on the fact sheet: one line for each job, naming its biggest firms
+const TEAM_SHEET = 3;   // firms named on each line
+function teamSheet(table) {
+  const jobs = [];
+  for (const tr of table.rows) {
+    if (tr.querySelector("th")) continue;
+    if (tr.dataset.job) jobs.push({ job: tr.dataset.job, sum: +tr.dataset.sum || 0, n: +tr.dataset.n || 0, firms: [] });
+    const name = tr.cells[1]?.textContent.replace(/\s+/g, " ").trim();
+    if (name && jobs.length) jobs.at(-1).firms.push(name);
+  }
+  if (!jobs.length) return "";
+  const short = x => x.length > 34 ? x.slice(0, 32).trimEnd() + "…" : x;
+  return `<h3>Who's on the team</h3><p class="msg ps-sec-msg">Vendors grouped by the kind of work written on the reports. The biggest for each job.</p>
+    <table class="ps-team"><tr><th>Job</th><th>Biggest vendors</th><th class="amt">Total</th></tr>
+    ${jobs.map(j => { const more = j.n - Math.min(TEAM_SHEET, j.firms.length);
+      return `<tr><td><b>${esc(j.job)}</b></td><td>${esc(j.firms.slice(0, TEAM_SHEET).map(short).join("; "))}${more > 0 ? ` <small class="msg">+ ${more.toLocaleString()} more</small>` : ""}</td><td class="amt">${money(j.sum)}</td></tr>`; }).join("")}</table>`;
+}
 function buildPrintSheet() {
   const root = $("results");
   const card = root.querySelector(".card") || root;
@@ -3050,11 +3072,17 @@ function buildPrintSheet() {
       largestHtml = sheetTable({ heading: "Largest single payments", msg: "", table: tbl, rows, all: rows.length }, 3, true);
     }
   }
+  // A candidate's team: one line per job on the fact sheet (which may then run to a second page), the whole table in the detail
+  const teamTable = root.querySelector("table.team");
+  const teamHtml_ = teamTable ? teamSheet(teamTable) : "";
+  const teamRows = teamTable ? [...teamTable.rows].filter(tr => !tr.querySelector("th")) : [];
+  const teamDetail = teamHtml_ ? sheetTable({ heading: "Who's on the team", msg: "Vendors grouped by the kind of work written on the reports. The 6 biggest for each job, at most.", table: teamTable, rows: teamRows, all: teamRows.length }, teamRows.length) : "";
+  const factPages = teamHtml_ ? 2 : 1;
   const srcBoxHtml = sourceBox(root, source?.textContent || "");
   const none = emptySections(root);
   const noneHtml = none.length ? `<h3>Checked, nothing found</h3>${none.map(s => `<p class="msg ps-sec-msg"><b>${esc(s.heading)}:</b> ${esc(s.msg)}${s.links.length ? ` ${s.links.map(l => `<a href="${esc(l.href)}">${esc(l.text)}</a>`).join(" · ")}` : ""}</p>`).join("")}` : "";
   const printed = (source?.textContent.trim().match(/^Printed [^·]+/) || [`Printed ${new Date().toLocaleString()} `])[0].trim();
-  const detail = secs.map(s => sheetTable(s, Math.min(DETAIL_ROWS, s.rows.length))).join("");
+  const detail = teamDetail + secs.map(s => sheetTable(s, Math.min(DETAIL_ROWS, s.rows.length))).join("");
   let sheet = $("printSheet");
   if (!sheet) { sheet = document.createElement("div"); sheet.id = "printSheet"; document.body.appendChild(sheet); }
   const tilesClone = tiles ? tiles.cloneNode(true) : null;
@@ -3066,14 +3094,15 @@ function buildPrintSheet() {
       ${h2 ? `<h2>${esc(h2.textContent.trim())}</h2>` : ""}
       ${line ? `<p class="msg ps-line">${esc(printText(line))}</p>` : ""}
       ${tilesClone ? tilesClone.outerHTML : ""}
-      ${factLists(k)}${largestHtml}${noneHtml}${srcBoxHtml}
+      ${teamHtml_}${factLists(k)}${largestHtml}${noneHtml}${srcBoxHtml}
       <p class="note ps-foot">${esc(printed)} · Fact sheet. Full page: ${esc(location.href)}</p>`;
   sheet.innerHTML = `<div class="ps-fact">${factInner(1)}</div>
     <div class="ps-detail"><h2>${esc(h2?.textContent.trim() || "")}: detail</h2>${detail}
       <p class="note ps-foot">Top ${DETAIL_ROWS} of each list. Everything else, plus every payment: ${esc(location.href)} (or ⬇ Spreadsheet).</p></div>`;
-  // Measure at the printed width; shrink the fact sheet if it would run past one page.
+  // Measure at the printed width; shrink the fact sheet if it would run past its page (or two pages, with a team list).
+  // On two pages a row or heading pushed whole onto page 2 leaves a gap at the foot of page 1, so leave room for that.
   sheet.classList.add("ps-measure");
-  const page = 9.7 * 96, f = sheet.querySelector(".ps-fact"), d = sheet.querySelector(".ps-detail");
+  const onePage = 9.7 * 96, page = factPages * onePage - (factPages > 1 ? 64 : 0), f = sheet.querySelector(".ps-fact"), d = sheet.querySelector(".ps-detail");
   let fh = f.getBoundingClientRect().height, k = 1;
   // Room to spare: show more rows of each list, a step at a time, until page 1 is full
   for (let next = 1.25; fh < page && next <= 5; next += 0.25) {
@@ -3085,7 +3114,8 @@ function buildPrintSheet() {
     k = next; fh = h;
   }
   const shown = factRows(k);
-  const showsAll = secs.every(s => s.all <= (main.includes(s) ? shown[main.indexOf(s)] : 0));
+  const showsAll = secs.every(s => s.all <= (main.includes(s) ? shown[main.indexOf(s)] : 0))
+    && teamRows.length <= [...(teamTable?.querySelectorAll("tr.teamfirst") || [])].reduce((a, tr) => a + Math.min(TEAM_SHEET, +tr.dataset.n || 0), 0);
   // Too tall: shrink it just enough. A shrunk sheet is also wider, so fewer lines wrap and it ends up shorter than a simple
   // ratio predicts; measure a few sizes and keep the largest that still fits on the page.
   if (fh > page) {
@@ -3097,9 +3127,10 @@ function buildPrintSheet() {
     }
     f.style.zoom = lo.toFixed(3);
   }
-  const pages = 1 + Math.max(1, Math.ceil(d.getBoundingClientRect().height / page));
+  const fact = Math.max(1, Math.min(factPages, Math.ceil((f.getBoundingClientRect().height - 2) / onePage)));
+  const pages = fact + Math.max(1, Math.ceil(d.getBoundingClientRect().height / onePage));
   sheet.classList.remove("ps-measure");
-  return { pages, extra: !showsAll && secs.length > 0 };
+  return { pages, fact, extra: !showsAll && (secs.length > 0 || teamRows.length > 0) };
 }
 function printSheet(withDetail) {
   document.body.classList.add("print-sheet");
@@ -3109,14 +3140,14 @@ function printSheet(withDetail) {
   window.print();
 }
 function printSummary() {
-  const { pages, extra } = buildPrintSheet();
+  const { pages, fact, extra } = buildPrintSheet();
   if (!extra) { printSheet(false); return; }   // the fact sheet already shows every row
   $("printChoice")?.remove();
   const box = document.createElement("div");
   box.id = "printChoice"; box.className = "no-print";
   box.innerHTML = `<div role="dialog" aria-modal="true" aria-labelledby="pcTitle"><h3 id="pcTitle">Print summary</h3>
-    <p class="msg">The fact sheet fits on one page. Detail adds the top ${DETAIL_ROWS} of each list.</p>
-    <div class="pc-btns"><button type="button" data-pc="1">🖨 1-page fact sheet</button>
+    <p class="msg">The fact sheet fits on ${fact > 1 ? "two pages" : "one page"}. Detail adds the top ${DETAIL_ROWS} of each list.</p>
+    <div class="pc-btns"><button type="button" data-pc="1">🖨 ${fact}-page fact sheet</button>
     <button type="button" class="secondary" data-pc="2">🖨 Fact sheet + detail (about ${pages} pages)</button>
     <button type="button" class="link" data-pc="0">Cancel</button></div></div>`;
   document.body.appendChild(box);
