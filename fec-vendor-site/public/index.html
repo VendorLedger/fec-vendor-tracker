@@ -1313,12 +1313,13 @@ async function showStateCandidate(st, id, name) {
     const purposes = sumBy(pays.filter(p => (p.purpose || "").trim()), p => p.purpose.trim().toUpperCase().replace(/\s+/g, " "), p => p.amt);
     // The lists below carry their exact totals (data-sum), so a printout's "Total" line matches the tile; adding up the rows
     // instead would be a few dollars off, since each row is shown in whole dollars
-    html += `${race.lists}<div class="totals">
+    html += `<div class="totals">
         <div class="total state"><div>Paid to vendors and people</div><div class="num">${money(total)}</div></div>
         <div class="total n"><div>Vendors and people paid</div><div class="num">${vendors.length.toLocaleString()}</div></div>
         <div class="total n"><div>Payments</div><div class="num">${pays.length.toLocaleString()}</div></div>
       </div>
       ${teamHtml(pays.map(p => ({ name: p.name, amt: p.amt || 0, pur: p.purpose, n: 1 })), all[0]?.kind === "camp" ? "campaign" : "committee")}
+      ${race.lists}
       <h3>Vendors the ${all[0]?.kind === "camp" ? "campaign" : "committee"} paid</h3><div class="limited"><div class="scroll"><table data-total="${vendors.length}" data-sum="${total}" data-noun="vendors and people"><tr><th data-split="Vendor or person|City">Vendor or person</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${limitRows(vendors.map(v => `<tr><td>${vendorLink(v.sample.name)}${v.sample.city || v.sample.pst ? `<br><small class="msg">${esc([v.sample.city, v.sample.pst].filter(Boolean).join(", "))}</small>` : ""}</td>
         <td><small class="msg">${esc(v.sample.purpose || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`), 25)}
@@ -1817,13 +1818,13 @@ async function showCandidate(id, name) {
     }
     let html = `<div class="card">${printBar()}<h2>${esc(name)}</h2>${printStamp()}<p class="msg" style="margin:0">${cycleLabel(cycle)}</p>${partial}`;
     if (!rows.length) {
-      $("results").innerHTML = html + raceTiles(esc(name), 0, 0, 0) + `<p>No independent expenditures reported for this candidate in this cycle.</p><div id="ccamp"></div></div>`;
+      $("results").innerHTML = html + raceTiles(esc(name), 0, 0, 0) + `${TEAM_SLOT}<p>No independent expenditures reported for this candidate in this cycle.</p><div id="ccamp"></div></div>`;
       campaignSpending(id, cycle);
       return appendOrgReports(cycle, r => r.candidate_id === id, r => r.candidate_id === id);
     }
     const sum = ind => rows.filter(r => r.support_oppose_indicator === ind).reduce((a, r) => a + r.total, 0);
     html += raceTiles(esc(name), sum("S"), sum("O"), 0) + `
-    <div id="ccamp"></div>
+    ${TEAM_SLOT}
     <h3>Groups that spent money</h3>
     <div class="scroll"><table><tr><th>Group</th><th>For / against</th><th class="amt">Total</th></tr>
     ${rows.map(r => `<tr><td>${groupLink(r.committee_id, r.committee_name)}</td><td>${tag(r.support_oppose_indicator)}</td><td class="amt">${money(r.total)}</td></tr>`).join("")}
@@ -1831,6 +1832,7 @@ async function showCandidate(id, name) {
     <h3>Vendors paid for outside ads about this candidate</h3>
     <div id="cvendors"><p class="note">Who the groups above paid to make ads, mail and outreach about this candidate.</p>
     <button class="secondary" id="loadVendors">Show vendors and expenses</button></div>
+    <div id="ccamp"></div>
     </div>`;
     $("results").innerHTML = html;
     $("loadVendors").onclick = () => candidateVendors(id, cycle);
@@ -1859,7 +1861,7 @@ function candidateFromFile(d, id, name, cycle) {
   const sub = c ? [PARTY_SHORT[c[1]] ? partyWord(c[1]) : c[1], officeName[c[2]] || c[2], c[2] === "H" && c[3] ? `${c[3]}-${String(Number(c[4]) || "AL")}` : c[3]].filter(Boolean).join(" · ") : "";
   let html = `<div class="card">${printBar()}<h2>${esc(c ? candName(c[0]) : name)}</h2>${printStamp()}<p class="msg" style="margin:0">${sub ? esc(sub) + " · " : ""}${cycle - 1}–${cycle} cycle</p>`;
   if (!rows.length) {
-    $("results").innerHTML = html + raceTiles(esc(c ? candName(c[0]) : name), 0, 0, 0) + `<p>No groups reported giving to this candidate's campaign or running ads about them in this cycle.</p><div id="ccamp"></div></div>`;
+    $("results").innerHTML = html + raceTiles(esc(c ? candName(c[0]) : name), 0, 0, 0) + `${TEAM_SLOT}<p>No groups reported giving to this candidate's campaign or running ads about them in this cycle.</p><div id="ccamp"></div></div>`;
     campaignSpending(id, cycle);
     return appendOrgReports(cycle, r => r.candidate_id === id, r => r.candidate_id === id);
   }
@@ -1878,7 +1880,7 @@ function candidateFromFile(d, id, name, cycle) {
   html += raceTiles(who, tot("forAds"), tot("against"), tot("coord")) + `
     <p class="note">The total adds the campaign's own spending, outside groups' ads for and against ${who}${hasCoord ? " and party spending coordinated with the campaign" : ""}.
       Gifts to the campaign aren't added, since the campaign spends that money itself.</p>
-    <div id="ccamp"></div>
+    ${TEAM_SLOT}
     <h3>Groups that spent money for or against ${esc(c ? candName(c[0]) : name)}</h3>
     <div class="scroll"${rows.length > 15 ? ` style="max-height:560px;overflow-y:auto"` : ""}><table><tr><th>Group</th><th class="amt">Gave to campaign</th><th class="amt">${tag("S")}<br>Ads for</th><th class="amt">${tag("O")}<br>Ads against</th>${hasCoord ? `<th class="amt">Coordinated</th>` : ""}</tr>
     ${rows.map(r => `<tr><td>${groupLink(r.cm, r.group)}${r.kind ? `<br><small class="msg">${esc(r.kind)}</small>` : ""}</td><td class="amt">${amt(r.gifts)}</td><td class="amt">${amt(r.forAds)}</td><td class="amt">${amt(r.against)}</td>${hasCoord ? `<td class="amt">${amt(r.coord)}</td>` : ""}</tr>`).join("")}
@@ -1890,6 +1892,7 @@ function candidateFromFile(d, id, name, cycle) {
     <h3>Vendors paid for outside ads about this candidate</h3>
     <div id="cvendors"><p class="note">Who the groups above paid to make ads, mail and outreach about this candidate.</p>
     <button class="secondary" id="loadVendors">Show vendors and expenses</button></div>
+    <div id="ccamp"></div>
     </div>`;
   $("results").innerHTML = html;
   $("loadVendors").onclick = () => candidateVendors(id, cycle);
@@ -1897,6 +1900,9 @@ function candidateFromFile(d, id, name, cycle) {
   appendOrgReports(cycle, r => r.candidate_id === id, r => r.candidate_id === id);
 }
 
+// Where "Who's on the team" goes on a federal candidate's page: right under the race totals, ahead of the outside groups.
+// It fills in once the campaign's committees are known (see campaignSpending and teamFill).
+const TEAM_SLOT = `<div id="cteam"><p class="msg">Loading the campaign's team…</p></div>`;
 // The race at a glance: everything spent for or against a candidate. The campaign's own spending arrives later
 // (it's looked up live from the FEC), so its tile and the total fill in when campaignSpending finishes.
 const RACE_PARTS = [["camp", "Spent by the campaign", "n"], ["sup", "Outside ads supporting", "s"], ["opp", "Outside ads opposing", "o"], ["coord", "Party spending coordinated with the campaign", "n coord"]];
@@ -1938,7 +1944,7 @@ async function campaignSpending(id, cycle) {
     if (!found.length) { found = (await look(undefined)).filter(c => c.designation !== "J"); renamed = found.length > 0; }
     const cms = [...new Map(found.map(c => [c.committee_id, c])).values()]
       .sort((a, b) => (a.designation === "P" ? 0 : 1) - (b.designation === "P" ? 0 : 1));   // main campaign first
-    if (!cms.length) { setRaceTiles(null); return el.innerHTML = `<h3>The campaign's own spending</h3><p class="msg">No campaign committee found for this cycle.</p>`; }
+    if (!cms.length) { setRaceTiles(null); if ($("cteam")) $("cteam").innerHTML = ""; return el.innerHTML = `<h3>The campaign's own spending</h3><p class="msg">No campaign committee found for this cycle.</p>`; }
     // Current cycle: also reports the FEC hasn't finished processing yet (see rawLoad), such as the big post-election report
     // and the FEC's complete totals for each committee (see completeSplit)
     const used = cms.slice(0, 3);
@@ -1970,7 +1976,7 @@ async function campaignSpending(id, cycle) {
     setRaceTiles(paid, !complete);
     fullExport = complete && restCount > 0 ? { ids: used.map(c => c.committee_id), cycle, aggs, loaded: loads.map(l => l.rows), kindOf,
       payers: used.map(c => c.name), rawVendor: sumBy(rawPays, r => r.recipient_name, r => r.disbursement_amount), rawGift: [], done: false } : null;
-    el.innerHTML = `<span hidden data-fec-ids="${esc(used.map(c => c.committee_id).join(" "))}" data-fec-cycle="${cycle}"></span><div id="cteam"></div><h3>The campaign's own spending</h3>
+    el.innerHTML = `<span hidden data-fec-ids="${esc(used.map(c => c.committee_id).join(" "))}" data-fec-cycle="${cycle}"></span><h3>The campaign's own spending</h3>
       <p class="msg">${cms.slice(0, 3).map(c => groupLink(c.committee_id, c.name)).join(", ")}${cms.length > 3 ? ` and ${cms.length - 3} more` : ""}
         paid <b>${money(paid)}</b> to ${complete ? "vendors and people" : `${vendors.length.toLocaleString()} vendors and people`} in ${cycle - 1}–${cycle}.</p>
       ${renamed ? `<p class="note">The FEC no longer lists ${cms.length > 1 ? "these" : "this"} as a campaign committee, usually because the campaign was turned into a PAC after the race, so it appears under its newer name.</p>` : ""}
@@ -1984,7 +1990,7 @@ async function campaignSpending(id, cycle) {
       <p class="note">Payments the campaign made to vendors and people, largest first. Gifts to other committees, refunds, loan repayments and money moved between its own accounts are left out.
         Click the campaign's name for everything it reported.</p>`;
     teamFill($("cteam"), used.map(c => c.committee_id), cycle, pays);
-  } catch (err) { setRaceTiles(null, false, true); showError(el, err); }
+  } catch (err) { setRaceTiles(null, false, true); if ($("cteam")) $("cteam").innerHTML = ""; showError(el, err); }
 }
 
 async function candidateVendors(id, cycle) {
@@ -3773,7 +3779,9 @@ async function appendOrgReports(cycle, ecFilter, ccFilter) {
   if (!card) return;
   const box = document.createElement("div");
   box.innerHTML = `<p class="msg" style="margin-top:20px">Loading organization reports…</p>`;
-  card.appendChild(box);
+  // on a candidate's page they belong with the outside groups, above the campaign's own spending
+  const camp = card.querySelector(":scope > #ccamp");
+  if (camp && card.querySelector("#cteam")) card.insertBefore(box, camp); else card.appendChild(box);
   try {
     const [ec, cc] = await Promise.all([getElectioneering(cycle), ccFilter ? getCommCosts(cycle) : []]);
     const ecRows = ec.filter(ecFilter);
@@ -5016,12 +5024,12 @@ function nextSteps(res) {
   return out.slice(0, 4);
 }
 // Results load in pieces (some sections arrive later), so these are refreshed whenever the results change.
-let guideTimer = 0;
+let guideTimer = 0, secCount = 0;   // secCount: every section gets its own number, so one that arrives late never shares an id with one already there
 function updateGuides() {
   const res = $("results"), card = res.querySelector(".card");
   // Jump to: a link to each section, when a page has 3 or more
   const heads = card ? [...res.querySelectorAll("h3")].filter(h => !h.closest("details, .jump, .trynext, .nextbox, .csv-only") && !h.classList.contains("csv-only") && !h.hidden && h.textContent.trim()) : [];
-  heads.forEach((h, i) => { if (!h.id) h.id = `sec-${i + 1}`; });
+  heads.forEach(h => { if (!h.id) h.id = `sec-${++secCount}`; });
   const steps = card ? nextSteps(res) : [];
   const jumpHtml = heads.length >= 3 ? `<b>Jump to:</b> ${heads.map(h => `<button type="button" class="link" data-jump="${h.id}">${esc(h.textContent.trim().replace(/\s*\(.*?\)/g, "").replace(/:$/, ""))}</button>`).join(" · ")}${steps.length ? ` · <button type="button" class="link" data-jump="nextbox">Where to go next ↓</button>` : ""}` : "";
   let jump = res.querySelector(".jump");
