@@ -2106,6 +2106,14 @@ function teamPaysFromTop(t, ids) {
   }
   return out;
 }
+// The loaded payments that aren't in the ready-made file (see teamFill)
+function teamNewer(t, ids, loaded) {
+  const want = new Set(ids);
+  let last = "";
+  for (const r of t.b) if (want.has(r[0]) && r[7] !== "X" && String(r[3] || "") > last) last = String(r[3]);
+  const day = r => String(r.disbursement_date || "").slice(0, 10);
+  return loaded.filter(r => r.raw || (last && (r.disbursement_amount || 0) >= (t.min || 25000) && day(r) > last && String(r.memo_code || "").toUpperCase() !== "X"));
+}
 // Fills in the team section on a federal candidate's page once the campaign's committees are known.
 // loaded: the payments the page already has (the largest ones), used when there's no ready-made file for the cycle.
 async function teamFill(el, ids, cycle, loaded) {
@@ -2113,12 +2121,15 @@ async function teamFill(el, ids, cycle, loaded) {
   const t = await getTopFile(cycle).catch(() => null);
   if (!el.isConnected) return;
   const full = !!t?.s;
-  // With the file: its payments, plus those on reports the FEC hasn't processed yet (they can't be in its files, so nothing is counted twice)
+  // With the file: its payments, plus newer ones the page loaded that can't be in it, so nothing is counted twice:
+  // those on reports the FEC hasn't processed yet, and payments of $25,000 or more dated after the file's last such
+  // payment for this campaign (the file lists every payment that size, and can run months behind for Senate campaigns)
   const shape = r => ({ name: r.recipient_name, amt: r.disbursement_amount || 0, pur: r.disbursement_description, n: r._n || 1 });
-  const pays = full ? [...teamPaysFromTop(t, ids), ...loaded.filter(r => r.raw).map(shape)] : loaded.map(shape);
+  const newer = full ? teamNewer(t, ids, loaded) : [];
+  const pays = full ? [...teamPaysFromTop(t, ids), ...newer.map(shape)] : loaded.map(shape);
   const staff = await staffHtml(ids, cycle, t, loaded, "campaign").catch(() => "");
   if (!el.isConnected) return;
-  el.innerHTML = teamHtml(pays, "campaign", full ? `From the FEC's full data files (through ${esc(t.as_of)}) plus newer reports the FEC hasn't processed yet; vendors paid less than $5,000 in all may be missing.`
+  el.innerHTML = teamHtml(pays, "campaign", full ? `From the FEC's full data files (through ${esc(t.as_of)}) plus large payments on newer reports; vendors paid less than $5,000 in all may be missing, so totals here can be a little below the vendor list.`
     : "Based on the campaign's largest payments only, so vendors paid in smaller amounts may be missing.") + staff;
 }
 
