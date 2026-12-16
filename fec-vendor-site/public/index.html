@@ -182,6 +182,8 @@ if (SIGN_IN) {
   .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 15px; }
   th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.team tr.teamfirst td { border-top: 2px solid var(--line); }   /* Who's on the team: a heavier line where each job starts */
+  table.team td:first-child { min-width: 9em; }
   tr.d28top td { border-bottom: none; padding-bottom: 3px; }   /* a person's committees, one per line, kept together */
   tr.d28more td { padding-top: 3px; }
   th { color: var(--muted); font-weight: 600; font-size: 13px; }
@@ -1309,6 +1311,7 @@ async function showStateCandidate(st, id, name) {
         <div class="total n"><div>Vendors and people paid</div><div class="num">${vendors.length.toLocaleString()}</div></div>
         <div class="total n"><div>Payments</div><div class="num">${pays.length.toLocaleString()}</div></div>
       </div>
+      ${teamHtml(pays.map(p => ({ name: p.name, amt: p.amt || 0, pur: p.purpose, n: 1 })), all[0]?.kind === "camp" ? "campaign" : "committee")}
       <h3>Vendors the ${all[0]?.kind === "camp" ? "campaign" : "committee"} paid</h3><div class="limited"><div class="scroll"><table><tr><th data-split="Vendor or person|City">Vendor or person</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${limitRows(vendors.map(v => `<tr><td>${vendorLink(v.sample.name)}${v.sample.city || v.sample.pst ? `<br><small class="msg">${esc([v.sample.city, v.sample.pst].filter(Boolean).join(", "))}</small>` : ""}</td>
         <td><small class="msg">${esc(v.sample.purpose || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`), 25)}
@@ -1960,7 +1963,7 @@ async function campaignSpending(id, cycle) {
     setRaceTiles(paid, !complete);
     fullExport = complete && restCount > 0 ? { ids: used.map(c => c.committee_id), cycle, aggs, loaded: loads.map(l => l.rows), kindOf,
       payers: used.map(c => c.name), rawVendor: sumBy(rawPays, r => r.recipient_name, r => r.disbursement_amount), rawGift: [], done: false } : null;
-    el.innerHTML = `<span hidden data-fec-ids="${esc(used.map(c => c.committee_id).join(" "))}" data-fec-cycle="${cycle}"></span><h3>The campaign's own spending</h3>
+    el.innerHTML = `<span hidden data-fec-ids="${esc(used.map(c => c.committee_id).join(" "))}" data-fec-cycle="${cycle}"></span><div id="cteam"></div><h3>The campaign's own spending</h3>
       <p class="msg">${cms.slice(0, 3).map(c => groupLink(c.committee_id, c.name)).join(", ")}${cms.length > 3 ? ` and ${cms.length - 3} more` : ""}
         paid <b>${money(paid)}</b> to ${complete ? "vendors and people" : `${vendors.length.toLocaleString()} vendors and people`} in ${cycle - 1}–${cycle}.</p>
       ${renamed ? `<p class="note">The FEC no longer lists ${cms.length > 1 ? "these" : "this"} as a campaign committee, usually because the campaign was turned into a PAC after the race, so it appears under its newer name.</p>` : ""}
@@ -1973,6 +1976,7 @@ async function campaignSpending(id, cycle) {
         ${allVendorsCsv(vendors, v => v.sample.recipient_name, complete ? restVendor : 0, restCount, complete ? restVendor <= 0 : shown >= total)}${paysCsv(all, used.map(c => c.committee_id), cycle, kindOf, loads.map(l => l.next), loads.flatMap((l, i) => [...l.rows, ...extras[i].rows]))}${paysDetails(byAmount(pays))}` : `<p class="msg">No payments to vendors reported.</p>`}
       <p class="note">Payments the campaign made to vendors and people, largest first. Gifts to other committees, refunds, loan repayments and money moved between its own accounts are left out.
         Click the campaign's name for everything it reported.</p>`;
+    teamFill($("cteam"), used.map(c => c.committee_id), cycle, pays);
   } catch (err) { setRaceTiles(null, false, true); showError(el, err); }
 }
 
@@ -1993,6 +1997,113 @@ async function candidateVendors(id, cycle) {
 const vendorSummary = (vendors, groupName, label = "Example group") => `<div class="scroll"><table><tr><th>Vendor or person</th><th>${label}</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
   ${vendors.slice(0, 25).map(v => `<tr><td>${vendorLink(v.key)}</td><td><small class="msg">${esc(groupName(v.sample) || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
   </table></div>`;
+
+// ---------- Who's on the team ----------
+// A campaign's vendors grouped by the kind of work they did, judged from the purpose written on each payment
+// ("direct mail", "polling", "media buy"). The first job on this list whose words appear in the purpose wins, so the
+// specific jobs come before the general ones ("fundraising consulting" is fundraising, not general consulting).
+// Words match like Purpose search: whole words plus common endings. The last number is the order jobs are shown in.
+// A job can be on the list twice, when some of its words must be checked earlier than the rest.
+const TEAM_JOBS = [
+  ["Events & advance", "event, advance consulting, advance services, advance staff, advance work, staging, audio visual", 14],
+  ["Fundraising", "fundraising, fund raising, fundraiser, finance consulting, finance consultant, finance director, call time, donor, prospecting, telemarketing, list rental, list acquisition, list purchase, list broker", 6],
+  ["Polling & research", "poll, survey, focus group, research", 5],
+  ["Mail", "mail, mailer, postcard, postage", 4],
+  ["Texting & phones", "text, text message, sms, mms, p2p, peer to peer, phone bank, phonebank, phone calls, paid phones, live calls, voter calls, robocall, auto call, dialer, telephone town hall, tele town hall", 8],
+  ["Press & communications", "press, public relations, pr, media relations, media monitoring, media training, earned media, speechwriting, speech writing, communications", 11],
+  ["Printing & signs", "merchandise, store, t shirts, yard signs, promotional items", 13],
+  ["Ad production & design", "production, video, videography, film, photography, photographer, photo, graphic design, design, creative", 9],
+  ["Digital", "digital, online, social media, facebook, google, meta, youtube, streaming, ctv, connected tv, ott, web, website, internet, email", 3],
+  ["Media & ad buying", "tv, television, cable, radio, airtime, broadcast, media buy, media placement, placed media, ad buy, paid media, media, advertising, advertisement, ad, newspaper, billboard", 2],
+  ["Field & canvassing", "canvass, canvasing, door knocking, door to door, block walking, lit drop, literature drop, field, gotv, get out the vote, organizing, organizer, voter contact, voter outreach, voter registration, petition, signature gathering, signature collection", 7],
+  ["Data & tech", "voter file, voter data, data, database, analytics, modeling, targeting, software, votebuilder, ngp, van access, crm, technology", 10],
+  ["Compliance, legal & accounting", "compliance, legal, voter protection, attorney, law, accounting, accountant, bookkeeping, treasurer, treasury, audit, fec reporting", 12],
+  ["Strategy & general consulting", "consulting, consultant, strategy, strategic, campaign management, campaign manager, management fee, management services", 1],
+  ["Printing & signs", "printing, print, printer, sign, signage, banner, palm card, door hanger, literature", 13],
+];
+// Not vendor work on the campaign: staff pay, travel, rent, food, fees and taxes. Checked first, so a caterer paid for a
+// "fundraising event" or a hotel paid for "travel - consulting" isn't listed as part of the team.
+const TEAM_SKIP = "in kind, shipping, event space, thank you, salary, payroll, wages, stipend, reimbursement, travel, airfare, flight, lodging, hotel, mileage, parking, transportation, taxi, catering, food, beverage, meal, lunch, dinner, venue, facility rental, event rental, space rental, room rental, equipment rental, car rental, rent, tax, insurance, processing fee, merchant fee, bank fee, credit card fee, transaction fee, bank charge, utilities, supplies, subscription, dues, gift, flowers, ticket, filing fee, qualifying fee";
+let teamTests = null;
+const teamSeen = new Map();
+// Which job a purpose belongs to: its place in TEAM_JOBS, or -1 for none
+function teamJob(pur) {
+  pur = String(pur || "");
+  let j = teamSeen.get(pur);
+  if (j !== undefined) return j;
+  teamTests ||= { skip: purposeMatcher(TEAM_SKIP), jobs: TEAM_JOBS.map(x => purposeMatcher(x[1])) };
+  j = !pur.trim() || teamTests.skip(pur) ? -1 : teamTests.jobs.findIndex(m => m(pur));
+  teamSeen.set(pur, j);
+  return j;
+}
+const TEAM_ROWS = 6;   // vendors shown for each job
+// pays: [{ name, amt, pur, n }], vendor payments only (no transfers, refunds or loans). who: "campaign" or "committee".
+function teamHtml(pays, who = "campaign", source = "") {
+  const names = [...new Set(TEAM_JOBS.map(x => x[0]))], jobs = new Map(names.map(n => [n, new Map()]));
+  let sorted = 0, all = 0;
+  for (const p of pays) {
+    all += p.amt || 0;
+    const j = teamJob(p.pur), k = mk(p.name);
+    if (j < 0 || !k) continue;
+    sorted += p.amt || 0;
+    const J = jobs.get(TEAM_JOBS[j][0]);
+    let v = J.get(k);
+    if (!v) J.set(k, v = { names: new Map(), purs: new Map(), total: 0, count: 0 });
+    v.total += p.amt || 0; v.count += p.n || 1;
+    v.names.set(p.name, (v.names.get(p.name) || 0) + Math.abs(p.amt || 0));
+    const said = String(p.pur).replace(/\s+/g, " ").trim(), pk = said.toUpperCase(), old = v.purs.get(pk);
+    v.purs.set(pk, { said: old?.said || said, amt: (old?.amt || 0) + Math.abs(p.amt || 0) });
+  }
+  const biggest = m => [...m.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  const shown = names.map(n => ({ job: [n], order: TEAM_JOBS.find(x => x[0] === n)[2], list: [...jobs.get(n).values()].filter(v => v.total >= 0.5).sort((a, b) => b.total - a.total) }))
+    .filter(x => x.list.length).sort((a, b) => a.order - b.order);
+  if (!shown.length) return "";
+  const rows = shown.flatMap(({ job, list }) => {
+    const sum = list.reduce((a, v) => a + v.total, 0), more = list.length - TEAM_ROWS;
+    // Tiny side payments (a $150 email under Fundraising next to a $150,000 consultant) are left off the list, though not out of the job's total
+    return list.filter(v => v.total >= list[0].total / 100).slice(0, TEAM_ROWS).map((v, i) => {
+      const said = [...v.purs.values()].sort((a, b) => b.amt - a.amt)[0].said;
+      return `<tr${i ? "" : ` class="teamfirst"`}><td>${i ? `<span class="sr-only">${esc(job[0])}</span>` : `<b>${esc(job[0])}</b><span class="teamsum"><br><small class="msg">${money(sum)}${more > 0 ? ` · ${list.length} vendors` : ""}</small></span>`}</td>
+        <td>${vendorLink(biggest(v.names))}</td><td><small class="msg">${esc(said.length > 70 ? said.slice(0, 67) + "…" : said)}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`;
+    });
+  });
+  return `<h3>Who's on the team</h3>
+    <p class="msg">The ${who}'s vendors, grouped by the kind of work written on its reports. The ${TEAM_ROWS} biggest for each job, at most.</p>
+    <div class="scroll"><table class="team"><tr><th>Job</th><th>Vendor or person</th><th>What the report says</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+    ${rows.join("")}</table></div>
+    <p class="note"><b>How this is sorted:</b> by the purpose the ${who} wrote on each payment, such as "direct mail" or "polling". Purposes are often vague, so a firm under "Strategy & general consulting" may be doing something more specific, a "media buy" can be TV, radio or online ads, and a firm paid for two kinds of work is listed twice.
+    Staff pay, travel, rent, food, fees and taxes aren't sorted. ${all > 0 ? `${money(sorted)} of the ${money(all)} paid to vendors and people could be sorted this way.` : ""} ${source}</p>`;
+}
+// A federal campaign's vendor payments with their purposes, from the ready-made FEC file (every payment of $25,000 or more,
+// plus smaller ones added up per vendor and purpose), so the team isn't judged from the largest payments alone
+function teamPaysFromTop(t, ids) {
+  const want = new Set(ids), out = [];
+  const vendorPay = (cm, name, pur, cat, line, to) => {
+    const r = { committee_id: cm, committee: { name: t.cm[cm]?.[0] }, recipient_name: name, disbursement_description: pur, disbursement_purpose_category: cat, line_number: line, recipient_committee_id: to || null };
+    return conduitOk(r) && !isTransfer(r) && !isSelfPayment(r);
+  };
+  for (const r of t.b) if (want.has(r[0]) && r[7] !== "X" && vendorPay(r[0], r[1], r[5], r[6], r[4], r[11])) out.push({ name: r[1], amt: r[2], pur: r[5], n: 1 });
+  for (const r of t.s || []) {
+    if (!want.has(r[0])) continue;
+    let amt = r[2], n = r[3];
+    for (const [pur, a, k] of r[6] || []) { amt -= a; n -= k; if (vendorPay(r[0], r[1], pur, r[5], "", "")) out.push({ name: r[1], amt: a, pur, n: k }); }
+    if (vendorPay(r[0], r[1], r[4], r[5], "", "")) out.push({ name: r[1], amt: Math.round(amt * 100) / 100, pur: r[4], n });
+  }
+  return out;
+}
+// Fills in the team section on a federal candidate's page once the campaign's committees are known.
+// loaded: the payments the page already has (the largest ones), used when there's no ready-made file for the cycle.
+async function teamFill(el, ids, cycle, loaded) {
+  if (!el) return;
+  const t = await getTopFile(cycle).catch(() => null);
+  if (!el.isConnected) return;
+  const full = !!t?.s;
+  // With the file: its payments, plus those on reports the FEC hasn't processed yet (they can't be in its files, so nothing is counted twice)
+  const shape = r => ({ name: r.recipient_name, amt: r.disbursement_amount || 0, pur: r.disbursement_description, n: r._n || 1 });
+  const pays = full ? [...teamPaysFromTop(t, ids), ...loaded.filter(r => r.raw).map(shape)] : loaded.map(shape);
+  el.innerHTML = teamHtml(pays, "campaign", full ? `From the FEC's full data files (through ${esc(t.as_of)}) plus newer reports the FEC hasn't processed yet; vendors paid less than $5,000 in all may be missing.`
+    : "Based on the campaign's largest payments only, so vendors paid in smaller amounts may be missing.");
+}
 
 // ---------- Group ----------
 // A quick summary: the five vendors this group paid the most, counting ad spending and all other payments together.
@@ -4998,7 +5109,7 @@ function resultsTables() {
     const c = el.cloneNode(true);
     // Source badges (FEC, IRS, State) are left out unless they're all the cell has; line breaks inside a cell become " · "
     if (!badges) c.querySelectorAll(".src").forEach(x => x.remove());
-    c.querySelectorAll("button.secondary, input, .print-only, script, .bar, [data-itemize]").forEach(x => x.remove());
+    c.querySelectorAll("button.secondary, input, .print-only, script, .bar, [data-itemize], .teamsum").forEach(x => x.remove());
     c.querySelectorAll("a.filing").forEach(a => a.replaceWith(a.dataset.csv || a.href));   // the spreadsheet gets the link itself
     c.querySelectorAll("br").forEach(x => x.replaceWith(" · "));
     return c.textContent.replace(/\s+/g, " ").replace(/( · )+/g, " · ").replace(/^ · | · $/g, "").trim();
