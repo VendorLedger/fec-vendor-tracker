@@ -2114,8 +2114,93 @@ async function teamFill(el, ids, cycle, loaded) {
   // With the file: its payments, plus those on reports the FEC hasn't processed yet (they can't be in its files, so nothing is counted twice)
   const shape = r => ({ name: r.recipient_name, amt: r.disbursement_amount || 0, pur: r.disbursement_description, n: r._n || 1 });
   const pays = full ? [...teamPaysFromTop(t, ids), ...loaded.filter(r => r.raw).map(shape)] : loaded.map(shape);
+  const staff = await staffHtml(ids, cycle, t, loaded, "campaign").catch(() => "");
+  if (!el.isConnected) return;
   el.innerHTML = teamHtml(pays, "campaign", full ? `From the FEC's full data files (through ${esc(t.as_of)}) plus newer reports the FEC hasn't processed yet; vendors paid less than $5,000 in all may be missing.`
-    : "Based on the campaign's largest payments only, so vendors paid in smaller amounts may be missing.");
+    : "Based on the campaign's largest payments only, so vendors paid in smaller amounts may be missing.") + staff;
+}
+
+// ---------- Staff on the payroll ----------
+// The people a campaign or group paid as staff: names only, no amounts. Two places they show up on FEC reports:
+// breakdown lines under a payment to a payroll company (irs-data/fec_via files, see viaBulk), and payments made straight
+// to a person with "salary", "payroll" or "wages" as the purpose.
+const STAFF_PUR = "salary, salaries, payroll, wage, net pay, paycheck, compensation, stipend";
+const STAFF_PAYCO = /\b(PAYROLL|GUSTO|ADP|AUTOMATIC DATA PROCESSING|PAYCHEX|PAYCOR|PAYCOM|JUSTWORKS|TRINET|PAYLOCITY|RIPPLING|PEOPLE CENTER|INSPERITY|UKG|ZENEFITS|BAMBOOHR|QUICKBOOKS|INTUIT|SUREPAYROLL|ONPAY|PAYCHEX)\b/;
+// Names that are an office, a company or a lump sum, not a person
+const STAFF_NOT = /\d|\b(LLC|L\.L\.C|INC|CORP|CORPORATION|COMPANY|LTD|LLP|PLLC|BANK|CREDIT UNION|IRS|INTERNAL REVENUE|TREASURY|TREASURER|DEPARTMENT|DEPT|REVENUE|SERVICES?|GROUP|ASSOCIATES|PARTNERS|FUND|COMMITTEE|PAC|INSURANCE|STATE|CITY|COUNTY|COMMONWEALTH|TAX|TAXES|TAXATION|401K|401\(K\)|HEALTH|HEALTHCARE|DENTAL|USA|UNITED|SOCIAL SECURITY|ADMINISTRATION|BENEFITS?|RETIREMENT|FIDELITY|VANGUARD|UNEMPLOYMENT|WORKFORCE|COMPTROLLER|OFFICE|AGENCY|DIVISION|BUREAU|COMMISSION|TRUST|UNION|DEMOCRATIC|REPUBLICAN|PARTY|CAMPAIGN|CONGRESS|SENATE|STRATEGIES|CONSULTING|MEDIA|SOLUTIONS|ENTERPRISES|HOLDINGS|TECHNOLOGIES|SYSTEMS|AMERICAN EXPRESS|AMEX|VISA|MASTERCARD|CARD|MULTIPLE|VARIOUS|EMPLOYEES?|STAFF|UNITEMIZED|TOTAL|SEE BELOW|MEMO)\b/;
+// A name written without a comma ("ALEX AGHDAEI") could also be a group ("PROGRESSIVE TURNOUT PROJECT"), so those are
+// checked against more words, and must be two to four plain words. Under a payroll company nearly all of them are people;
+// among payments made directly about a third are firms ("CLOVER CREATIVE"), so there (strict) only "MS. SANDRA MCCALL" passes
+const STAFF_NOT_PLAIN = /&|\b(THE|OF|FOR|AND|AT|PROJECT|ACTION|VOTERS?|VOTES?|AMERICA|AMERICAN|AMERICANS|NATIONAL|ALLIANCE|COALITION|COUNCIL|LEAGUE|INSTITUTE|FOUNDATION|CENTER|NETWORK|ASSOCIATION|SOCIETY|CLUB|DEMOCRATS|REPUBLICANS|PROGRESSIVE|CONSERVATIVE|FORWARD|FUTURE|VICTORY|MAJORITY|TURNOUT|WORKS|LABS|DIGITAL|STRATEGY|COMMUNICATIONS|RESEARCH|PRINTING|HOTEL|PIZZA|RESTAURANT|CAFE|BAGELS|AIRLINES|AIRWAYS|WIRELESS|MOBILE|RENTAL|MARKET|STORE|SHOP|EMPLOYMENT|SECURITY|MANAGEMENT|PERSONNEL|RESOURCES|HUMAN|XCHANGE|EXCHANGE|PAYMENTS?|DIRECT DEPOSIT|NET PAY)\b/;
+const staffName = (n, strict) => {
+  n = String(n || "").toUpperCase().trim();
+  if (!/[A-Z]{2}/.test(n) || STAFF_NOT.test(n) || STAFF_PAYCO.test(n)) return false;
+  if (n.includes(",")) return /^[A-Z][A-Z' .-]*,\s*[A-Z][A-Z' .-]*$/.test(n);   // LAST, FIRST with nothing else after it
+  if (strict && !/^(MR|MRS|MS|MISS|DR)\.? /.test(n)) return false;
+  const words = n.split(/\s+/);
+  return words.length >= 2 && words.length <= 4 && !STAFF_NOT_PLAIN.test(n) && words.every(w => /^['"(]?[A-Z][A-Z'.-]*['")]?$/.test(w));
+};
+// "STELMARSKI, CHRIS A." and "Chris Stelmarski" are one person: last name plus first name, without middle names or JR/III
+const staffKey = n => {
+  n = String(n || "").toUpperCase().replace(/[.'"()]/g, "").replace(/\b(JR|SR|II|III|IV|MR|MRS|MS|DR)\b/g, " ").replace(/\s+/g, " ").trim();
+  const [a, b] = n.includes(",") ? n.split(",").map(x => x.trim()) : [null, null];
+  const first = b != null ? b.split(" ")[0] : n.split(" ")[0], last = b != null ? a : n.split(" ").at(-1);
+  return `${last}|${first}`;
+};
+const STAFF_ROWS = 25;
+async function staffHtml(ids, cycle, t, loaded, who = "campaign") {
+  const via = await viaBulk(ids, cycle).catch(() => null);
+  const isPay = purposeMatcher(STAFF_PUR);
+  const people = new Map(), firms = new Map();
+  let viaN = 0, directN = 0, lump = 0;
+  const add = (name, amt, n, viaCo) => {
+    const k = staffKey(name);
+    let v = people.get(k);
+    if (!v) people.set(k, v = { names: new Map(), total: 0, count: 0 });
+    v.total += amt || 0; v.count += n || 1;
+    v.names.set(name, (v.names.get(name) || 0) + Math.abs(amt || 0));
+    if (viaCo) viaN++; else directN++;
+  };
+  // 1. paychecks listed under a payroll company. The purpose has to say pay: the same companies also run cards,
+  //    so a hotel or a lunch can sit under "Rippling" too
+  for (const [name, parent, n, amt, pur] of via?.v || [])
+    if (isPay(pur || "") && staffName(name)) { add(name, amt, n, true); const co = String(parent).split(";").map(x => x.trim()).find(x => STAFF_PAYCO.test(x.toUpperCase())); if (co) firms.set(co, (firms.get(co) || 0) + (amt || 0)); }
+  // 2. people paid directly, and what went to payroll companies in all
+  const direct = t?.s ? [...teamPaysFromTop(t, ids), ...loaded.filter(r => r.raw).map(r => ({ name: r.recipient_name, amt: r.disbursement_amount || 0, pur: r.disbursement_description, n: 1 }))]
+    : loaded.map(r => ({ name: r.recipient_name, amt: r.disbursement_amount || 0, pur: r.disbursement_description, n: r._n || 1 }));
+  for (const p of direct) {
+    const up = String(p.name || "").toUpperCase();
+    if (STAFF_PAYCO.test(up)) {   // pay passed through a payroll company (not its fees, or the taxes it sends on)
+      if (isPay(p.pur || "") && !/\b(TAX|TAXES|FEES?|PROCESSING|SERVICES?|ADMINISTRATION)\b/.test(String(p.pur || "").toUpperCase())) { lump += p.amt || 0; firms.set(p.name, (firms.get(p.name) || 0) + (p.amt || 0)); }
+    } else if (isPay(p.pur || "") && !/\bIN[- ]?KIND\b/i.test(p.pur || "") && staffName(p.name, true)) add(p.name, p.amt, p.n, false);
+  }
+  const list = [...people.values()].filter(v => v.total > 0).sort((a, b) => b.total - a.total);
+  const firm = [...firms.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!list.length) {
+    // paid through a payroll company, but the reports don't name anyone
+    return lump >= 5000 && firm ? `<h3>Staff on the payroll</h3><p class="msg">The ${who} paid its staff through ${esc(firm)} and didn't list their names on its reports.</p>` : "";
+  }
+  const biggest = m => [...m.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  // payroll money with no names on it: the list may be missing people
+  const partial = lump > 0 && list.reduce((a, v) => a + v.total, 0) < lump * 0.4;
+  const from = [viaN ? (firm ? `paychecks the ${who} listed under its payroll company (${esc(firm)})` : `paychecks listed on the ${who}'s reports`) : "",
+    directN ? `people it paid directly with "salary", "payroll" or "wages" as the purpose` : ""].filter(Boolean).join(", plus ");
+  return `<h3>Staff on the payroll</h3>
+    <p class="msg">${list.length.toLocaleString()} ${list.length === 1 ? "person" : "people"} the ${who} paid as staff. Names only, most paid first.</p>
+    <div class="limited"><div class="scroll"><table class="staff"><tr><th>Name</th><th class="amt">Payments</th></tr>
+    ${limitRows(list.map(v => `<tr><td>${vendorLink(biggest(v.names))}</td><td class="amt">${v.count.toLocaleString()}</td></tr>`), STAFF_ROWS)}
+    </table></div>${showAllBtn(list.length, STAFF_ROWS, "people")}</div>
+    <p class="note"><b>Where this comes from:</b> ${from}.
+    Pay amounts aren't shown here. Consultants and firms are in the vendor lists, not here.
+    ${partial ? `Much of the ${who}'s payroll was reported without names, so some people may be missing.` : ""}
+    ${via ? `From the FEC's full data files (through ${esc(via.as_of)}).` : ""}</p>`;
+}
+// Fills a slot on a group's page with its staff list
+async function staffFill(el, ids, cycle) {
+  if (!el) return;
+  const t = await getTopFile(cycle).catch(() => null);
+  const html = await staffHtml(ids, cycle, t, [], "group").catch(() => "");
+  if (el.isConnected) el.innerHTML = html;
 }
 
 // ---------- Group ----------
@@ -2425,6 +2510,7 @@ async function showGroup(id, name) {
          </table></div>
          ${allVendorsCsv(vendorRows, v => v.key, full ? full.restVendor : 0, full ? full.restCount : 0, full ? full.restVendor <= 0 : !partialOther)}${paysCsv(otherItems, [id], cycle, kindOf, [other.next], [...other.rows, ...extra.rows])}${paysDetails(byAmount(vendorItems))}`
       : `<p class="msg">None reported this cycle.</p>`;
+    html += `<div id="gstaff"></div>`;
     if (giftRows.length) html += `<h3>Money sent to other groups</h3><p class="note">Gifts and transfers to other PACs, super PACs, parties and campaigns. "Affiliated" groups are part of the same organization. Click a name to see what that group spent.</p>
       <div class="scroll"><table data-nocsv><tr><th>Sent to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${giftRows.slice(0, 50).map(g => `<tr><td>${g.sample.recipient_committee_id ? groupLink(g.sample.recipient_committee_id, g.sample.recipient_name || g.sample.recipient_committee_id) : esc(g.sample.recipient_name || "")}</td><td><small class="msg">${esc(g.sample.disbursement_description || "")}</small></td><td class="amt">${g.count.toLocaleString()}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
@@ -2437,6 +2523,7 @@ async function showGroup(id, name) {
     // The FEC's totals name only the 100 biggest recipients; the spreadsheet asks for the rest when it's made (see fullRecipients)
     fullExport = full && full.restCount > 0 ? { ids: [id], cycle, aggs: [agg], loaded: [other.rows], kindOf, payers: [cmteInfo?.name || name],
       rawVendor: byName(rawOf("vendor")), rawGift: byName(rawOf("gift")), done: false } : null;
+    staffFill($("gstaff"), [id], cycle);
     appendOrgReports(cycle, r => r.committee_id === id, r => r.committee_id === id);
   } catch (err) { showError($("results"), err); }
 }
