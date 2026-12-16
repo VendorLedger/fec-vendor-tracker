@@ -879,6 +879,45 @@ async function passLoad(id, cycle) {
   } catch { return rows.length ? { rows, partial: true } : null; }
   return { rows, partial: more && rows.length < total };
 }
+// ActBlue and WinRed: who got the most. Their reports have far too many lines to read, but the FEC adds up every processed payment
+// by the recipient's name (160,000 names for ActBlue in 2026): the 500 biggest names are read here, five lookups at once.
+const CONDUIT_NAME_PAGES = 5;
+async function conduitNames(id, cycle) {
+  const pages = await Promise.all([...Array(CONDUIT_NAME_PAGES)].map((_, i) =>
+    fec("/schedules/schedule_b/by_recipient/", { committee_id: id, cycle, per_page: 100, sort: "-total", page: i + 1 }).catch(() => null)));
+  if (!pages[0]) return null;
+  const once = new Set(), rows = [];
+  for (const d of pages) for (const a of d?.results || []) {
+    const dk = `${a.recipient_name}|${a.total}|${a.count}`;   // the FEC's pages can repeat a name when totals tie
+    if (!a.recipient_name || !(a.total > 0) || once.has(dk)) continue;
+    once.add(dk); rows.push(a);
+  }
+  return { rows: rows.sort((a, b) => b.total - a.total), count: pages[0].pagination?.count || rows.length };
+}
+// That list also holds the conduit's own vendors and accounts (payroll, law firms, its parent company, its investment account),
+// and its own payments to committees (a sponsorship, say). The payments the page loaded (the biggest ones) tell them apart:
+// what a name got in vendor or "other" payments is taken off its total, and a name that got half or more of its money that way
+// or was paid fewer than 500 times is left out. So is a payment to itself and, for a name with no loaded payment, a company-looking
+// name paid only a few hundred times (a committee that got this much has thousands of gifts).
+const COMPANY_NAME = /\b(INC|LLC|LLP|LP|PLLC|CORP|CORPORATION|COMPANY|BANK|INSURANCE|HEALTHCARE|SOLUTIONS|TECHNOLOGIES|SOFTWARE|CONSULTING|PARTNERS|HOTEL|AIRLINES?)\b/;
+const CMTE_WORDS = /\bFOR\b|\bPAC\b|COMMITTEE|VICTORY|\bPARTY\b|\bFUND\b|DEMOCRAT|REPUBLICAN/;
+function conduitPassed(names, loadedRows, kindOf, payerName) {
+  const seen = new Map();
+  for (const r of loadedRows) {
+    if (r.memo_code === "X") continue;
+    const k = vendorKey(r.recipient_name), e = seen.get(k) || { own: 0, ownN: 0, gift: null };
+    if (kindOf(r) === "gift") e.gift = e.gift || r; else { e.own += r.disbursement_amount || 0; e.ownN++; }
+    seen.set(k, e);
+  }
+  const out = [];
+  for (const a of names.rows) {
+    const s = seen.get(vendorKey(a.recipient_name)), up = a.recipient_name.toUpperCase(), own = Math.max(0, s?.own || 0);
+    if (s ? own >= a.total / 2 || (own > 0 && a.count < 500)   // a vendor whose smaller payments weren't loaded
+      : isSelfPayment({ recipient_name: a.recipient_name, committee: { name: payerName } }) || (a.count < 500 && COMPANY_NAME.test(up) && !CMTE_WORDS.test(up))) continue;
+    out.push({ key: a.recipient_name, total: a.total - own, count: Math.max(1, a.count - (own > 0 ? s.ownN : 0)), sample: s?.gift || { recipient_name: a.recipient_name } });
+  }
+  return out.sort((x, y) => y.total - x.total);
+}
 // Forwarded gifts added up by who got them: [{ id, name, total, count, sample }]
 const passGroup = (rows, into = new Map()) => {
   for (const r of rows) {
@@ -926,8 +965,8 @@ function splitPassed(gifts, rest, passed, vendorRest = 0, ownOf = null) {
   return { own, pass, rest: restLeft < 1 ? 0 : restLeft, fromVendor: vendorRest - vendorLeft, nFromVendor, passTotal: pass.reduce((a, e) => a + e.total, 0) };
 }
 // Every committee the forwarded money went to, for the download (the page shows the top 50)
-const allPassedCsv = (list, ids = [], cycle = 0, rest = 0) => `<h3 class="csv-only">${PASS_LABEL}</h3>
-  <table class="csv-only" data-passed data-note="Gifts that donors made through this group and earmarked for a candidate or committee. The group forwarded the money, so it is not counted as the group's own giving.${rest >= 1 ? " Only the largest payments are listed by name. Everything else is added up in the last row." : ""}"><tr><th>Rank</th><th>Passed along to</th><th>FEC ID</th><th class="amt">Payments</th><th class="amt">Total</th><th>FEC report</th></tr>
+const allPassedCsv = (list, ids = [], cycle = 0, rest = 0, byName = false) => `<h3 class="csv-only">${PASS_LABEL}</h3>
+  <table class="csv-only" data-passed data-note="Gifts that donors made through this group and earmarked for a candidate or committee. The group forwarded the money, so it is not counted as the group's own giving.${byName ? " The names that got the most are listed, with the FEC's totals of every processed payment to each. A committee filed under two spellings appears twice." + (rest >= 1 ? " Everyone else is added up in the last row." : "") : rest >= 1 ? " Only the largest payments are listed by name. Everything else is added up in the last row." : ""}"><tr><th>Rank</th><th>Passed along to</th><th>FEC ID</th><th class="amt">Payments</th><th class="amt">Total</th><th>FEC report</th></tr>
   ${list.slice(0, CSV_MAX).map((g, i) => `<tr><td>${i + 1}</td><td>${esc(g.sample?.recipient_name || g.key || "")}</td><td>${esc(g.sample?.recipient_committee_id || "")}</td><td>${g.count}</td><td>${money(g.total)}</td><td>${esc(giftFecLink(g, ids, cycle))}</td></tr>`).join("")}
   ${rest >= 1 ? `<tr><td></td><td>All other candidates and committees (not listed by name)</td><td></td><td></td><td>${money(rest)}</td><td></td></tr>` : ""}</table>`;
 // The 500 largest payments the page loaded, of every kind (vendors, gifts to other groups, refunds, loans, transfers),
@@ -2711,7 +2750,11 @@ async function showGroup(id, name) {
     const conduit = CONDUITS[id] || "";
     const official = conduit ? await fecSpending([id], cycle) : null;
     const off = official && official.disbursements > 0 && official.fed_candidate_committee_contributions > 0 ? official : null;
-    const split = conduit ? { own: [], pass: allGiftRows, rest: 0, fromVendor: 0, nFromVendor: 0, passTotal: allGiftTotal }
+    // Who got the most through them: the FEC's totals by name (see conduitNames), when the report totals are there to add up to
+    const nameList = off ? await conduitNames(id, cycle) : null;
+    const nameRows = nameList ? conduitPassed(nameList, countedItems, kindOf, cmteInfo?.name || name) : [];
+    const passByName = nameRows.length > 0 && nameRows.reduce((a, g) => a + g.total, 0) <= off.fed_candidate_committee_contributions * 1.001;
+    const split = conduit ? { own: [], pass: passByName ? nameRows : allGiftRows, rest: 0, fromVendor: 0, nFromVendor: 0, passTotal: allGiftTotal }
       : passed.length ? splitPassed(allGiftRows, full ? full.restGift : 0, passed, full ? full.restVendor : 0, passOwnOf) : null;
     const giftRows = split ? split.own : allGiftRows, passRows = split ? split.pass : [], passTotal = split ? split.passTotal : 0;
     const vendorTotal = allVendorTotal - (split?.fromVendor || 0), giftTotal = Math.max(0, allGiftTotal + (split?.fromVendor || 0) - passTotal);
@@ -2793,10 +2836,11 @@ async function showGroup(id, name) {
       <div class="scroll"><table data-nocsv><tr><th>Sent to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${giftRows.slice(0, 50).map(g => `<tr><td>${g.sample.recipient_committee_id ? groupLink(g.sample.recipient_committee_id, g.sample.recipient_name || g.sample.recipient_committee_id) : esc(g.sample.recipient_name || "")}</td><td><small class="msg">${esc(g.sample.disbursement_description || "")}</small></td><td class="amt">${g.count.toLocaleString()}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
       </table></div>${allGiftsCsv(giftRows, restGift, [id], cycle)}`;
-    if (passRows.length) html += `<h3>${PASS_LABEL}</h3><p class="note">${conduit ? `Donors gave this money through ${esc(conduit)} and chose the candidate or committee it was for. Only the largest payments are listed here${off ? `; the total at the top of the page counts all of them` : ""}.` : `Donors gave this money through the group and chose the candidate or committee it was for (earmarked gifts). The group forwarded it, so it isn't counted as the group's own giving. Found by the words "earmarked" or "conduit" on its FEC reports.`}${passPartial ? ` This group has too many gift lines to read one by one. So ${passOwnOf ? "everything a candidate or committee got" : "for each candidate or committee that got earmarked gifts, everything it got"} is counted as passed along, except the group's own gifts to it.` : ""}</p>
+    if (passRows.length) html += `<h3>${PASS_LABEL}</h3><p class="note">${passByName ? `Donors gave this money through ${esc(conduit)} and chose the candidate or committee it was for. These are the ${passRows.length.toLocaleString()} names that got the most, of ${nameList.count.toLocaleString()}, with the FEC's totals of every processed payment to each. A committee filed under two spellings appears twice. The total at the top of the page counts everyone.`
+      : conduit ? `Donors gave this money through ${esc(conduit)} and chose the candidate or committee it was for. Only the largest payments are listed here${off ? `; the total at the top of the page counts all of them` : ""}.` : `Donors gave this money through the group and chose the candidate or committee it was for (earmarked gifts). The group forwarded it, so it isn't counted as the group's own giving. Found by the words "earmarked" or "conduit" on its FEC reports.`}${passPartial ? ` This group has too many gift lines to read one by one. So ${passOwnOf ? "everything a candidate or committee got" : "for each candidate or committee that got earmarked gifts, everything it got"} is counted as passed along, except the group's own gifts to it.` : ""}</p>
       <div class="scroll"><table data-nocsv><tr><th>Passed along to</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${passRows.slice(0, 50).map(g => `<tr><td>${g.sample?.recipient_committee_id ? groupLink(g.sample.recipient_committee_id, g.sample.recipient_name || g.sample.recipient_committee_id) : esc(g.sample?.recipient_name || g.key || "")}</td><td class="amt">${g.count.toLocaleString()}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
-      </table></div>${passRows.length > 50 ? `<p class="msg no-print" style="margin-top:4px">The 50 biggest of ${passRows.length.toLocaleString()}. The spreadsheet lists every one.</p>` : ""}${allPassedCsv(passRows, [id], cycle, off ? tile.pass - passTotal : 0)}`;
+      </table></div>${passRows.length > 50 ? `<p class="msg no-print" style="margin-top:4px">The 50 biggest of ${passRows.length.toLocaleString()}. The spreadsheet lists every one.</p>` : ""}${allPassedCsv(passRows, [id], cycle, off ? tile.pass - passRows.reduce((a, g) => a + g.total, 0) : 0, passByName)}`;
     const restShown = restRows.slice(0, 25).reduce((a, v) => a + v.total, 0), restLeft = tile.rest - restShown;
     if (restRows.length) html += `<h3>Loan repayments, refunds and other</h3><p class="note">Not spending on vendors or other groups: paying back loans, refunding donors and moving money between the group's own accounts.</p>
       <div class="scroll"><table><tr><th>Paid to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
