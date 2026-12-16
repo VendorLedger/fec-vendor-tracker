@@ -3185,13 +3185,13 @@ async function showVendor(q) {
         why: p.purpose, desc: [p.purpose, [p.city, p.pst].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), [...fecPay, ...irsPay]);   // some groups report the same payment to a state and to the FEC or IRS
       let pay = [...fecPay, ...irsPay, ...npoPay, ...staffPay, ...stPay].sort((a, b) => (b.amt || 0) - (a.amt || 0));
       // One side only: keep payments from that side's payers (worked out the same way as Top vendors)
-      const sideOff = { other: 0, unknown: 0 };
+      const offPay = [];   // payments from the other side, or from payers whose side can't be told
       if (want) {
         const sideOf = p => p.src === "fec" && p.kind === "outside" ? (fecSides ? fecSides(p.gid) : null)
           : p.party === "DEM" ? "dem" : p.party === "REP" ? "rep" : null;
-        pay = pay.filter(p => { const sd = sideOf(p); if (sd === want) return true; sideOff[sd ? "other" : "unknown"] += p.amt || 0; return false; });
+        pay = pay.filter(p => { const sd = sideOf(p); if (sd === want) return true; offPay.push({ name: p.name, amt: p.amt || 0, off: sd ? "other" : "unknown" }); return false; });
       }
-      return { ie, other, sf, fake, pay, sideOff, irsLeftOut, irsDup, npoCut, staffMatch, stPay, stDup };
+      return { ie, other, sf, fake, pay, offPay, irsLeftOut, irsDup, npoCut, staffMatch, stPay, stDup };
     };
     await vendorInfoP;
     const fecSides = sidesP ? await sidesP : null;
@@ -3207,7 +3207,7 @@ async function showVendor(q) {
     let autoOff = 0, autoOffSum = 0;
     let spellingsOpen = false, hint = "";
     const render = () => {
-      const { ie, other, sf, fake, pay, sideOff, irsLeftOut, irsDup, npoCut, staffMatch, stPay, stDup } = cur;
+      const { ie, other, sf, fake, pay, offPay, irsLeftOut, irsDup, npoCut, staffMatch, stPay, stDup } = cur;
       const sideWord = want === "dem" ? "Democratic" : want === "rep" ? "Republican" : "";
       const kinds = ["camp", "outside", "party", "irs", "npo", "state"].filter(k => who[k]);
       const fecKinds = ["camp", "outside", "party"].filter(k => who[k]);
@@ -3230,13 +3230,18 @@ async function showVendor(q) {
         return;
       }
       // Look-alikes start unticked, but only when there's at least one close match (otherwise nothing would be counted)
-      const names = [...new Set(pay.map(p => p.name))], anyClose = names.some(isClose);
+      // (judged over both sides' payers, so a one-side view of a firm that only the other side pays doesn't count its look-alikes)
+      const names = [...new Set(pay.map(p => p.name))], anyClose = names.some(isClose) || offPay.some(p => isClose(p.name));
       excluded.clear(); autoOff = 0; autoOffSum = 0;
+      const notCounted = n => userOff.has(n) || (anyClose && !isClose(n) && !userOn.has(n));
       for (const n of names) {
         const auto = anyClose && !isClose(n);
-        if (userOff.has(n) || (auto && !userOn.has(n))) excluded.add(n);
+        if (notCounted(n)) excluded.add(n);
         if (auto && !userOn.has(n) && !userOff.has(n)) { autoOff++; autoOffSum += pay.filter(p => p.name === n).reduce((a, p) => a + (p.amt || 0), 0); }
       }
+      // What the side filter left out, counting the same spellings as the totals do
+      const sideOff = { other: 0, unknown: 0 };
+      for (const p of offPay) if (!notCounted(p.name)) sideOff[p.off] += p.amt;
       // Only payments to the spellings that are ticked in the "Spellings found" list are counted
       const active = pay.filter(p => !excluded.has(p.name));
       const total = active.reduce((a, p) => a + (p.amt || 0), 0);
@@ -4549,7 +4554,8 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     for (const p of payments) { if (p.kind !== "outside") continue; const r = fam.root(p.gid); if (fam.members(r).length > 1) { p.gid = r; p.gname = famLabel(r); } }
     return { allPayments: payments, ie, other, ec, cc, camp, party, want, oneSide, sumAmt, fake, fakeSum, partySide, campReal, campVendor, campTransferSum, partyB, partyVendor, partyTransferSum, partyF, partyIE, ieReal, bReal, conduitSum, fam, leansFam, leans, keepGroup, memberSpend, famLabel, transferSum, otherRows, ecBig, outsidePay, unknownSum, ecUnknown, ecUnknownSum, ccRows, ccOrgs, irsBig, irsVendorRows, irsTransferSum, irsUnknown, irsUnknownSum, irsUnknownTop, irsKeep, irsDup, npoBig, npoUnknown, npoUnknownSum, npoUnknownTop, npoKeep, npoCut, stBig, stUnknown, stUnknownSum, stUnknownTop, stKeep, stDup };
   };
-  const prepKey = [cycle, min, side, JSON.stringify(who), useNotices(cycle)].join("|");
+  // Top by state loads only that state's file of state reports, so the saved work can't be reused for another state
+  const prepKey = [cycle, min, side, JSON.stringify(who), useNotices(cycle), who.state && opts.state || ""].join("|");
   const filtered = !!(opts.match || opts.state);
   const P = filtered && prepCache.key === prepKey ? prepCache.val : prep();
   if (filtered) { prepCache.key = prepKey; prepCache.val = P; }
@@ -4567,8 +4573,14 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
     const g = v.groups.get(p.gid) || { name: p.gname || p.gid, total: 0, count: 0, kind: p.kind };
     g.total += p.amt; g.count += n; v.groups.set(p.gid, g);
     vendors.set(k, v);
+  }
+  // A vendor whose refunds outweigh its payments (a total of zero or less) isn't listed. Its payments are left out of the
+  // committee totals and the "Reported in" line too, so Top spenders adds up to the same total as Top vendors.
+  const gone = new Set([...vendors].filter(([, v]) => !(v.total > 0)).map(([k]) => k));
+  const counted = gone.size ? payments.filter(p => !gone.has(mk(p.name))) : payments;
+  for (const p of counted) {
     const G = groups.get(p.gid) || { name: p.gname || p.gid, total: 0, vendors: new Set(), kind: p.kind };
-    G.total += p.amt; G.vendors.add(k); groups.set(p.gid, G);
+    G.total += p.amt; G.vendors.add(mk(p.name)); groups.set(p.gid, G);
   }
   const vList = [...vendors.values()].map(v => ({ ...v, name: Object.entries(v.names).sort((a, b) => b[1] - a[1])[0][0] }))
     .filter(v => v.total > 0).sort((a, b) => b.total - a.total);
@@ -4579,7 +4591,7 @@ function renderTop(data, cycle, min, side = "all", who = { camp: false, outside:
   const sets = [who.outside || who.party ? ie : null, who.outside ? other : null, who.camp ? camp : null, who.party ? party.b : null].filter(Boolean);
   const showSrc = who.irs || who.npo || who.state;
   const srcs = [(who.camp || who.outside || who.party) && "fec", who.irs && "irs", who.npo && "npo", who.state && "state"].filter(Boolean);
-  const srcSum = s => payments.filter(p => p.src === s).reduce((a, p) => a + p.amt, 0);
+  const srcSum = s => counted.filter(p => p.src === s).reduce((a, p) => a + p.amt, 0);
   const loadedN = sets.reduce((a, s) => a + s.rows.length, 0), totalN = sets.reduce((a, s) => a + s.total, 0);
   const complete = loadedN >= totalN;
   const pct = n => Math.round((n / grand) * 100) + "%";
