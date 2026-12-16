@@ -2983,8 +2983,19 @@ document.addEventListener("click", e => {
 // Under each person on the 2028 list: Vendors, Staff, Gifts to groups and candidates. One opens at a time, right under the person;
 // each is loaded the first time it's opened.
 // Vendors: every payment by all of the person's committees, combined (federal ones looked up, state ones from the state files)
+// The biggest payments by all of a person's federal committees: looked up once, then shared by Vendors and Gifts
+const d28PayCache = new Map();
+function d28Pays(p, cycle) {
+  const key = `${p.name}|${cycle}`, ids = d28Cmtes(p, cycle).map(c => c[0]);
+  if (!d28PayCache.has(key)) {
+    const load = ids.length ? fecAll("/schedules/schedule_b/", { committee_id: ids, two_year_transaction_period: cycle, sort: "-disbursement_amount" }) : Promise.resolve({ rows: [], total: 0 });
+    d28PayCache.set(key, load);
+    load.catch(() => d28PayCache.delete(key));   // a failed lookup is tried again on the next click
+  }
+  return d28PayCache.get(key);
+}
 async function d28Vendors(p, cycle) {
-  const { rows: raw, total } = d28Cmtes(p, cycle).length ? await fecAll("/schedules/schedule_b/", { committee_id: d28Cmtes(p, cycle).map(c => c[0]), two_year_transaction_period: cycle, sort: "-disbursement_amount" }) : { rows: [], total: 0 };
+  const { rows: raw, total } = await d28Pays(p, cycle);
   // State committees' payments, in the same shape as FEC ones
   const mine = new Set((p.st || []).map(([st, id]) => st + "|" + id));
   const stItems = mine.size ? (d28state?.stInfo?.rows || []).filter(r => mine.has(r.st + "|" + r.id) && !stSkip(r))
@@ -3013,12 +3024,16 @@ async function d28Staff(p, cycle) {
 // and fees paid to ActBlue or WinRed aren't gifts, so they're left out. Neither is a donation handed back to a PAC or party:
 // the totals count those too, so each committee's refund line is looked up as well and taken off (the FEC takes one line at a time:
 // 20C on a campaign's report, 28C on a PAC's or a presidential campaign's).
+// Those totals only know recipients that are FEC committees. A gift to a group outside the FEC's system (a state ballot committee,
+// a state party's non-federal account) has no committee ID, so those are picked out of the person's biggest payments by their
+// purpose ("contribution", "donation"), the same way a PAC's own page does it.
 async function d28Gifts(p, cycle) {
   const forms = d28state?.forms || {}, mine = new Set(p.cmtes.map(c => c[0]));
   const ids = d28Cmtes(p, cycle).map(c => c[0]).filter(id => forms[id]);   // only committees with reports this cycle
   const [res, refunds] = await Promise.all([
     Promise.all(ids.map(id => fec("/schedules/schedule_b/by_recipient_id/", { committee_id: id, cycle, per_page: 100, sort: "-total" }))),
     Promise.all(ids.map(id => fecAll("/schedules/schedule_b/", { committee_id: id, two_year_transaction_period: cycle, line_number: forms[id] === "F3" ? "F3-20C" : `${forms[id]}-28C` }, 2).catch(() => null)))]);
+  const pays = await d28Pays(p, cycle).catch(() => null);
   const refundsOk = refunds.every(Boolean);
   const back = new Map();   // recipient committee -> donations handed back to it
   for (const d of refunds) for (const r of d?.rows || []) if (r.recipient_committee_id && r.memo_code !== "X") back.set(r.recipient_committee_id, (back.get(r.recipient_committee_id) || 0) + (r.disbursement_amount || 0));
@@ -3032,15 +3047,31 @@ async function d28Gifts(p, cycle) {
       g.total += r.total; g.count += r.count || 0; g.from.add(d28state?.names?.[ids[i]] || ids[i]); by.set(r.recipient_id, g);
     }
   });
+  const listed = new Set(res.flatMap(d => (d.results || []).map(r => r.recipient_id)));   // already counted in the FEC's totals
+  const byName = new Map([...by.values()].map(g => [vendorKey(g.name), g]));
+  const giftRow = r => r.memo_code !== "X" && r.disbursement_amount > 0 && isTransfer(r) && !isSelfPayment(r)
+    && !/LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|LOSS|LIQUIDAT|\bFEES?\b|PROCESSING|MERCHANT|\bWIRE\b|SERVICE CHARGE/i.test(purposeText(r))
+    && !/^(ACT ?BLUE|WIN ?RED)\b/i.test(r.recipient_name || "");
+  let extra = 0;
+  for (const r of pays?.rows || []) {
+    const rid = r.recipient_committee_id || "";
+    if (!giftRow(r) || (rid && (listed.has(rid) || mine.has(rid) || CONDUITS[rid]))) continue;
+    const k = rid || vendorKey(r.recipient_name);
+    let g = by.get(k) || (rid ? null : byName.get(k));
+    if (!g) { g = { id: rid, name: r.recipient_name || rid, total: 0, count: 0, from: new Set() }; by.set(k, g); if (!rid) byName.set(k, g); }
+    g.total += r.disbursement_amount; g.count++; extra++;
+    g.from.add(d28state?.names?.[r.committee_id] || r.committee?.name || r.committee_id);
+  }
   for (const g of by.values()) g.total -= Math.min(g.total, Math.max(0, back.get(g.id) || 0));
   const list = [...by.values()].filter(g => g.total >= 0.5).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
   const all = list.reduce((a, g) => a + g.total, 0), many = ids.length > 1, ROWS = 25;
-  return `<h4>${esc(p.name)}: gifts to groups and candidates</h4>` + (!list.length ? `<p class="msg">No money sent to other committees in the FEC's totals for this cycle.</p>`
-    : `<p class="note">${esc(p.name)}'s ${many ? "committees" : "committee"} sent <b>${money(all)}</b> to ${list.length.toLocaleString()} other ${list.length === 1 ? "committee" : "committees"}: PACs, parties and other candidates' campaigns. Click a name to see what that group spent.</p>
+  return `<h4>${esc(p.name)}: gifts to groups and candidates</h4>` + (!list.length ? `<p class="msg">No money sent to other groups found in the FEC's records for this cycle.</p>`
+    : `<p class="note">${esc(p.name)}'s ${many ? "committees" : "committee"} sent <b>${money(all)}</b> to ${list.length.toLocaleString()} other ${list.length === 1 ? "group" : "groups"}: PACs, parties, other candidates' campaigns and state-level groups. Click a name to see what that group spent.</p>
       <div class="limited"><table><tr><th>#</th><th>Sent to</th>${many ? "<th>Given by</th>" : ""}<th class="amt">Payments</th><th class="amt">Total</th></tr>
-      ${limitRows(list.map((g, i) => `<tr><td>${i + 1}</td><td>${groupLink(g.id, g.name)}</td>${many ? `<td><small class="msg">${esc([...g.from].join(", "))}</small></td>` : ""}<td class="amt">${g.count.toLocaleString()}</td><td class="amt">${money(g.total)}</td></tr>`), ROWS)}
-      </table>${showAllBtn(list.length, ROWS, "committees")}</div>
-      <p class="note">From the FEC's totals for reports it has finished processing${more ? "; only each committee's 100 biggest recipients are counted" : ""}. Money moved between ${esc(p.name)}'s own committees is left out${refundsOk ? ", and so are donations handed back to another committee" : ""}. Gifts by state committees aren't in the app's state files.</p>`);
+      ${limitRows(list.map((g, i) => `<tr><td>${i + 1}</td><td>${g.id ? groupLink(g.id, g.name) : esc(g.name)}</td>${many ? `<td><small class="msg">${esc([...g.from].join(", "))}</small></td>` : ""}<td class="amt">${g.count.toLocaleString()}</td><td class="amt">${money(g.total)}</td></tr>`), ROWS)}
+      </table>${showAllBtn(list.length, ROWS, "groups")}</div>
+      <p class="note">From the FEC's totals for reports it has finished processing${more ? "; only each committee's 100 biggest recipients are counted" : ""}.
+      ${pays ? "Gifts to groups outside the FEC's system, such as state ballot committees, are counted when they are among the biggest payments the page loads." : "Gifts to groups outside the FEC's system couldn't be checked just now."} Money moved between ${esc(p.name)}'s own committees is left out${refundsOk ? ", and so are donations handed back to another committee" : ""}. Gifts by state committees aren't in the app's state files.</p>`);
 }
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-d28]");
