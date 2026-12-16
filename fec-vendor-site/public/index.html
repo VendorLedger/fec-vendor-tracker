@@ -233,9 +233,18 @@ if (SIGN_IN) {
   .findpaid input { flex: 1; padding: 8px 10px; font-size: 15px; border: 1px solid #c9ced6; border-radius: 8px; }
   .findpaid button { padding: 6px 14px; font-size: 15px; }
   .findout { margin-bottom: 10px; }
-  .jump { font-size: 15px; margin: 10px 0 4px; line-height: 1.9; }
-  .jump b { margin-right: 4px; }
-  .jump .link { margin-right: 2px; }
+  /* The section bar: stays at the top of the window while the page scrolls, with the section being read marked */
+  .jump { position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 6px; margin: 10px -20px 6px; padding: 8px 20px;
+    background: var(--accent-bg); border-bottom: 1px solid #c5d3e8; font-size: 14px; white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .jump::-webkit-scrollbar { display: none; }
+  /* More links off the right edge: they fade out there */
+  .jump.more::after { content: ""; position: sticky; right: -20px; flex: none; align-self: stretch; width: 48px; margin-left: -54px; pointer-events: none; background: linear-gradient(to right, rgba(232,238,247,0), var(--accent-bg)); }
+  .jump b { margin-right: 2px; color: var(--muted); font-weight: 600; }
+  .jump .link { flex: none; padding: 4px 11px; border-radius: 999px; background: #fff; box-shadow: inset 0 0 0 1px #c5d3e8; text-decoration: none; }
+  .jump .link:hover { background: #f4f7fc; box-shadow: inset 0 0 0 1px var(--accent); }
+  /* The section being read: gold, a color used nowhere else on the page (green and red mean support and oppose) */
+  .jump .link.on { background: #f4b63f; color: var(--ink); box-shadow: none; -webkit-text-stroke: .35px currentColor; }
+  #results h3, #nextbox { scroll-margin-top: 58px; }
   .nextbox { margin-top: 18px; padding: 12px 16px; border-radius: 8px; background: #eef3fa; font-size: 15px; }
   .nextbox h3 { margin: 0 0 6px; font-size: 16px; }
   .nextbox ul { margin: 0; padding-left: 20px; line-height: 1.9; }
@@ -317,7 +326,9 @@ if (SIGN_IN) {
     .racetop .num { font-size: 26px; }
     table { font-size: 14px; }
     th, td { padding: 7px 4px; }
-    .jump { font-size: 14px; line-height: 1.8; }
+    .jump { margin-left: -12px; margin-right: -12px; padding: 7px 12px; }
+    .jump b { display: none; }
+    .jump.more::after { right: -12px; }
     h3 { font-size: 16px; margin-top: 20px; }
     #toTop { right: 10px; bottom: 10px; padding: 8px 13px; }
     /* Wide tables scroll sideways; keep the Amount column (the last one) in view */
@@ -5108,7 +5119,7 @@ restore();
 document.addEventListener("click", e => {
   if (e.target.closest("[data-back]")) { history.back(); return; }
   const j = e.target.closest("[data-jump]");
-  if (j) document.getElementById(j.dataset.jump)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  if (j) { jumpPick = { id: j.dataset.jump, at: Date.now() }; document.getElementById(j.dataset.jump)?.scrollIntoView({ behavior: "smooth", block: "start" }); }
   // "Where to go next" links that open another view: the same page for another cycle, or Top by state
   const g = e.target.closest("[data-goto]");
   if (g) {
@@ -5173,6 +5184,48 @@ function nextSteps(res) {
   return out.slice(0, 4);
 }
 // Results load in pieces (some sections arrive later), so these are refreshed whenever the results change.
+// Short names for the section bar; the headings on the page keep their full wording
+const JUMP_SHORT = [
+  [/^Who's on the team/, "Team"], [/^Staff on the payroll/, "Staff"], [/^Highest-paid staff/, "Top-paid staff"],
+  [/^Groups that spent money/, "Outside groups"], [/^Vendors paid for outside ads/, "Outside-ad vendors"], [/^Issue ads/, "Issue ads"],
+  [/^Messages to members|^Organizations messaging/, "Member messages"], [/^The campaign's own spending/, "Campaign spending"],
+  [/^Gifts to the campaign/, "Gifts"], [/^Who gave to the campaign/, "Who gave"], [/^Vendors (the|and people)/, "Vendors"], [/^What the money was for/, "Purposes"],
+  [/^Candidates supported or opposed/, "Candidates"], [/^Money (sent to other groups|given to candidates and other groups)/, "Money to groups"],
+  [/^Money (given )?to PACs/, "To PACs & campaigns"], [/^Money given to other nonprofits/, "Grants given"], [/^Money received from other nonprofits/, "Grants received"],
+  [/^Grants from private foundations/, "Foundation grants"], [/^Individual payments|largest payments$/, "Payments"], [/^Paid through cards/, "Cards & payroll"],
+  [/^Paid for ads & outreach/, "Ads & outreach"], [/^Loan repayments/, "Loans & refunds"], [/^Coordinated with/, "Coordinated"],
+  [/^Top spenders/, "Top spenders"], [/^Top vendors/, "Top vendors"],
+  [/^Paid to professional fundraisers/, "Fundraisers"], [/^Top paid contractors/, "Contractors"], [/^Nonprofits tied to/, "Related nonprofits"],
+];
+const jumpShort = text => { const hit = JUMP_SHORT.find(x => x[0].test(text)); return hit ? hit[1] : text.length > 28 ? text.slice(0, 26).trimEnd() + "…" : text; };
+// Marks the section being read in the bar, and keeps its link in view when the bar is wider than the screen
+let jumpTick = 0, jumpPick = null;   // jumpPick: the link just clicked
+function markJump() {
+  jumpTick = 0;
+  const bar = $("results").querySelector(".jump");
+  if (!bar) return;
+  const links = [...bar.querySelectorAll("[data-jump]")], line = bar.getBoundingClientRect().bottom + 40;
+  const top = l => document.getElementById(l.dataset.jump)?.getBoundingClientRect().top;
+  let on = null;
+  for (const l of links) if (top(l) <= line) on = l;
+  // The last sections can't reach the top of the window (the page ends first). At the end of the page, mark the one
+  // just clicked if it's on screen; otherwise the last one whose heading is in the upper half of the window
+  if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) {
+    const picked = jumpPick && links.find(l => l.dataset.jump === jumpPick.id && top(l) < window.innerHeight);
+    on = picked || links.filter(l => top(l) < window.innerHeight / 2).at(-1) || on;
+  } else if (jumpPick && Date.now() - jumpPick.at > 1500) jumpPick = null;
+  for (const l of links) l.classList.toggle("on", l === on);
+  if (on && bar.scrollWidth > bar.clientWidth) {
+    const left = on.offsetLeft - bar.offsetLeft, right = left + on.offsetWidth;
+    if (left < bar.scrollLeft + 30) bar.scrollLeft = Math.max(0, left - 40);
+    else if (right > bar.scrollLeft + bar.clientWidth - 50) bar.scrollLeft = right - bar.clientWidth + 60;
+  }
+  bar.classList.toggle("more", bar.scrollWidth - bar.clientWidth - bar.scrollLeft > 4);
+}
+const markJumpSoon = () => { if (!jumpTick) jumpTick = requestAnimationFrame(markJump); };
+window.addEventListener("scroll", markJumpSoon, { passive: true });
+window.addEventListener("resize", markJumpSoon);
+document.addEventListener("scroll", e => { if (e.target.classList?.contains("jump")) markJumpSoon(); }, { capture: true, passive: true });
 let guideTimer = 0, secCount = 0;   // secCount: every section gets its own number, so one that arrives late never shares an id with one already there
 function updateGuides() {
   const res = $("results"), card = res.querySelector(".card");
@@ -5180,16 +5233,17 @@ function updateGuides() {
   const heads = card ? [...res.querySelectorAll("h3")].filter(h => !h.closest("details, .jump, .trynext, .nextbox, .csv-only") && !h.classList.contains("csv-only") && !h.hidden && h.textContent.trim()) : [];
   heads.forEach(h => { if (!h.id) h.id = `sec-${++secCount}`; });
   const steps = card ? nextSteps(res) : [];
-  const jumpHtml = heads.length >= 3 ? `<b>Jump to:</b> ${heads.map(h => `<button type="button" class="link" data-jump="${h.id}">${esc(h.textContent.trim().replace(/\s*\(.*?\)/g, "").replace(/:$/, ""))}</button>`).join(" · ")}${steps.length ? ` · <button type="button" class="link" data-jump="nextbox">Where to go next ↓</button>` : ""}` : "";
+  const jumpHtml = heads.length >= 3 ? `<b>Jump to:</b> ${heads.map(h => { const full = h.textContent.trim().replace(/\s*\(.*?\)/g, "").replace(/:$/, "");
+    return `<button type="button" class="link" data-jump="${h.id}" title="${esc(full)}">${esc(jumpShort(full))}</button>`; }).join("")}${steps.length ? `<button type="button" class="link" data-jump="nextbox">Next steps ↓</button>` : ""}` : "";
   let jump = res.querySelector(".jump");
   if (!jumpHtml) jump?.remove();
   else {
     if (!jump) {
-      jump = document.createElement("p"); jump.className = "jump no-print";
+      jump = document.createElement("nav"); jump.className = "jump no-print"; jump.setAttribute("aria-label", "Sections on this page");
       const after = card.querySelector(".lede") || card.querySelector("h2 ~ p.msg") || card.querySelector("h2");
       (after || card.firstChild).after(jump);
     }
-    if (jump.innerHTML !== jumpHtml) jump.innerHTML = jumpHtml;
+    if (jump.innerHTML !== jumpHtml) { jump.innerHTML = jumpHtml; markJumpSoon(); }
   }
   // Try next: what clicking names on this page does, based on the kinds of links it has
   const has = sel => !!res.querySelector(sel);
