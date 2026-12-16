@@ -5664,6 +5664,11 @@ async function resultsXlsx() {
     S.push([{ v: `See every line: ${SPENT_TAB}`, s: 24, sheetLink: SPENT_TAB }]);
   }
   const tables = page.tables.map(tidy);
+  // A group's (PAC's) file: the tabs people open most come first, in this order; every other tab follows in the page's order
+  const TAB_FIRST = [/^(top [\d,]+|all) vendors and people/i, /^staff on the payroll/i, /^candidates supported or opposed/i, /^money sent to other groups/i, /^paid through cards/i, /^loan repayments, refunds/i];
+  const tabRank = t => { const i = TAB_FIRST.findIndex(re => re.test(t.heading)); return i < 0 ? TAB_FIRST.length : i; };
+  const here = new URLSearchParams(location.search);
+  if (here.get("view") === "group" && here.get("id")) tables.sort((a, b) => tabRank(a) - tabRank(b));
   if (tables.length) {
     S.push([], [{ v: "In this file", s: 3 }]); heights[S.length - 1] = 22;
     tables.forEach(t => { t.sheet = name(t.heading); S.push([{ v: t.heading, s: 24, sheetLink: t.sheet }, { v: "", s: 17 }, { v: "", s: 17 }, { v: "", s: 17 }]); merges.push(`A${S.length}:${col(W - 1)}${S.length}`); heights[S.length - 1] = 18; });
