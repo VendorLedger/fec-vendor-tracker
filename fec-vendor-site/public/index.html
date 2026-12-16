@@ -819,6 +819,7 @@ async function fec(path, params) {
 // Loads itemized records page by page (largest first). Practice key: 1 page; own key: up to 5.
 // Vendor searches pass sharedPages: 4, since one vendor's payments are often spread over hundreds of small records.
 async function fecAll(path, params, sharedPages = 1) {
+  await sharedKey;   // a page opened straight from a link used to start before this answered, and so read 100 payments instead of 500
   const maxPages = hasOwnKey() ? 5 : sharedPages;
   let rows = [], extra = {}, total = 0, more = false;
   for (let i = 0; i < maxPages; i++) {
@@ -2389,7 +2390,7 @@ async function staffFill(el, ids, cycle) {
 function topFive(ieRows, otherRows, partial, restTotal = 0, restCount = 0) {
   const pays = [
     ...ieRows.map(r => ({ name: r.payee_name, amt: r.expenditure_amount || 0, n: 1 })),
-    ...otherRows.filter(r => conduitOk(r) && !isTransfer(r) && !isSelfPayment(r))
+    ...otherRows.filter(r => conduitOk(r) && !isTransferNotBought(r) && !isSelfPayment(r))
       .map(r => ({ name: r.recipient_name, amt: r.disbursement_amount || 0, n: r._n || 1 })),
   ];
   const all = sumBy(pays, p => vendorKey(p.name), p => p.amt, p => p.n);
@@ -2627,9 +2628,9 @@ async function showGroup(id, name) {
     // vendors and people (staff, consultants, rent…), gifts and transfers to other groups, and the rest (loan
     // repayments, refunds to donors, moves between the group's own accounts).
     const sum = rows => rows.reduce((a, r) => a + (r.disbursement_amount || 0), 0);
-    const isGift = r => isTransfer(r) && !/LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|LOSS|LIQUIDAT/i.test(purposeText(r))
+    const isGift = r => isTransferNotBought(r) && !/LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|LOSS|LIQUIDAT/i.test(purposeText(r))
       && (!!r.recipient_committee_id || /CONTRIBUTION|DONATION|TRANSFER/i.test(purposeText(r)));
-    const kindOf = r => conduitOk(r) && !isTransfer(r) && !isSelfPayment(r) ? "vendor" : isGift(r) && !isSelfPayment(r) ? "gift" : "other";
+    const kindOf = r => conduitOk(r) && !isTransferNotBought(r) && !isSelfPayment(r) ? "vendor" : isGift(r) && !isSelfPayment(r) ? "gift" : "other";
     const vendorItems = countedItems.filter(r => kindOf(r) === "vendor");
     const giftItems = countedItems.filter(r => kindOf(r) === "gift");
     const restItems = countedItems.filter(r => kindOf(r) === "other");
@@ -4182,6 +4183,7 @@ async function splitSpellings(q, spellings, cycle) {
 // payers, biggest first, each with the total and number of all its payments to that name, small ones and refunds included.
 // (The FEC keeps no such totals for ad spending, so ads are still added up from individual payments.)
 async function vendorTotals(spellings, cycle) {
+  await sharedKey;
   const maxPages = hasOwnKey() ? 5 : 2, found = new Map();
   let partial = false;
   await Promise.all(spellings.map(async sp => {
@@ -5076,6 +5078,14 @@ const purposeText = r => `${r.disbursement_description || ""} ${r.disbursement_p
 // Crypto donations turned into cash ("bitcoins received, liquidated") aren't spending either.
 const isTransfer = r => !!r.recipient_committee_id
   || /CONTRIBUTION|DONATION|TRANSFER|LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|REALIZED LOSS|LOSS ON INVESTMENT|INVESTMENT LOSS|LIQUIDAT/i.test(purposeText(r));
+// Something bought from another committee is a vendor payment, not a gift: Swing Left paid the Washington State Democratic
+// Central Committee $25,000 for "voter file access". Told apart by the report line (21B, operating expenses) plus a purpose
+// that doesn't read like a gift. The Top vendors boards already count these: the FEC's bulk file of operating expenses
+// doesn't say whether the payee is a committee. Used on group pages (see kindOf there).
+const GIFT_WORDS = /CONTRIBUT|DONAT|TRANSFER|\bGRANT|\bGIFT|EARMARK|CONDUIT|PROCEEDS|JOINT FUNDRAIS|\bJFC\b/i;
+const boughtFromCmte = r => !!r.recipient_committee_id && /21B$/i.test(String(r.line_number || "")) && !!(r.disbursement_description || "").trim()
+  && !GIFT_WORDS.test(purposeText(r)) && !/LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|REALIZED LOSS|LOSS ON INVESTMENT|INVESTMENT LOSS|LIQUIDAT/i.test(purposeText(r));
+const isTransferNotBought = r => isTransfer(r) && !boughtFromCmte(r);
 
 // Donation-processing platforms: they pass donors' money to candidates and aren't groups spending to win races.
 const CONDUITS = { C00401224: "ActBlue", C00694323: "WinRed" };
