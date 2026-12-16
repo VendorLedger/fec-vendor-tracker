@@ -402,6 +402,7 @@ if (SIGN_IN) {
   /* the detailed printout keeps a row's second and third lines (what the work was, the source badges) on the name's own line */
   #printSheet .ps-detail td:not(.amt) > br, #printSheet .ps-detail td:not(.amt) > br:has(+ small.msg) { display: none !important; }
   #printSheet .ps-detail td:not(.amt) > small.msg { margin: 0 5px 0 6px; }
+  #printSheet .ps-paidby { font-size: 8pt; line-height: 1.25; color: #444; padding: 0 0 2px 10px; }
   #printSheet .ps-detail td .src { font-size: 6.5pt; padding: 0 3px; line-height: 1.35; vertical-align: 1px; }
   #printSheet .ps-more { font-size: 8.5pt; margin: 1px 0 0; }
   #printSheet tr.ps-rest td { font-style: italic; color: #555; }
@@ -3316,8 +3317,14 @@ function sheetTable(sec, n, short) {
   const t = sec.table.cloneNode(true);
   const keep = new Set(sec.rows.slice(0, n).map(r => r.rowIndex));
   [...t.rows].reverse().forEach(tr => {
-    if (!tr.querySelector("th") && !keep.has(tr.rowIndex)) tr.remove();
+    // (a "Who paid them" panel opened on screen sits in a row of its own; it never prints)
+    if (tr.classList.contains("d28row") || (!tr.querySelector("th") && !keep.has(tr.rowIndex))) tr.remove();
     else { tr.hidden = false; tr.classList.remove("more"); }
+  });
+  // Detailed printout: under each vendor, the committees that paid them the most (what "Who paid them" shows on screen)
+  if (!short && topWho) t.querySelectorAll("button[data-tvw]").forEach(b => {
+    const v = topWho.list[Number(b.dataset.tvw)], cell = b.closest("tr")?.cells[1];
+    if (v && cell) cell.insertAdjacentHTML("beforeend", paidByLine(v));
   });
   t.querySelectorAll(".no-print").forEach(b => b.remove());   // "Show each payment" and other on-screen controls
   t.querySelectorAll("button.link").forEach(b => b.replaceWith(document.createTextNode(b.textContent)));
@@ -3352,6 +3359,14 @@ function sheetTable(sec, n, short) {
   // A list that runs onto another page gets its column headings again at the top of that page
   if (t.rows[0]?.querySelector("th") && !t.tHead) t.createTHead().appendChild(t.rows[0]);
   return `<h3>${esc(sec.heading || "Main list")}</h3>${sec.msg ? `<p class="msg ps-sec-msg">${esc(sec.msg)}</p>` : ""}${t.outerHTML}${more}`;
+}
+const PAID_BY = 3;   // payers named under each vendor in the detailed printout
+function paidByLine(v) {
+  const payers = [...v.groups.values()].sort((a, b) => b.total - a.total);
+  if (!payers.length) return "";
+  const cut = n => n.length > 50 ? n.slice(0, 48).trimEnd() + "…" : n;
+  const named = payers.length === 1 ? `${esc(cut(payers[0].name))} (the only one)` : payers.slice(0, PAID_BY).map(g => `${esc(cut(g.name))} ${money(g.total)}`).join(" · ");
+  return `<div class="ps-paidby"><b>Paid by:</b> ${named}${payers.length > PAID_BY ? ` · + ${(payers.length - PAID_BY).toLocaleString()} more` : ""}</div>`;
 }
 // "Who's on the team" on the fact sheet: one line for each job, naming its biggest firms
 const TEAM_SHEET = 3;   // firms named on each line
@@ -3486,7 +3501,7 @@ function printSummary() {
   const box = document.createElement("div");
   box.id = "printChoice"; box.className = "no-print";
   box.innerHTML = `<div role="dialog" aria-modal="true" aria-labelledby="pcTitle"><h3 id="pcTitle">Print summary</h3>
-    <p class="msg">The fact sheet fits on ${fact > 1 ? "two pages" : "one page"}, with the top of each list. The detailed printout has the same totals, then the top ${DETAIL_ROWS} of each list${$("results").querySelector("table.staff") ? " and the staff on the payroll" : ""}.</p>
+    <p class="msg">The fact sheet fits on ${fact > 1 ? "two pages" : "one page"}, with the top of each list. The detailed printout has the same totals, then the top ${DETAIL_ROWS} of each list${$("results").querySelector("table.staff") ? " and the staff on the payroll" : ""}${$("results").querySelector("button[data-tvw]") ? ", with who paid each vendor the most" : ""}.</p>
     <div class="pc-btns"><button type="button" data-pc="1">🖨 ${fact}-page fact sheet</button>
     <button type="button" class="secondary" data-pc="2">🖨 Detailed printout (about ${pages} ${pages === 1 ? "page" : "pages"})</button>
     <button type="button" class="link" data-pc="0">Cancel</button></div></div>`;
