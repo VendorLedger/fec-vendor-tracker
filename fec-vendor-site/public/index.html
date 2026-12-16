@@ -5284,7 +5284,9 @@ function updateGuides() {
         (after || card.firstChild).after(jump);
       }
     }
-    if (jump.innerHTML !== jumpHtml) jump.innerHTML = jumpHtml;
+    // Compared with what was last put there, not with the bar as it stands: marking the current section changes the bar,
+    // and rebuilding it for that would swap out a link someone is in the middle of clicking
+    if (jump._html !== jumpHtml) { jump.innerHTML = jumpHtml; jump._html = jumpHtml; }
     markJumpSoon();
   }
   // Try next: what clicking names on this page does, based on the kinds of links it has
