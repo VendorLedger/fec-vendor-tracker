@@ -2454,8 +2454,11 @@ function completeSplit(agg, loadedRows, kindOf, payerName) {
   const seenBy = new Map();
   for (const r of loadedRows) {
     if (r.memo_code === "X") continue;
-    const k = vendorKey(r.recipient_name), e = seenBy.get(k) || { vendor: 0, gift: 0, other: 0, sample: r };
-    e[kindOf(r)] += Math.abs(r.disbursement_amount || 0); seenBy.set(k, e);
+    const k = vendorKey(r.recipient_name), e = seenBy.get(k) || { vendor: 0, gift: 0, other: 0, giftN: 0, giftNet: 0, sample: r };
+    const kind = kindOf(r);
+    e[kind] += Math.abs(r.disbursement_amount || 0);
+    if (kind === "gift") { e.giftN++; e.giftNet += r.disbursement_amount || 0; }
+    seenBy.set(k, e);
   }
   // The same committee can be filed under two spellings ("FEDERAL: COLORADO DEMOCRATIC PARTY"), so also match names without words like FEDERAL
   const loose = n => vendorKey(n).replace(/\b(FEDERAL|FED|FUND|ACCOUNT|ACCT)\b/g, " ").replace(/[^A-Z0-9]+/g, " ").trim();
@@ -2531,10 +2534,22 @@ function completeSplit(agg, loadedRows, kindOf, payerName) {
     const nm = c.recipient_name || c.recipient_id;   // a few have no name in the FEC's totals
     out[kind].push({ key: nm, total: c.total, count: c.count, sample: seen?.sample || { recipient_name: nm, recipient_committee_id: c.recipient_id } });
   }
+  // Payments to committees that the page loaded but neither FEC list names (the list by name stops at the 100 biggest recipients, and
+  // the list by FEC ID leaves out payments with no type code, like a state party's fee for voter file access): listed as money
+  // sent to other groups too, with what the loaded payments add up to, instead of sitting in the vendors' "smaller amounts" line.
+  let boughtAdded = 0;   // of those, the ones the FEC's purpose totals don't count as transfers or contributions
+  for (const [k, e] of seenBy) {
+    const sm = e.sample, lk = loose(sm.recipient_name || "");
+    if (!(e.giftNet >= 1) || e.gift < e.vendor || e.gift < e.other || !lk || named.has(lk) || (sm.recipient_committee_id && ids.has(sm.recipient_committee_id)) || e.giftNet > rest + 0.5) continue;
+    named.add(lk); if (sm.recipient_committee_id) ids.add(sm.recipient_committee_id);
+    rest = Math.max(0, rest - e.giftNet);
+    if (!/^(TRANSFERS|CONTRIBUTIONS)$/.test(sm.disbursement_purpose_category || "")) boughtAdded += e.giftNet;
+    out.gift.push({ key: sm.recipient_name, total: e.giftNet, count: e.giftN, sample: sm });
+  }
   for (const l of Object.values(out)) l.sort((a, b) => b.total - a.total);
   if (rest < 1) rest = 0;   // cents left over from rounding, not unnamed recipients
   const clamp = (v, hi) => Math.max(0, Math.min(v, hi));
-  const restGift = clamp(cat(["TRANSFERS", "CONTRIBUTIONS"]) - sum(out.gift), rest);
+  const restGift = clamp(cat(["TRANSFERS", "CONTRIBUTIONS"]) - (sum(out.gift) - boughtAdded), rest);
   const restOther = clamp(cat(["REFUNDS", "LOAN-REPAYMENTS", "LOAN REPAYMENTS"]) - sum(out.other), rest - restGift);
   const restVendor = rest - restGift - restOther;
   return { ...out, restVendor, restGift, restCount: Math.max(0, agg.recipCount - Object.values(out).reduce((n, l) => n + l.length, 0)),
@@ -2687,6 +2702,8 @@ async function showGroup(id, name) {
         // When at least 8 in 10 of the lines read are earmarked, the group is a conduit first: the same goes for every recipient
         if (look?.partial && lines.length >= 0.8 * passLines.length) passOwnOf = ownOf;
       }
+      // earmarked gifts on another line of the report (to a state candidate, say), from the payments the page loaded
+      passGroup(giftItems.filter(r => !r.raw && isPassRow(r) && !/23$/.test(String(r.line_number || ""))), m);
       passed = [...passGroup(rawOf("gift").filter(isPassRow), m).values()];
     } else if (!full && !CONDUITS[id]) passed = [...passGroup(loadedPass).values()];
     // ActBlue and WinRed do nothing but pass donors' gifts along, in hundreds of millions of lines: far too many to load. All their
