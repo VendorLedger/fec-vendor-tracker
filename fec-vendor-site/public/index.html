@@ -399,6 +399,10 @@ if (SIGN_IN) {
   #printSheet td > br:has(+ small.msg), #printSheet td > br + small.msg { display: none !important; }
   #printSheet .ps-detail td > br + small.msg { display: inline !important; }
   #printSheet .ps-detail td > br:has(+ small.msg) { display: inline !important; }
+  /* the detailed printout keeps a row's second and third lines (what the work was, the source badges) on the name's own line */
+  #printSheet .ps-detail td:not(.amt) > br, #printSheet .ps-detail td:not(.amt) > br:has(+ small.msg) { display: none !important; }
+  #printSheet .ps-detail td:not(.amt) > small.msg { margin: 0 5px 0 6px; }
+  #printSheet .ps-detail td .src { font-size: 6.5pt; padding: 0 3px; line-height: 1.35; vertical-align: 1px; }
   #printSheet .ps-more { font-size: 8.5pt; margin: 1px 0 0; }
   #printSheet tr.ps-rest td { font-style: italic; color: #555; }
   #printSheet tr.ps-total td { border-top: 1.5px solid #333; font-weight: 700; }
@@ -408,7 +412,6 @@ if (SIGN_IN) {
   #printSheet .ps-src li { margin: 1px 0; }
   #printSheet .ps-src p { margin: 3px 0 0; color: #555; }
   #printSheet .ps-foot { font-size: 8.5pt; margin-top: 10px; border-top: 1px solid #ccc; padding-top: 4px; }
-  #printSheet .ps-detail { break-before: page; }
   #printSheet .ps-detail h3 { margin-top: 14px; }
   #printSheet tr { break-inside: avoid; }
   #printSheet h3, #printSheet .ps-sec-msg { break-after: avoid; }
@@ -427,6 +430,7 @@ if (SIGN_IN) {
     body.print-sheet > *:not(#printSheet) { display: none !important; }
     body.print-sheet #printSheet { display: block !important; position: static; width: auto; }
     body.print-sheet:not(.ps-with-detail) #printSheet .ps-detail { display: none !important; }
+    body.print-sheet.ps-with-detail #printSheet .ps-fact { display: none !important; }   /* the detailed printout stands alone: no short lists first */
   }
   @media print { .term { border-bottom: 0; } .term.mark::after, #defpop { display: none !important; } }
 </style>
@@ -3225,7 +3229,7 @@ const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary sho
 // The sections a one-page summary keeps (by heading), and how many rows of each list
 const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most|Who paid for it the most|Top spenders in |Top paid contractors|Money given to other nonprofits|Money received from other nonprofits|Coordinated with candidates' campaigns)/;
 // "Print summary": page 1 is a fact sheet with the same layout for every page (title, totals, the top rows of up to four main
-// lists, the largest payments), shrunk if needed to fit one page. A candidate's fact sheet also lists who's on the team, and may take two. "Summary + detail" adds the top 50 of every main list after it.
+// lists, the largest payments), shrunk if needed to fit one page. A candidate's fact sheet also lists who's on the team, and may take two. The detailed printout (printed instead, not after) has the top 50 of every main list after it.
 const SHEET_ROWS = [[20], [20, 20], [20, 10, 8], [20, 8, 5, 5]];   // the first list always shows its top 20   // rows per list on the fact sheet, by how many lists there are
 const DETAIL_ROWS = 50;
 const SHEET_MAX = [[/^Recent years/, 4]];   // lists that never need more rows than this on the fact sheet
@@ -3383,12 +3387,13 @@ function buildPrintSheet() {
   const factRows = k => main.map((s, i) => Math.min(Math.round(counts[i] * k), cap(s), s.rows.length));
   const factLists = k => main.map((s, i) => sheetTable(s, factRows(k)[i], true)).join("");
   const largest = [...root.querySelectorAll("h3.csv-only")].find(h => /largest payments/i.test(h.textContent));
-  let largestHtml = "";
+  let largestHtml = "", largestDetail = "";
   if (largest) {
     const tbl = largest.nextElementSibling?.querySelector("table");
     if (tbl) {
       const rows = [...tbl.rows].filter(tr => !tr.querySelector("th"));
       largestHtml = sheetTable({ heading: "Largest single payments", msg: "", table: tbl, rows, all: rows.length }, 3, true);
+      largestDetail = sheetTable({ heading: "Largest single payments", msg: "", table: tbl, rows, all: rows.length }, Math.min(10, rows.length));
     }
   }
   // A candidate's team: one line per job on the fact sheet (which may then run to a second page), the whole table in the detail
@@ -3423,9 +3428,14 @@ function buildPrintSheet() {
       ${tilesClone ? tilesClone.outerHTML : ""}
       ${teamHtml_}${factLists(k)}${largestHtml}${noneHtml}${srcBoxHtml}
       <p class="note ps-foot">${esc(printed)} · Fact sheet. Full page: ${esc(location.href)}</p>`;
+  // Two printouts, never printed together: the fact sheet (short lists), or the detailed one, which starts from the same
+  // title and totals and goes straight into the long lists, so no vendor is listed twice.
   sheet.innerHTML = `<div class="ps-fact">${factInner(1)}</div>
-    <div class="ps-detail"><h2>${esc(h2?.textContent.trim() || "")}: detail</h2>${detail}
-      <p class="note ps-foot">Top ${DETAIL_ROWS} of each list. Everything else, plus every payment: ${esc(location.href)} (or ⬇ Spreadsheet).</p></div>`;
+    <div class="ps-detail">${h2 ? `<h2>${esc(h2.textContent.trim())}</h2>` : ""}
+      ${line ? `<p class="msg ps-line">${esc(printText(line))}</p>` : ""}
+      ${tilesClone ? tilesClone.outerHTML : ""}
+      ${detail}${largestDetail}${noneHtml}${srcBoxHtml}
+      <p class="note ps-foot">${esc(printed)} · Detailed printout: the top ${DETAIL_ROWS} of each list. Everything else, plus every payment: ${esc(location.href)} (or ⬇ Spreadsheet).</p></div>`;
   // Measure at the printed width; shrink the fact sheet if it would run past its page (or two pages, with a team list).
   // On two pages a row or heading pushed whole onto page 2 leaves a gap at the foot of page 1, so leave room for that.
   sheet.classList.add("ps-measure");
@@ -3455,7 +3465,7 @@ function buildPrintSheet() {
     f.style.zoom = lo.toFixed(3);
   }
   const fact = Math.max(1, Math.min(factPages, Math.ceil((f.getBoundingClientRect().height - 2) / onePage)));
-  const pages = fact + Math.max(1, Math.ceil(d.getBoundingClientRect().height / onePage));
+  const pages = Math.max(1, Math.ceil(d.getBoundingClientRect().height / onePage));   // of the detailed printout, which is printed alone
   sheet.classList.remove("ps-measure");
   return { pages, fact, extra: (!showsAll && (secs.length > 0 || teamRows.length > 0)) || staffNames.length > 0 };
 }
@@ -3473,9 +3483,9 @@ function printSummary() {
   const box = document.createElement("div");
   box.id = "printChoice"; box.className = "no-print";
   box.innerHTML = `<div role="dialog" aria-modal="true" aria-labelledby="pcTitle"><h3 id="pcTitle">Print summary</h3>
-    <p class="msg">The fact sheet fits on ${fact > 1 ? "two pages" : "one page"}. Detail adds the top ${DETAIL_ROWS} of each list${$("results").querySelector("table.staff") ? " and the staff on the payroll" : ""}.</p>
+    <p class="msg">The fact sheet fits on ${fact > 1 ? "two pages" : "one page"}, with the top of each list. The detailed printout has the same totals, then the top ${DETAIL_ROWS} of each list${$("results").querySelector("table.staff") ? " and the staff on the payroll" : ""}.</p>
     <div class="pc-btns"><button type="button" data-pc="1">🖨 ${fact}-page fact sheet</button>
-    <button type="button" class="secondary" data-pc="2">🖨 Fact sheet + detail (about ${pages} pages)</button>
+    <button type="button" class="secondary" data-pc="2">🖨 Detailed printout (about ${pages} ${pages === 1 ? "page" : "pages"})</button>
     <button type="button" class="link" data-pc="0">Cancel</button></div></div>`;
   document.body.appendChild(box);
   const close = () => { box.remove(); document.removeEventListener("keydown", esc_); };
