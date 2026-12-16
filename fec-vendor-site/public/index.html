@@ -1311,17 +1311,19 @@ async function showStateCandidate(st, id, name) {
     }
     const vendors = sumBy(pays, p => vendorKey(p.name), p => p.amt);
     const purposes = sumBy(pays.filter(p => (p.purpose || "").trim()), p => p.purpose.trim().toUpperCase().replace(/\s+/g, " "), p => p.amt);
+    // The lists below carry their exact totals (data-sum), so a printout's "Total" line matches the tile; adding up the rows
+    // instead would be a few dollars off, since each row is shown in whole dollars
     html += `${race.lists}<div class="totals">
         <div class="total state"><div>Paid to vendors and people</div><div class="num">${money(total)}</div></div>
         <div class="total n"><div>Vendors and people paid</div><div class="num">${vendors.length.toLocaleString()}</div></div>
         <div class="total n"><div>Payments</div><div class="num">${pays.length.toLocaleString()}</div></div>
       </div>
       ${teamHtml(pays.map(p => ({ name: p.name, amt: p.amt || 0, pur: p.purpose, n: 1 })), all[0]?.kind === "camp" ? "campaign" : "committee")}
-      <h3>Vendors the ${all[0]?.kind === "camp" ? "campaign" : "committee"} paid</h3><div class="limited"><div class="scroll"><table><tr><th data-split="Vendor or person|City">Vendor or person</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      <h3>Vendors the ${all[0]?.kind === "camp" ? "campaign" : "committee"} paid</h3><div class="limited"><div class="scroll"><table data-total="${vendors.length}" data-sum="${total}" data-noun="vendors and people"><tr><th data-split="Vendor or person|City">Vendor or person</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${limitRows(vendors.map(v => `<tr><td>${vendorLink(v.sample.name)}${v.sample.city || v.sample.pst ? `<br><small class="msg">${esc([v.sample.city, v.sample.pst].filter(Boolean).join(", "))}</small>` : ""}</td>
         <td><small class="msg">${esc(v.sample.purpose || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`), 25)}
       </table></div>${showAllBtn(vendors.length, 25, "vendors")}</div>
-      ${purposes.length ? `<h3>What the money was for</h3><div class="limited"><div class="scroll"><table><tr><th>Purpose as filed</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      ${purposes.length ? `<h3>What the money was for</h3><div class="limited"><div class="scroll"><table data-total="${purposes.length}" data-sum="${purposes.reduce((a, g) => a + g.total, 0)}" data-noun="purposes"><tr><th>Purpose as filed</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${limitRows(purposes.map(g => `<tr><td>${esc(g.sample.purpose)}</td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 15)}
       </table></div>${showAllBtn(purposes.length, 15, "purposes")}</div>
       ${purposes.reduce((a, g) => a + g.total, 0) < total - 1 ? `<p class="note">${money(total - purposes.reduce((a, g) => a + g.total, 0))} of payments have no purpose listed.</p>` : ""}` : ""}
@@ -1450,11 +1452,11 @@ async function showIrsGroup(ein, name) {
         <div class="total n"><div>Given to candidates and other groups</div><div class="num">${money(gave)}</div></div>
         <div class="total n"><div>Vendors and people paid</div><div class="num">${vendors.length.toLocaleString()}</div></div>
       </div>
-      ${vendors.length ? `<h3>Vendors the group paid</h3><div class="limited"><div class="scroll"><table><tr><th>Vendor or person</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      ${vendors.length ? `<h3>Vendors the group paid</h3><div class="limited"><div class="scroll"><table data-total="${vendors.length}" data-sum="${paid}" data-noun="vendors and people"><tr><th>Vendor or person</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${limitRows(vendors.map(v => `<tr><td>${vendorLink(v.sample.name)}${where(v.sample) ? `<br><small class="msg">${esc(where(v.sample))}</small>` : ""}</td>
         <td><small class="msg">${esc(v.sample.purpose || "")}</small></td><td class="amt">${v.count}</td><td class="amt">${money(v.total)}</td></tr>`), 25)}
       </table></div>${showAllBtn(vendors.length, 25, "vendors")}</div>` : `<p class="msg">No payments to vendors reported.</p>`}
-      ${purposes.length ? `<h3>What the money was for</h3><div class="limited"><div class="scroll"><table><tr><th>Purpose as filed</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      ${purposes.length ? `<h3>What the money was for</h3><div class="limited"><div class="scroll"><table data-total="${purposes.length}" data-sum="${purposes.reduce((a, g) => a + g.total, 0)}" data-noun="purposes"><tr><th>Purpose as filed</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${limitRows(purposes.map(g => `<tr><td>${esc(g.sample.purpose)}</td><td class="amt">${g.count}</td><td class="amt">${money(g.total)}</td></tr>`), 15)}
       </table></div>${showAllBtn(purposes.length, 15, "purposes")}</div>` : ""}
       ${to.length ? `<h3>Money given to candidates and other groups</h3><div class="limited"><div class="scroll"><table><tr><th>Given to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
