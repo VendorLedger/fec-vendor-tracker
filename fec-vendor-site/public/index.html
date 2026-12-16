@@ -304,7 +304,7 @@ if (SIGN_IN) {
   .limited:not(.expanded) .more { display: none; }
   .showall { margin-top: 8px; padding: 6px 12px; font-size: 14px; }
   @media print {
-    @page { margin: 0.6in; }
+    @page { margin: 0.6in; @bottom-right { content: "Where the Money Goes · vendorledger.org"; font: 8pt Inter, system-ui, sans-serif; color: #555; } }
     body { background: #fff; font-size: 10.5pt; }
     main { max-width: none; padding: 0; }
     main > h1, main > .sub, main > .card, .no-print, .toolbar, .showall, button.secondary { display: none !important; }
@@ -382,6 +382,8 @@ if (SIGN_IN) {
   /* "Print summary": a one-page fact sheet (#printSheet), optionally followed by more detail */
   #printSheet { display: none; }
   #printSheet.ps-measure { display: block; position: absolute; left: -10000px; top: 0; width: 7.3in; font-size: 10.5pt; background: #fff; }
+  #printSheet .ps-brand { font-size: 9pt; color: #333; text-align: right; border-bottom: 1.5px solid var(--accent); padding-bottom: 3px; margin-bottom: 8px; }
+  #printSheet .ps-brand b { color: var(--accent); }
   #printSheet h2 { font-size: 16pt; margin: 0 0 2px; }
   #printSheet h3 { font-size: 11.5pt; margin: 10px 0 3px; }
   #printSheet .ps-line { margin: 0 0 4px; font-size: 9.5pt; }
@@ -412,7 +414,9 @@ if (SIGN_IN) {
   #printSheet .ps-src ul { margin: 0; padding-left: 16px; }
   #printSheet .ps-src li { margin: 1px 0; }
   #printSheet .ps-src p { margin: 3px 0 0; color: #555; }
-  #printSheet .ps-foot { font-size: 8.5pt; margin-top: 10px; border-top: 1px solid #ccc; padding-top: 4px; }
+  /* The page's web address is one long unbroken word. Let it wrap: a line wider than the paper makes the browser shrink every page to fit it. */
+  #printSheet .ps-foot { font-size: 8.5pt; margin-top: 10px; border-top: 1px solid #ccc; padding-top: 4px; overflow-wrap: anywhere; }
+  #printSheet .ps-src, #printSheet .ps-sec-msg { overflow-wrap: anywhere; }
   #printSheet .ps-detail h3 { margin-top: 14px; }
   #printSheet tr { break-inside: avoid; }
   #printSheet h3, #printSheet .ps-sec-msg { break-after: avoid; }
@@ -3221,7 +3225,8 @@ function sourceBox(root, stampText) {
     <p>All figures are as reported by the filers. Reports can be late, amended or mislabeled, and vendor names are matched by spelling. Check the original filing before publishing.</p></div>`;
 }
 // st: the one state a page is about (Top by state, a state committee), so the line names that state's office, not all the states
-const printStamp = (srcs = ["fec"], st = "") => `<p class="print-only note">Printed ${new Date().toLocaleString()} · ${srcs.length > 1 ? "Sources" : "Source"}:
+const PRINT_FROM = "Printed from Where the Money Goes (vendorledger.org) on";
+const printStamp = (srcs = ["fec"], st = "") => `<p class="print-only note">${PRINT_FROM} ${new Date().toLocaleString()} · ${srcs.length > 1 ? "Sources" : "Source"}:
   ${srcs.map(s => s === "state" && STATE_OFFICE[st] ? `${STATE_NAME[st]} state campaign finance reports, from the ${STATE_OFFICE[st]}`
     : typeof SOURCE_TEXT[s] === "function" ? SOURCE_TEXT[s]() : SOURCE_TEXT[s]).join("; ")}.</p>`;
 // Long tables show their first rows on screen with a "Show all" button; printing always includes every row.
@@ -3430,7 +3435,7 @@ function buildPrintSheet() {
   const srcBoxHtml = sourceBox(root, source?.textContent || "");
   const none = emptySections(root);
   const noneHtml = none.length ? `<h3>Checked, nothing found</h3>${none.map(s => `<p class="msg ps-sec-msg"><b>${esc(s.heading)}:</b> ${esc(s.msg)}${s.links.length ? ` ${s.links.map(l => `<a href="${esc(l.href)}">${esc(l.text)}</a>`).join(" · ")}` : ""}</p>`).join("")}` : "";
-  const printed = (source?.textContent.trim().match(/^Printed [^·]+/) || [`Printed ${new Date().toLocaleString()} `])[0].trim();
+  const printed = (source?.textContent.trim().match(/^Printed [^·]+/) || [`${PRINT_FROM} ${new Date().toLocaleString()} `])[0].trim();
   const detailLists = secs.map(s => sheetTable(s, Math.min(DETAIL_ROWS, s.rows.length))).join("");
   const detail = teamDetail ? teamDetail + staffDetail + detailLists : detailLists + staffDetail;
   let sheet = $("printSheet");
@@ -3440,8 +3445,9 @@ function buildPrintSheet() {
   tilesClone?.querySelectorAll(".totals").forEach(x => { const n = x.querySelectorAll(":scope > .total").length; x.style.setProperty("--ps-cols", n <= 4 ? n : Math.ceil(n / 2)); });
   if (tilesClone?.matches(".totals")) { const n = tilesClone.querySelectorAll(":scope > .total").length; tilesClone.style.setProperty("--ps-cols", n <= 4 ? n : Math.ceil(n / 2)); }
   tilesClone?.querySelectorAll("button.link").forEach(b => b.replaceWith(document.createTextNode(b.textContent)));
+  const brand = `<div class="ps-brand"><b>Where the Money Goes</b> · vendorledger.org</div>`;
   const factInner = k => `
-      ${h2 ? `<h2>${esc(h2.textContent.trim())}</h2>` : ""}
+      ${brand}${h2 ? `<h2>${esc(h2.textContent.trim())}</h2>` : ""}
       ${line ? `<p class="msg ps-line">${esc(printText(line))}</p>` : ""}
       ${tilesClone ? tilesClone.outerHTML : ""}
       ${teamHtml_}${factLists(k)}${largestHtml}${noneHtml}${srcBoxHtml}
@@ -3449,7 +3455,7 @@ function buildPrintSheet() {
   // Two printouts, never printed together: the fact sheet (short lists), or the detailed one, which starts from the same
   // title and totals and goes straight into the long lists, so no vendor is listed twice.
   sheet.innerHTML = `<div class="ps-fact">${factInner(1)}</div>
-    <div class="ps-detail">${h2 ? `<h2>${esc(h2.textContent.trim())}</h2>` : ""}
+    <div class="ps-detail">${brand}${h2 ? `<h2>${esc(h2.textContent.trim())}</h2>` : ""}
       ${line ? `<p class="msg ps-line">${esc(printText(line))}</p>` : ""}
       ${tilesClone ? tilesClone.outerHTML : ""}
       ${detail}${largestDetail}${noneHtml}${srcBoxHtml}
@@ -4759,7 +4765,7 @@ function showBoard(view) {
   const c = view.csv;
   boardCsv = !c ? null : () => `<table class="csv-only">${c.head}${c.rows.map((r, i) => `<tr><td>${i + 1}</td><td>${r[0]}</td><td>${r[1]}</td><td>${c.clients[r[2]]}</td>${r.slice(3).map(a => `<td>${typeof a === "number" ? money(a) : a}</td>`).join("")}</tr>`).join("")}</table>`;
   topWho = { ...view.who, list: view.who.list.map(v => ({ ...v, groups: new Map(v.groups.map(([id, name, total, count, kind]) => [id, { name, total, count, kind }])) })) };
-  $("results").innerHTML = view.html.replace("<!--CSV-->", `<span id="boardCsv"></span>`).replace(/Printed [^·<]*·/, `Printed ${new Date().toLocaleString()} ·`);
+  $("results").innerHTML = view.html.replace("<!--CSV-->", `<span id="boardCsv"></span>`).replace(/Printed [^·<]*·/, `${PRINT_FROM} ${new Date().toLocaleString()} ·`);
 }
 
 // ---------- Ready-made Top vendors data ----------
