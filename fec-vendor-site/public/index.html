@@ -304,7 +304,7 @@ if (SIGN_IN) {
   .limited:not(.expanded) .more { display: none; }
   .showall { margin-top: 8px; padding: 6px 12px; font-size: 14px; }
   @media print {
-    @page { margin: 0.6in; @bottom-right { content: "Where the Money Goes · vendorledger.org"; font: 8pt Inter, system-ui, sans-serif; color: #555; } }
+    @page { margin: 0.6in; @bottom-right { content: "Where the Money Goes · vendorledger.org"; font: normal 400 8pt -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #555; } }
     body { background: #fff; font-size: 10.5pt; }
     main { max-width: none; padding: 0; }
     main > h1, main > .sub, main > .card, .no-print, .toolbar, .showall, button.secondary { display: none !important; }
@@ -3223,7 +3223,7 @@ const STATE_OFFICE = { AK: "Alaska Public Offices Commission", AZ: "Arizona Secr
   NJ: "New Jersey Election Law Enforcement Commission", NM: "New Mexico Secretary of State", NY: "New York State Board of Elections; NYC Campaign Finance Board (city races)",
   NC: "North Carolina State Board of Elections", OH: "Ohio Secretary of State", PA: "Pennsylvania Department of State",
   TX: "Texas Ethics Commission", VA: "Virginia Department of Elections", WA: "Washington Public Disclosure Commission", WI: "Wisconsin Ethics Commission" };
-function sourceBox(root, stampText) {
+function sourceInfo(root, stampText) {
   const has = new Set();
   for (const k of ["fec", "irs", "npo", "state"]) if (root.querySelector(`.src.${k}:not(.csv-only *)`)) has.add(k);
   if (/Federal Election/.test(stampText)) has.add("fec");
@@ -3245,6 +3245,10 @@ function sourceBox(root, stampText) {
   if (has.has("state")) items.push(`<b>State campaign finance reports</b> (2023–2026) ${stList.length && stList.length <= 4
     ? `from the ${stList.map(s => STATE_OFFICE[s]).join("; ")}`
     : `from the campaign finance offices of ${STATES.length} states (listed at vendorledger.org under "About the data")`}. State and federal reports are kept separate, so a dollar isn't counted twice.`);
+  return { has, items, one: ["state", "st"].map(k => q.get(k)).find(s => STATES.includes(s)) || "" };
+}
+function sourceBox(root, stampText) {
+  const { items } = sourceInfo(root, stampText);
   if (!items.length) return "";
   return `<div class="ps-src"><h3>Where this data comes from</h3><ul>${items.map(x => `<li>${x}</li>`).join("")}</ul>
     <p>All figures are as reported by the filers. Reports can be late, amended or mislabeled, and vendor names are matched by spelling. Check the original filing before publishing.</p></div>`;
@@ -5618,7 +5622,12 @@ function resultsTables() {
   const page = { title: h2 ? text(h2) : "Where the Money Goes", headline: root.querySelector(".headline") ? text(root.querySelector(".headline")) : "",
     sub: "", tiles: [], tables: [], empty: emptySections(root) };
   const subEl = root.querySelector(".card > p.msg, .card > .stickhead > p.msg");
-  if (subEl) { const c = subEl.cloneNode(true); c.querySelectorAll(".no-print, select").forEach(x => x.remove()); page.sub = text(c).replace(/^[·\s]+/, ""); }   // (a Topic or State menu isn't part of the line)
+  const line = el => { const c = el.cloneNode(true); c.querySelectorAll(".no-print, select").forEach(x => x.remove()); return text(c).replace(/^[·\s]+/, ""); };   // (a Topic or State menu isn't part of the line)
+  if (subEl) page.sub = line(subEl);
+  // Every line under the title, down to the first section: the cycle, how current the data is, what was searched for
+  const firstPart = root.querySelector(".card h3, .card table, .card .totals, .card .racetop");
+  page.lines = [...root.querySelectorAll(".card > p.msg, .card > .stickhead > p.msg")]
+    .filter(p => !firstPart || (p.compareDocumentPosition(firstPart) & Node.DOCUMENT_POSITION_FOLLOWING)).map(line).filter(Boolean).slice(0, 4);
   // The summary tiles at the top (totals and their parts); a group of tiles right under a heading keeps that heading
   for (const el of root.querySelectorAll(".racetop, .totals > .total")) {
     if (el.closest(".csv-only, tr[hidden]")) continue;
@@ -5659,13 +5668,108 @@ function resultsCsv() {
   const page = resultsTables();
   const lines = [cell(page.title)];
   if (page.headline) lines.push(cell(page.headline));
-  lines.push(cell("Link to this search: " + location.href), cell("Downloaded " + new Date().toLocaleString()));
+  lines.push(cell("Link to this search: " + location.href), cell(`Downloaded ${new Date().toLocaleString()} from Where the Money Goes (vendorledger.org)`));
   for (const t of page.tables) {
     lines.push("", cell(t.heading));
     if (t.note) lines.push(cell(t.note + (t.noteLink ? " " + t.noteLink : "")));
     for (const r of t.rows) lines.push(r.cells.map(cell).join(","));
   }
+  for (const sec of aboutData(page, [])) {
+    if (/^(This file|What's on each tab)/.test(sec.head)) continue;   // the top of the file already says these
+    lines.push("", cell(sec.head));
+    for (const r of sec.rows) lines.push([r.label, r.text].map(cell).join(","));
+  }
   return lines.join("\r\n");
+}
+
+// ---------- "About the data": the spreadsheet's last tab (and the end of a .csv) ----------
+// What the file covers, where the numbers come from, the credits the sources ask for, what to keep in mind,
+// and a line about each tab and each column that isn't obvious. Built from what's on the page, so it fits every kind of page.
+const WHO_LABEL = { camp: "campaigns", outside: "outside groups", party: "party committees", irs: "527 groups (IRS)", npo: "nonprofits (Form 990)", state: "state reports" };
+const TAB_WHAT = [
+  [/^Top vendors$/i, "The vendors paid the most, with how much came from each kind of payer."],
+  [/^(All [\d,]+|Top [\d,]+ of [\d,]+) vendors$/i, "The full vendor list, with the number of payments and each vendor's biggest client."],
+  [/^Who paid (which vendor|the top)/i, "One row for each committee that paid each vendor, so you can see who hired whom."],
+  [/^Who paid for it the most$|^Top spenders/i, "The committees that paid vendors the most."],
+  [/^Organizations messaging/i, "What corporations, unions and membership groups spent messaging their own members (communication costs)."],
+  [/^Who's on the team/i, "The biggest vendors, grouped by the kind of work written on the reports."],
+  [/^Staff on the payroll/i, "People paid as staff, most paid first."],
+  [/^Groups that spent money for or against/i, "Outside groups that spent money to support or oppose the candidate."],
+  [/^Independent expenditures/i, "Outside groups' payments for or against the candidate, one per row."],
+  [/^Candidates supported or opposed/i, "Candidates the group spent money to support or oppose."],
+  [/^Vendors the .* paid$|^(Top [\d,]+|All) vendors and people/i, "Each vendor or person paid, with all their payments added up."],
+  [/^What the money was for/i, "Spending added up by the purpose words written on the reports."],
+  [/^Money (given|sent) to/i, "Money passed on to candidates and other committees, not paid to vendors."],
+  [/^Individual payments/i, "The payments themselves, one per row."],
+  [/^Spellings found/i, "The spellings of the name that were added together."],
+  [/^Who paid them$/i, "Each campaign, group or party that paid this vendor."],
+];
+const COL_WHAT = [
+  [/^Received$/i, "The total paid to the vendor in this view."],
+  [/^Paid to vendors$/i, "The total the committee paid vendors in this view."],
+  [/^From (campaigns|outside groups|parties|527 groups|nonprofits|state reports)$/i, "The part of the total that came from each kind of payer.", "From campaigns, From outside groups and so on"],
+  [/^Payments$/i, "How many separate payments were added together."],
+  [/^Biggest client$/i, "The committee that paid the vendor the most."],
+  [/^What it was for$/i, "The purpose words written on the reports: the three with the most money."],
+  [/^Purpose( as filed)?$/i, "The words the committee wrote on its report to say what the payment was for."],
+  [/^Kind$/i, "What kind of payer or giver it is, such as a candidate campaign, outside group, party committee, 527 group, nonprofit or state committee."],
+  [/^Vendor rank$/i, "The vendor's place in the list, by money received."],
+  [/^Job$/i, "The kind of work, sorted by this site from the purpose words on the reports."],
+  [/^Source$/i, "Where the record comes from: the FEC, the IRS (527 groups), a Form 990 (nonprofits) or a state."],
+];
+function aboutData(page, tabs) {
+  const root = $("results"), q = new URLSearchParams(location.search), view = q.get("view") || "";
+  const info = sourceInfo(root, root.querySelector("p.print-only")?.textContent || "");
+  const plain = h => { const d = document.createElement("div"); d.innerHTML = h; return d.textContent.replace(/\s+/g, " ").trim(); };
+  const out = [];
+  const file = [{ label: "Page", text: page.title }];
+  (page.lines || []).forEach((l, i) => file.push({ label: i ? "" : "What it covers", text: l }));
+  if (["purpose", "vendor", "top", "spenders"].includes(view)) {
+    const on = q.get("who") ? q.get("who").split(",").filter(k => WHO_LABEL[k]) : Object.keys(WHO_BOX).filter(k => $(WHO_BOX[k]).checked);
+    if (on.length) file.push({ label: "Money from", text: on.map(k => WHO_LABEL[k]).join(", ") + (on.length < 6 ? " (the others were left out)" : "") });
+  }
+  if (["purpose", "vendor", "top", "spenders", "bystate"].includes(view)) {
+    const side = [...$("side").options].find(o => o.value === (q.get("side") || $("side").value));
+    if (side) file.push({ label: "Party side", text: side.textContent.trim().replace(/^Paid by /i, "").replace(/ only$/i, "").replace(/^./, c => c.toUpperCase()) });
+  }
+  file.push({ label: "Downloaded", text: new Date().toLocaleString() }, { label: "Link to this page", text: location.href, link: location.href });
+  out.push({ head: "This file", rows: file });
+
+  if (info.items.length) out.push({ head: "Where this data comes from", rows: info.items.map(h => {
+    const m = h.match(/^<b>(.*?):?<\/b>\s*([\s\S]*)$/);
+    const t = m ? plain(m[2]).replace(/^\((\d{4}–\d{4})\) /, "$1, ").replace('(listed at vendorledger.org under "About the data")', "(listed below)") : plain(h);
+    return m ? { label: plain(m[1]), text: t.replace(/^./, c => c.toUpperCase()) } : { label: "", text: t };
+  }) });
+
+  const credits = [], st = s => info.has.has("state") && (!info.one || info.one === s);
+  if (info.has.has("npo")) credits.push({ label: "Nonprofit figures", text: "ProPublica Nonprofit Explorer (data: ProPublica, from IRS filings)." });
+  if (st("MD")) credits.push({ label: "Maryland", text: "Maryland Campaign Finance System, Maryland State Board of Elections. This data can't be used for commercial solicitation." });
+  if (st("WI")) credits.push({ label: "Wisconsin", text: "Wisconsin Ethics Commission. This data can't be used for commercial purposes." });
+  if (st("NY")) credits.push({ label: "New York City", text: "City races come from the NYC Campaign Finance Board." });
+  credits.push({ label: "Reusing the data", text: "Follow each source's terms. Please credit Where the Money Goes (vendorledger.org)." });
+  out.push({ head: "Credits and terms", rows: credits });
+
+  out.push({ head: "Before you use these numbers", rows: [
+    { label: "As filed", text: "All figures are as reported by the filers. Reports can be late, amended or mislabeled." },
+    { label: "Vendor names", text: "Names are typed by each committee, so one firm can appear under several spellings. Common spellings are joined, but not every one." },
+    { label: "Rounding", text: "Amounts are rounded to whole dollars, so a column you add up yourself can differ from a total by a few dollars." },
+    { label: "Total rows", text: "A Total row adds up the rows on its own tab. A tab that lists only the top rows adds up to less than the full total on the Summary tab." },
+    { label: "Before publishing", text: "Check the original filing." },
+  ] });
+
+  if (tabs.length) out.push({ head: "What's on each tab", rows: tabs.map(t => {
+    const what = t.what || TAB_WHAT.find(([re]) => re.test(t.heading))?.[1] || (t.cols?.length ? `Columns: ${t.cols.join(", ")}.` : "");
+    return { label: t.name, text: `${what}${t.n ? ` ${t.n.toLocaleString()} ${t.n === 1 ? "row" : "rows"}.` : ""}`.trim(), sheetLink: t.name };
+  }) });
+  const heads = [...new Set(tabs.flatMap(t => t.cols || []))], cols = [], seen = new Set();
+  for (const [re, what, label] of COL_WHAT) {
+    const hit = heads.find(h => re.test(h));
+    if (hit && !seen.has(what)) { seen.add(what); cols.push({ label: label || hit, text: what }); }
+  }
+  if (cols.length) out.push({ head: "Columns", rows: cols });
+
+  if (info.has.has("state") && !info.one) out.push({ head: "State offices the reports come from", rows: STATES.filter(s => STATE_OFFICE[s]).map(s => ({ label: STATE_NAME[s] || s, text: STATE_OFFICE[s] })) });
+  return out;
 }
 
 // ---------- Excel download ----------
@@ -5720,7 +5824,7 @@ async function resultsXlsx() {
   // Styles (cellXfs order): 0 plain · 1 title bar · 2 grey note · 3 sheet heading · 4 header row · 5 text · 6 text, shaded row
   // 7 dollars · 8 dollars, shaded · 9 link · 10 bold label · 11 big dollars · 12 count · 13 count, shaded · 14 link, shaded
   // 15 summary label · 16 summary dollars · 17 summary grey note · 18 total-row label · 19 total-row dollars · 20 date · 21 date, shaded
-  // 22 summary count · 23 total-row blank · 24 "In this file" link
+  // 22 summary count · 23 total-row blank · 24 "In this file" link · 25 indented text · 26 bold label that wraps
   const NAVY = "FF2B4C7E", SHADE = "FFF2F5FA", LINE = "FFE3E1DC";
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
@@ -5734,7 +5838,7 @@ async function resultsXlsx() {
 <fill><patternFill patternType="solid"><fgColor rgb="${NAVY}"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="${SHADE}"/></patternFill></fill></fills>
 <borders count="3"><border/><border><bottom style="thin"><color rgb="${LINE}"/></bottom></border><border><top style="medium"><color rgb="${NAVY}"/></top><bottom style="medium"><color rgb="${NAVY}"/></bottom></border></borders>
 <cellStyleXfs count="1"><xf/></cellStyleXfs>
-<cellXfs count="26">
+<cellXfs count="27">
 <xf/>
 <xf fontId="1" fillId="2" applyFont="1" applyFill="1"><alignment vertical="center" indent="1"/></xf>
 <xf fontId="2" applyFont="1"><alignment wrapText="1" vertical="top"/></xf>
@@ -5761,6 +5865,7 @@ async function resultsXlsx() {
 <xf borderId="2" applyBorder="1"/>
 <xf fontId="5" borderId="1" applyFont="1" applyBorder="1"><alignment vertical="center"/></xf>
 <xf borderId="1" applyBorder="1"><alignment vertical="top" indent="2"/></xf>
+<xf fontId="7" borderId="1" applyFont="1" applyBorder="1"><alignment wrapText="1" vertical="top"/></xf>
 </cellXfs></styleSheet>`;
   const money = t => { const m = String(t).replace(/^\u2212/, "-").match(/^(-?)\$([\d,]+(?:\.\d+)?)$/); return m ? Number(m[1] + m[2].replace(/,/g, "")) : null; };
   const count = t => /^\d{1,3}(,\d{3})+$|^\d{1,6}$/.test(t) ? Number(t.replace(/,/g, "")) : null;
@@ -5805,6 +5910,10 @@ async function resultsXlsx() {
     used.add(n.toLowerCase()); return n;
   };
   used.add("summary");
+  const ABOUT_TAB = "About the data";
+  used.add(ABOUT_TAB.toLowerCase());
+  // Under each tab's title: where the file came from, linked to the page, so a tab copied into another workbook still says
+  const srcLine = () => ({ v: `Where the Money Goes · vendorledger.org · downloaded ${new Date().toLocaleDateString()}`, s: 9, link: location.href });
 
   // Tidy each table before it becomes a sheet: a column that crams several things into one cell
   // ("MHB MEDIA · Electioneering communication · TV ADVERTISING") becomes separate columns, and an amount
@@ -5889,7 +5998,8 @@ async function resultsXlsx() {
   if (tables.length) {
     S.push([], [{ v: "In this file", s: 3 }]); heights[S.length - 1] = 22;
     tables.forEach(t => { t.sheet = name(t.heading); S.push([{ v: t.heading, s: 24, sheetLink: t.sheet }, { v: "", s: 17 }, { v: "", s: 17 }, { v: "", s: 17 }]); merges.push(`A${S.length}:${col(W - 1)}${S.length}`); heights[S.length - 1] = 18; });
-  }
+  } else { S.push([]); }
+  S.push([{ v: `${ABOUT_TAB}: sources, dates, credits and what each tab shows`, s: 24, sheetLink: ABOUT_TAB }, { v: "", s: 17 }, { v: "", s: 17 }, { v: "", s: 17 }]); merges.push(`A${S.length}:${col(W - 1)}${S.length}`); heights[S.length - 1] = 18;
   if (page.empty?.length) {
     S.push([], [{ v: "Checked, nothing found", s: 3 }]); heights[S.length - 1] = 22;
     for (const e of page.empty) {
@@ -5900,7 +6010,7 @@ async function resultsXlsx() {
   }
   sheets.push({ name: "Summary", ...sheet(S, [52, 18, 16, 66], { merges, heights, color: "172E46" }) });
   if (spent && typeof spent.disbursements === "number") {
-    const F = [[{ v: SPENT_TAB, s: 3 }], [{ v: title, s: 2 }], [{ v: fecWhen, s: 2 }]];
+    const F = [[{ v: SPENT_TAB, s: 3 }], [{ v: title, s: 2 }], [srcLine()], [{ v: fecWhen, s: 2 }]];
     const prof = `https://www.fec.gov/data/committee/${encodeURIComponent(fecIds[0])}/?cycle=${encodeURIComponent(fecMark.dataset.fecCycle)}`;
     F.push([{ v: "This committee on fec.gov", s: 9, link: prof }], [], [{ v: "What was spent", s: 4 }, { v: "Amount", s: 4 }]);
     const seen = new Set();
@@ -5918,7 +6028,7 @@ async function resultsXlsx() {
   // One sheet per table: its heading, then a header row frozen in place with filter buttons, and a total row
   for (const t of tables) {
     const ncol = Math.max(...t.rows.map(r => r.cells.length));
-    const R = [[{ v: t.heading, s: 3 }], [{ v: title, s: 2 }]];
+    const R = [[{ v: t.heading, s: 3 }], [{ v: title, s: 2 }], [srcLine()]];
     if (t.note) R.push([{ v: t.note, s: 2 }], t.noteLink ? [{ v: t.noteLink, s: 9, link: t.noteLink }] : []);
     const widths = Array(ncol).fill(8);
     let band = 0, headAt = -1;
@@ -5936,7 +6046,7 @@ async function resultsXlsx() {
       }
       r.cells.forEach((v, j) => { widths[j] = Math.max(widths[j], Math.min(isUrl(v) ? 30 : date(v) != null ? 14 : 45, String(v).length + 2)); });
     }
-    if (headAt < 0) headAt = 2;
+    if (headAt < 0) headAt = 3;
     const first = headAt + 2, last = R.length;
     // Total row: adds up every dollar column (SUBTOTAL, so it follows the filter buttons)
     const body = t.rows.filter(r => !r.head);
@@ -5947,6 +6057,23 @@ async function resultsXlsx() {
     }
     sheets.push({ name: t.sheet, headRow: headAt + 1, ...sheet(R, widths, { color: tabColor(t.sheet), freeze: headAt + 1, filter: t.rows[0]?.head ? `A${headAt + 1}:${col(ncol - 1)}${last}` : "", heights: { [headAt]: 30, 0: 22 },
       merges: ncol > 1 ? [...Array(headAt).keys()].map(i => `A${i + 1}:${col(ncol - 1)}${i + 1}`) : [] }) });
+  }
+  // Last tab: about the data
+  {
+    const headOf = t => t.rows[0]?.head ? t.rows[0].cells.filter(Boolean) : [];
+    const tabs = [{ name: "Summary", heading: "Summary", what: "The page's totals and a list of the tabs." },
+      ...(spent && typeof spent.disbursements === "number" ? [{ name: SPENT_TAB, heading: SPENT_TAB, what: "The committee's own totals, as it reported them to the FEC." }] : []),
+      ...tables.map(t => ({ name: t.sheet, heading: t.heading, cols: headOf(t), n: t.rows.filter(r => !r.head).length }))];
+    const A = [[{ v: ABOUT_TAB, s: 1 }, { v: "", s: 1 }], [{ v: "Where the Money Goes · vendorledger.org", s: 9, link: "https://vendorledger.org/" }]];
+    const hts = { 0: 34 }, perLine = 112;
+    for (const sec of aboutData(page, tabs)) {
+      A.push([], [{ v: sec.head, s: 3 }]); hts[A.length - 1] = 22;
+      for (const r of sec.rows) {
+        A.push([r.sheetLink ? { v: r.label, s: 24, sheetLink: r.sheetLink } : { v: r.label, s: 26 }, r.link ? { v: r.text, s: 9, link: r.link } : { v: r.text, s: 5 }]);
+        hts[A.length - 1] = Math.max(18, 15 * Math.max(Math.ceil(r.text.length / perLine), Math.ceil(r.label.length / 30)));
+      }
+    }
+    sheets.push({ name: ABOUT_TAB, ...sheet(A, [32, 110], { merges: ["A1:B1", "A2:B2"], heights: hts, color: "172E46" }) });
   }
   // Defined names: filter ranges, and the header row repeated at the top of every printed page
   const abs = ref => ref.replace(/([A-Z]+)(\d+)/g, "$$$1$$$2");
