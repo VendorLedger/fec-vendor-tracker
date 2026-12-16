@@ -4563,6 +4563,42 @@ document.addEventListener("change", e => {
   if (sel && ALL_STATE_NAME[sel.value]) { $("stPick").value = sel.value; showTop({ state: sel.value }); }
 });
 const STATE_KIND = { camp: "candidate campaign", party: "party committee", outside: "PAC or group" };
+// Some state files have names with broken accented letters. Two kinds: an accent read the wrong way ("CafÃ©", "Lidoâ€™s"),
+// which can be put back exactly, and a letter lost on the state's side ("Brice?o", "Garc�a"), put back for the words below
+// and for apostrophes ("Lowe?s", "O?Brien"). Names are only tidied for showing: vendor matching ignores these letters anyway.
+const CP1252 = { "€": 0x80, "‚": 0x82, "ƒ": 0x83, "„": 0x84, "…": 0x85, "†": 0x86, "‡": 0x87, "ˆ": 0x88, "‰": 0x89, "Š": 0x8A, "‹": 0x8B, "Œ": 0x8C, "Ž": 0x8E,
+  "‘": 0x91, "’": 0x92, "“": 0x93, "”": 0x94, "•": 0x95, "–": 0x96, "—": 0x97, "˜": 0x98, "™": 0x99, "š": 0x9A, "›": 0x9B, "œ": 0x9C, "ž": 0x9E, "Ÿ": 0x9F };
+const MOJI = /[\u00C2-\u00F4][\u0080-\u00BF€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]+/g;
+const utf8Strict = new TextDecoder("utf-8", { fatal: true });
+const unMoji = run => { try { return utf8Strict.decode(new Uint8Array([...run].map(ch => ch.codePointAt(0) < 256 ? ch.codePointAt(0) : CP1252[ch]))); } catch (e) { return run; } };
+const LOST_WORDS = ["briceño", "garcía", "sánchez", "galván", "belén", "membreño", "rodríguez", "acuña", "peña", "española", "señor", "conexión", "evolución",
+  "rincón", "taquería", "floristería", "méxico", "méxican", "café", "crêpes", "crème", "décor", "château", "hôtel", "pâtisserie", "méridien", "métier", "amélie",
+  "jalapeños", "viñedo", "puertorriqueño", "oaxaqueño", "borinqueña", "pequeña", "alteñas", "josé", "andrés", "álvarez", "ladurée", "renée", "olé", "gaëlle",
+  "lírica", "chucherías", "añejo", "açaí", "pêche", "saúde", "tacotlán", "chão", "limón", "revolución", "piñata"];
+const LOST_RX = LOST_WORDS.map(w => [new RegExp(`(?<![A-Za-z])${[...w].map(c => /[a-z]/.test(c) ? c : "[?\\ufffd]+").join("")}(?![A-Za-z])`, "gi"), w]);
+const sameCase = (from, w) => from === from.toUpperCase() ? w.toUpperCase() : /^[A-Z?\ufffd]/.test(from) ? w[0].toUpperCase() + w.slice(1) : w;
+const encFixed = new Map();
+function fixEnc(s) {
+  if (typeof s !== "string" || !/[?\ufffd\u00C0-\u00FF]/.test(s)) return s;
+  let t = encFixed.get(s);
+  if (t !== undefined) return t;
+  t = s;
+  for (let i = 0; i < 12; i++) { const u = t.replace(MOJI, unMoji); if (u === t) break; t = u; }
+  t = t.replace(/Â(?=[\s\u00A0])/g, "").replace(/\u00A0/g, " ");
+  if (/[?\ufffd]/.test(t)) {
+    for (const [rx, w] of LOST_RX) if (rx.test(t)) { rx.lastIndex = 0; t = t.replace(rx, m => sameCase(m, w)); }
+    t = t.replace(/(?<=[A-Za-z])(?:A\?\?|\?\?\?|\?|\ufffd)(s|S|t|T|ll|LL|re|RE|ve|VE|d|D)(?![A-Za-z])/g, "'$1")   // Lowe?s, CASEYA??S, IT?S
+      .replace(/(?<![A-Za-z])([OD])[?\ufffd](?=[A-Z])/g, "$1'")   // O?Brien, O?NEIL
+      .replace(/\ufffd([^\ufffd]{1,30})\ufffd/g, "\"$1\"")   // �Billy� (curly quotes lost)
+      .replace(/(^|\s)(?:I>\?|\?|\ufffd)+(?=[A-Za-z])/g, "$1")   // a stray mark before a word
+      .replace(/REALTORS[?\ufffd]+/g, "REALTORS®").replace(/ of\?REALTORS/g, " of REALTORS")
+      .replace(/(?<=[a-z])\ufffd(?=[A-Z])/g, " ")   // Robin�Kelly: a lost space or dash
+      .replace(/\ufffd+(?=\s|$)/g, "");   // First Bank�: a lost mark at the end of a word
+  }
+  if (t !== s) t = t.replace(/ {2,}/g, " ").trim();
+  encFixed.set(s, t);
+  return t;
+}
 const stateCache = {};
 // getStates(cycle) loads all 26 state files (about 45 MB a cycle); getStates(cycle, ["TX"]) loads only the states named.
 // Once everything is loaded, that's used for any states asked for.
@@ -4576,15 +4612,16 @@ function getStates(cycle, sts = STATES) {
         if (!d) return;
         about.push({ st: sts[i], asOf: d.as_of, built: d.built_from });
         // Race pages: gifts between committees and independent expenditures for or against a candidate
+        for (const o of Object.values(d.orgs || {})) if (o && o[0]) o[0] = fixEnc(o[0]);
         orgs[sts[i]] = d.orgs;
         copies[sts[i]] = d.fec_copies || {};   // {committee: [payments, amount, FEC committee ID, its name]}: left out as copies of FEC payments
         if (d.gifts) raceStates.add(sts[i]);
         if (d.no_ies) noIes.add(sts[i]);   // files with no outside spending about candidates (CO, IN, NV, AK, NJ, NY)
         for (const [from, to, amt] of d.gifts || []) gifts.push({ st: sts[i], from, to, amt });
-        for (const [from, to, so, amt, date, vendor, purpose] of d.ies || []) ies.push({ st: sts[i], from, to, so, amt, date, vendor, purpose });
+        for (const [from, to, so, amt, date, vendor, purpose] of d.ies || []) ies.push({ st: sts[i], from, to, so, amt, date, vendor: fixEnc(vendor), purpose });
         for (const [id, name, city, pst, amt, date, purpose] of d.rows) {
           const o = d.orgs[id] || [];
-          rows.push({ st: sts[i], id, org: o[0] || id, kind: o[1] || "outside", side: o[2] || null, name, city, pst, amt, date, purpose });
+          rows.push({ st: sts[i], id, org: o[0] || id, kind: o[1] || "outside", side: o[2] || null, name: fixEnc(name), city, pst, amt, date, purpose });
         }
       });
       for (const r of rows) mk(r.name);   // work out each vendor name's match key now, while loading, so searches are quick
@@ -4598,7 +4635,7 @@ function getStates(cycle, sts = STATES) {
 const cmteCache = {};
 function getStateCmtes(cycle) {
   return cmteCache[cycle] ||= loadGz(`irs-data/state_cmtes_${cycle}.json.gz`).catch(() => null)
-    .then(d => d && d.c.map(([st, id, o, total, count]) => ({ st, id, org: (o || [])[0] || id, kind: (o || [])[1] || "outside", side: (o || [])[2] || null, total, count })));
+    .then(d => d && d.c.map(([st, id, o, total, count]) => ({ st, id, org: fixEnc((o || [])[0]) || id, kind: (o || [])[1] || "outside", side: (o || [])[2] || null, total, count })));
 }
 // The state data for just the states that have a committee passing test(); everything if the list isn't there.
 async function statesFor(cycle, test) {
@@ -4652,7 +4689,7 @@ async function getStateVendors(cycle, keys, match = n => keys.some(k => mk(n).in
         vblockCache[cycle + "_" + i] = JSON.parse(await unpack(bytes.subarray(s - run.start, s - run.start + n)))
           .map(([st, id, name, city, pst, amt, date, purpose]) => {
             const o = orgOf.get(st + "|" + id) || {};
-            return { st, id, org: o.org || id, kind: o.kind || "outside", side: o.side || null, name, city, pst, amt, date, purpose };
+            return { st, id, org: o.org || id, kind: o.kind || "outside", side: o.side || null, name: fixEnc(name), city, pst, amt, date, purpose };
           });
       }
     }));
@@ -5913,7 +5950,9 @@ function resultsTables() {
       rows.push({ head: tr.cells.length > 0 && [...tr.cells].every(c => c.tagName === "TH"), cells: [...tr.cells].map(td => text(td) || text(td, true)), split: [...tr.cells].map(td => td.dataset.split || "") });
     }
     const box = el.closest("[data-sample]"), noted = el.closest("[data-note]");
-    if (rows.length) page.tables.push({ heading: name || "Table", rows, sample: !!box, note: noted?.dataset.note || "", noteLink: noted?.dataset.noteLink || "" });
+    // A list the page shows only part of (the top 100) carries its full total and count, so its tab can add a row for the rest
+    const full = el.dataset.sum ? { grand: +el.dataset.sum, count: +el.dataset.total || 0, noun: el.dataset.noun || "" } : {};
+    if (rows.length) page.tables.push({ heading: name || "Table", rows, sample: !!box, note: noted?.dataset.note || "", noteLink: noted?.dataset.noteLink || "", ...full });
   }
   const pairs = pairsTable();
   if (pairs) {   // right after the full vendor list, when there is one
@@ -6318,13 +6357,35 @@ async function resultsXlsx() {
       r.cells.forEach((v, j) => { widths[j] = Math.max(widths[j], Math.min(isUrl(v) ? 30 : date(v) != null ? 14 : 45, String(v).length + 2)); });
     }
     if (headAt < 0) headAt = 3;
-    const first = headAt + 2, last = R.length;
-    // Total row: adds up every dollar column (SUBTOTAL, so it follows the filter buttons)
     const body = t.rows.filter(r => !r.head);
     const moneyCols = [...Array(ncol).keys()].filter(j => j > 0 && body.some(r => money(r.cells[j]) != null) && body.every(r => !r.cells[j] || r.cells[j] === "–" || money(r.cells[j]) != null));
+    // A list the page shows only part of (such as the top 100 vendors) gets one more row for everything not listed by name,
+    // so the tab adds up to the same total as the Summary. Columns named like a Summary tile ("From campaigns") get their share too.
+    const colSum = j => body.reduce((a, r) => a + (money(r.cells[j]) || 0), 0);
+    const rest = new Map();
+    if (simple && moneyCols.length && t.grand != null && !body.some(r => /not listed/i.test(r.cells.join(" ")))) {
+      const main = moneyCols.reduce((b, j) => colSum(j) > colSum(b) ? j : b, moneyCols[0]);
+      if (Math.round(t.grand - colSum(main)) >= 1) {
+        rest.set(main, Math.round(t.grand - colSum(main)));
+        const plain = v => String(v || "").split(" · ")[0].trim();
+        const whole = page.tiles.some(x => money(x.value) != null && Math.abs(money(x.value) - t.grand) < 1);
+        if (whole) for (const j of moneyCols) {
+          const tile = page.tiles.find(x => x.label && plain(x.label) === plain(t.rows[0].cells[j]) && money(x.value) != null);
+          if (j !== main && tile && Math.round(money(tile.value) - colSum(j)) >= 1) rest.set(j, Math.round(money(tile.value) - colSum(j)));
+        }
+      }
+    }
+    if (rest.size) {
+      const n = t.count - body.length, noun = t.noun || "rows";
+      const at = [...Array(ncol).keys()].find(j => !moneyCols.includes(j) && String(t.rows[0].cells[j] || "").trim()) ?? 0;
+      R.push([...Array(ncol).keys()].map(j => j === at ? { v: n > 0 ? `${n.toLocaleString()} more ${noun} (not listed by name)` : `All other ${noun} (not listed by name)`, s: 5 }
+        : rest.has(j) ? { v: rest.get(j), s: 7 } : { v: "", s: 5 }));
+    }
+    const first = headAt + 2, last = R.length;
+    // Total row: adds up every dollar column (SUBTOTAL, so it follows the filter buttons)
     if (simple && moneyCols.length && body.length > 1) {
-      R.push([...Array(ncol).keys()].map(j => j === 0 ? { v: t.sample ? `Total of these ${body.length.toLocaleString()}` : "Total", s: 18 }
-        : moneyCols.includes(j) ? { v: body.reduce((a, r) => a + (money(r.cells[j]) || 0), 0), f: `SUBTOTAL(109,${col(j)}${first}:${col(j)}${last})`, s: 19 } : { v: "", s: 23 }));
+      R.push([...Array(ncol).keys()].map(j => j === 0 ? { v: t.sample && !rest.size ? `Total of these ${body.length.toLocaleString()}` : "Total", s: 18 }
+        : moneyCols.includes(j) ? { v: colSum(j) + (rest.get(j) || 0), f: `SUBTOTAL(109,${col(j)}${first}:${col(j)}${last})`, s: 19 } : { v: "", s: 23 }));
     }
     sheets.push({ name: t.sheet, headRow: headAt + 1, ...sheet(R, widths, { color: tabColor(t.sheet), freeze: headAt + 1, filter: t.rows[0]?.head ? `A${headAt + 1}:${col(ncol - 1)}${last}` : "", heights: { [headAt]: 30, 0: 22 },
       merges: ncol > 1 ? [...Array(headAt).keys()].map(i => `A${i + 1}:${col(ncol - 1)}${i + 1}`) : [] }) });
