@@ -172,7 +172,7 @@ if (SIGN_IN) {
   .racebar .k-camp, .sw.k-camp { background: var(--accent); } .racebar .k-outside, .sw.k-outside { background: #5b7bb0; } .racebar .k-party, .sw.k-party { background: #8aa1c4; }
   .racebar .k-irs, .sw.k-irs { background: #c98a1e; } .racebar .k-npo, .sw.k-npo { background: #7b4cc0; } .racebar .k-state, .sw.k-state { background: #2f8a5e; }
   .racebar .g-ads, .sw.g-ads { background: #5b7bb0; } .racebar .g-pay, .sw.g-pay { background: var(--accent); }
-  .racebar .g-gift, .sw.g-gift { background: #2f8a5e; } .racebar .g-rest, .sw.g-rest { background: #a7b0bd; }
+  .racebar .g-gift, .sw.g-gift { background: #2f8a5e; } .racebar .g-pass, .sw.g-pass { background: #8fcbb0; } .racebar .g-rest, .sw.g-rest { background: #a7b0bd; }
   .racebar .g-coord, .sw.g-coord { background: #8a6fb0; }
   .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: 1px; }
   @media print { .sw { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
@@ -627,6 +627,7 @@ if (SIGN_IN) {
       <li><b>Ads and outreach about candidates:</b> independent expenditures for or against a candidate, including the 24- and 48-hour reports filed just before elections.</li>
       <li><b>Paid to vendors and people:</b> staff, consultants, ad firms, lawyers, rent, fees and so on.</li>
       <li><b>Sent to other groups:</b> gifts and transfers to PACs, parties and campaigns. The spreadsheet lists every one, with a link to the FEC report.</li>
+      <li><b>Passed along from donors:</b> gifts that donors made through the group and earmarked for a candidate or committee. The group only forwards the money, so it's kept apart from the group's own giving. Found by the words "earmarked" or "conduit" on its reports.</li>
       <li><b>Loan repayments, refunds and other:</b> paying back loans, refunding donors and moving money between its own accounts.</li>
       <li><b>Coordinated with candidates' campaigns</b> (parties only): spending a party does in agreement with its candidates.</li>
     </ul>
@@ -857,11 +858,73 @@ const allGiftsCsv = (list, rest = 0, ids = [], cycle = 0) => `<h3 class="csv-onl
   <table class="csv-only" data-gifts${rest > 0 ? ` data-note="The biggest recipients by name. Smaller gifts and transfers are added up in the last row."` : ""}><tr><th>Rank</th><th>Sent to</th><th>FEC ID</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th><th>FEC report</th></tr>
   ${list.slice(0, CSV_MAX).map((g, i) => `<tr><td>${i + 1}</td><td>${esc(g.sample.recipient_name || g.key || "")}</td><td>${esc(g.sample.recipient_committee_id || "")}</td><td>${esc(g.sample.disbursement_description || "")}</td><td>${g.count}</td><td>${money(g.total)}</td><td>${esc(giftFecLink(g, ids, cycle))}</td></tr>`).join("")}
   ${rest > 0 ? `<tr><td></td><td>Others, sent smaller amounts (not listed by name)</td><td></td><td></td><td></td><td>${money(rest)}</td><td></td></tr>` : ""}</table>`;
+// ---------- Money passed along from donors (conduits) ----------
+// Some groups collect gifts that donors have earmarked for a candidate or committee and forward them (Swing Left, JStreetPAC,
+// Club for Growth PAC). That money was never the group's to give, so it gets its own tile and list, apart from "Sent to
+// other groups". A forwarded gift says EARMARKED or CONDUIT in its purpose or memo text. (ActBlue and WinRed, which do
+// nothing else, are handled separately: see CONDUITS.)
+const PASS_LABEL = "Passed along from donors", PASS_PAGES = 8;
+const isPassRow = r => /EARMARK|CONDUIT/i.test(`${r.disbursement_description || ""} ${r.memo_text || ""}`);
+// The group's gift lines (report line 23), largest first, up to 800: only asked for when the group is known to forward gifts
+async function passLoad(id, cycle) {
+  let rows = [], after = {}, more = true, total = 0;
+  try {
+    for (let i = 0; i < PASS_PAGES && more; i++) {
+      const d = await fec("/schedules/schedule_b/", { committee_id: id, two_year_transaction_period: cycle, line_number: "F3X-23", sort: "-disbursement_amount", ...after, per_page: 100 });
+      rows = rows.concat(d.results || []); total = d.pagination?.count || rows.length;
+      const li = d.pagination?.last_indexes;
+      more = !!li && (d.results || []).length === 100; after = li || {};
+    }
+  } catch { return rows.length ? { rows, partial: true } : null; }
+  return { rows, partial: more && rows.length < total };
+}
+// Forwarded gifts added up by who got them: [{ id, name, total, count, sample }]
+const passGroup = (rows, into = new Map()) => {
+  for (const r of rows) {
+    const k = r.recipient_committee_id || vendorKey(r.recipient_name || "");
+    if (!k) continue;
+    const e = into.get(k) || { id: r.recipient_committee_id || "", name: r.recipient_name || "", total: 0, count: 0, sample: r };
+    e.total += r.disbursement_amount || 0; e.count++; into.set(k, e);
+  }
+  return into;
+};
+// Splits a list of gifts ({ key, total, count, sample }) into the group's own gifts and the money it only passed along.
+// rest: gifts too small to be listed by name; forwarded gifts not found in the list are taken out of that, by name, and then
+// out of vendorRest (the unnamed remainder the page otherwise counts as small vendor payments: the FEC files a forwarded gift under "other").
+function splitPassed(gifts, rest, passed, vendorRest = 0) {
+  const left = passed.map(p => ({ ...p })).filter(p => p.total >= 0.5);
+  const byId = new Map(left.filter(p => p.id).map(p => [p.id, p])), byName = new Map(left.filter(p => p.name).map(p => [vendorKey(p.name), p]));
+  const own = [], pass = [];
+  for (const g of gifts) {
+    const sm = g.sample || {}, p = (sm.recipient_committee_id && byId.get(sm.recipient_committee_id)) || byName.get(vendorKey(sm.recipient_name || g.key || ""));
+    const amt = p ? Math.min(g.total, p.total) : 0;
+    if (amt < 0.5) { own.push(g); continue; }
+    const n = Math.max(1, Math.min(g.count || 1, p.count || 1));
+    p.total -= amt; p.count -= n;
+    pass.push({ ...g, total: amt, count: n });
+    if (g.total - amt >= 0.5) own.push({ ...g, total: g.total - amt, count: Math.max(1, (g.count || 1) - n) });
+  }
+  let restLeft = rest, vendorLeft = vendorRest, nFromVendor = 0;
+  for (const p of left) {
+    if (p.total < 0.5) continue;
+    const fromGift = Math.min(p.total, Math.max(0, restLeft)), fromVendor = Math.min(p.total - fromGift, Math.max(0, vendorLeft));
+    if (fromGift + fromVendor < 0.5) continue;
+    restLeft -= fromGift; vendorLeft -= fromVendor;
+    if (fromVendor >= 0.5) nFromVendor++;
+    pass.push({ key: p.name || p.id, total: fromGift + fromVendor, count: Math.max(1, p.count), sample: { recipient_name: p.name || p.id, recipient_committee_id: p.id || undefined } });
+  }
+  pass.sort((a, b) => b.total - a.total); own.sort((a, b) => b.total - a.total);
+  return { own, pass, rest: restLeft < 1 ? 0 : restLeft, fromVendor: vendorRest - vendorLeft, nFromVendor, passTotal: pass.reduce((a, e) => a + e.total, 0) };
+}
+// Every committee the forwarded money went to, for the download (the page shows the top 50)
+const allPassedCsv = (list, ids = [], cycle = 0) => `<h3 class="csv-only">${PASS_LABEL}</h3>
+  <table class="csv-only" data-passed data-note="Gifts that donors made through this group and earmarked for a candidate or committee. The group forwarded the money, so it is not counted as the group's own giving."><tr><th>Rank</th><th>Passed along to</th><th>FEC ID</th><th class="amt">Payments</th><th class="amt">Total</th><th>FEC report</th></tr>
+  ${list.slice(0, CSV_MAX).map((g, i) => `<tr><td>${i + 1}</td><td>${esc(g.sample?.recipient_name || g.key || "")}</td><td>${esc(g.sample?.recipient_committee_id || "")}</td><td>${g.count}</td><td>${money(g.total)}</td><td>${esc(giftFecLink(g, ids, cycle))}</td></tr>`).join("")}</table>`;
 // The 500 largest payments the page loaded, of every kind (vendors, gifts to other groups, refunds, loans, transfers),
 // with a column saying which kind, for the download only; the page shows the top 50 vendor payments
 const byAmount = rows => [...rows].sort((a, b) => (b.disbursement_amount || 0) - (a.disbursement_amount || 0));
 const PAYS_MAX = 500;
-const KIND_WORD = { vendor: "Vendor or person", gift: "Sent to another group", other: "Other (transfer, refund or loan)" };
+const KIND_WORD = { vendor: "Vendor or person", gift: "Sent to another group", pass: "Passed along from a donor", other: "Other (transfer, refund or loan)" };
 // more: where each committee's next page of payments starts; raw: the payment lines as loaded, before breakdown lines
 // are folded in (see applyMemos). When the spreadsheet or CSV is downloaded, more pages are loaded (topUpPays): enough to
 // fill the 500 largest list, or, for a committee missing from the ready-made card files below, every payment up to 2,500
@@ -2568,10 +2631,42 @@ async function showGroup(id, name) {
     const rawOf = k => countedItems.filter(r => r.raw && kindOf(r) === k);
     const byName = rows => sumBy(rows, r => r.recipient_name, r => r.disbursement_amount);
     const vendorRows = full ? mergeNamed(full.vendor, byName(rawOf("vendor"))) : byName(vendorItems);
-    const giftRows = full ? mergeNamed(full.gift, byName(rawOf("gift"))) : sumBy(giftItems, r => r.recipient_committee_id || r.recipient_name, r => r.disbursement_amount);
+    const allGiftRows = full ? mergeNamed(full.gift, byName(rawOf("gift"))) : sumBy(giftItems, r => r.recipient_committee_id || r.recipient_name, r => r.disbursement_amount);
     const restRows = full ? mergeNamed(full.other, byName(rawOf("other"))) : byName(restItems);
-    const vendorTotal = full ? full.vendorTotal + sum(rawOf("vendor")) : sum(vendorItems);
-    const giftTotal = full ? full.giftTotal + sum(rawOf("gift")) : sum(giftItems);
+    const allVendorTotal = full ? full.vendorTotal + sum(rawOf("vendor")) : sum(vendorItems);
+    const allGiftTotal = full ? full.giftTotal + sum(rawOf("gift")) : sum(giftItems);
+    // Gifts the group only forwarded for donors (see passLoad). With the FEC's complete totals, the processed ones are found by
+    // reading the group's gift lines, asked for only when the bulk files or the loaded payments show it forwards gifts; if there are
+    // too many lines to read, the bulk files' totals fill in. Forwarded gifts in unprocessed reports come from the loaded lines.
+    const bulkPass = byCand?.e?.[id] || null, loadedPass = giftItems.filter(isPassRow);
+    let passed = [], passPartial = false;
+    const passByCand = new Map();   // candidate ID -> forwarded to that candidate's campaign, for "Candidates supported or opposed"
+    if (full && (bulkPass || loadedPass.length)) {
+      const look = await passLoad(id, cycle);
+      const lines = (look?.rows || []).filter(r => r.memo_code !== "X" && isPassRow(r));
+      const m = passGroup(lines);
+      for (const r of lines) {
+        const ids = r.recipient_committee?.candidate_ids || [], cid = r.candidate_id || (ids.length === 1 ? ids[0] : "");
+        if (!cid) continue;
+        const e = passByCand.get(cid) || { total: 0, name: r.recipient_name || "" };
+        e.total += r.disbursement_amount || 0; passByCand.set(cid, e);
+      }
+      if (!look || look.partial) {
+        passPartial = true;
+        for (const [rid, amt, n] of bulkPass || []) {
+          const isId = /^C\d{8}$/.test(rid), k = isId ? rid : vendorKey(rid), e = m.get(k);
+          if (!e) m.set(k, { id: isId ? rid : "", name: isId ? "" : rid, total: amt, count: n, sample: { recipient_committee_id: isId ? rid : undefined, recipient_name: isId ? "" : rid } });
+          else if (amt > e.total) { e.total = amt; e.count = Math.max(e.count, n); }
+        }
+      }
+      passed = [...passGroup(rawOf("gift").filter(isPassRow), m).values()];
+    } else if (!full && !CONDUITS[id]) passed = [...passGroup(loadedPass).values()];
+    const split = passed.length ? splitPassed(allGiftRows, full ? full.restGift : 0, passed, full ? full.restVendor : 0) : null;
+    const giftRows = split ? split.own : allGiftRows, passRows = split ? split.pass : [], passTotal = split ? split.passTotal : 0;
+    const vendorTotal = allVendorTotal - (split?.fromVendor || 0), giftTotal = Math.max(0, allGiftTotal + (split?.fromVendor || 0) - passTotal);
+    const restGift = split ? split.rest : full ? full.restGift : 0;
+    const restVendor = full ? full.restVendor - (split?.fromVendor || 0) : 0, restCount = full ? Math.max(0, full.restCount - (split?.nFromVendor || 0)) : 0;
+    const kindLabel = r => kindOf(r) === "gift" && isPassRow(r) ? "pass" : kindOf(r);
     const otherTotal = full ? full.otherTotal + sum(rawOf("other")) : sum(restItems);
     const partialOther = full ? extra.partial : other.rows.length < other.total || extra.partial;
     const rawMsg = rawSummary(countedItems.filter(r => r.raw), extra.reports, raw?.failed);
@@ -2579,8 +2674,9 @@ async function showGroup(id, name) {
     const summary = lede([
       `In ${cyc(cycle)}, ${esc(name)}`,
       vendorRows.length ? `paid ${money(vendorTotal)} to ${full ? "vendors and people" : plural(vendorRows.length, "vendor or person", "vendors and people")}, the most to ${esc(topV.key)} (${money(topV.total)}${purposeOf(topV.sample.disbursement_description)}).` : "reported no payments to vendors.",
-      ieSum ? `It spent ${money(ieSum)} on ads and outreach about candidates${topIe ? `, mostly through ${esc(topIe.key)}` : ""}.` : giftRows.length ? "It reported no ads of its own about candidates." : "",
+      ieSum ? `It spent ${money(ieSum)} on ads and outreach about candidates${topIe ? `, mostly through ${esc(topIe.key)}` : ""}.` : giftRows.length || passRows.length ? "It reported no ads of its own about candidates." : "",
       giftRows.length ? `It sent ${money(giftTotal)} to other groups, the most to ${esc(topG.sample.recipient_name || topG.key)} (${money(topG.total)}).` : "",
+      passRows.length ? `It passed along ${money(passTotal)} that donors earmarked for candidates and other groups.` : "",
       partialOther ? "These figures count only the largest payments, so the real totals are higher." : "",
     ]);
     let html = `<div class="card">${printBar()}<h2>${esc(name)}</h2>${printStamp()}<p class="msg" style="margin:0">${cycleLabel(cycle)} · FEC ID ${esc(id)}</p>
@@ -2589,6 +2685,7 @@ async function showGroup(id, name) {
         ...(coordSum > 0 ? [["coord", "Coordinated with candidates' campaigns", coordSum, "Ads and other costs a party paid for together with a candidate's campaign (party coordinated spending)."]] : []),
         ["pay", "Paid to vendors and people", vendorTotal, "Staff, consultants, ad firms, lawyers, rent and fees."],
         ["gift", "Sent to other groups", giftTotal, "Gifts and transfers to PACs, parties and campaigns."],
+        ...(passTotal > 0 ? [["pass", PASS_LABEL, passTotal, "Gifts donors earmarked for a candidate or committee, which the group forwarded. Not its own money."]] : []),
         ...(restRows.length || otherTotal ? [["rest", "Loan repayments, refunds and other", otherTotal, "Paying back loans, refunding donors, moving money between its own accounts."]] : []),
       ], partialOther)}
       ${partialOther ? full ? `<p class="note">Some payments in reports the FEC hasn't finished processing may be missing, so the real totals may be higher.</p>`
@@ -2596,9 +2693,9 @@ async function showGroup(id, name) {
       ${rawMsg}
       ${!ieSum && giftRows.length ? `<p class="note">This group reported no ads of its own this cycle. Groups like this often pay for ads through other committees they fund: see <b>Money sent to other groups</b> below, and click a name to see what that group spent.</p>` : ""}`;
     html += full
-      ? topFive(ie.rows, vendorRows.map(v => ({ recipient_name: v.key, disbursement_amount: v.total, _n: v.count })), ie.rows.length < ie.total || partialOther, full.restVendor, full.restCount)
+      ? topFive(ie.rows, vendorRows.map(v => ({ recipient_name: v.key, disbursement_amount: v.total, _n: v.count })), ie.rows.length < ie.total || partialOther, restVendor, restCount)
       : topFive(ie.rows, otherItems, ie.rows.length < ie.total || partialOther);
-    html += candidatesSection(byCand, id, cycle);
+    html += candidatesSection(byCand, id, cycle, passByCand);
     html += `<h3>Paid for ads & outreach about candidates</h3>`;
     html += ie.rows.length
       ? (useBulkIe ? `<p class="note">The total above, ${money(ieSum)}, counts every ad and outreach expense in the FEC's bulk files. The list below shows the ${ieRaw.toLocaleString()} largest of ${ie.total.toLocaleString()} expense records.</p>` : loadedNote(ieRaw, ie.total)) + vendorSummary(ieVendors, r => r.candidate_name ? `${r.support_oppose_indicator === "O" ? "Against" : "For"} ${r.candidate_name}` : "", "Example candidate")
@@ -2615,18 +2712,22 @@ async function showGroup(id, name) {
     }
     html += `<h3>Vendors and people paid</h3><p class="note">Staff, consultants, ad firms, lawyers, rent and fees.</p>`;
     html += vendorRows.length
-      ? (full ? (full.restVendor > 0 ? `<p class="note">The biggest are listed. Another <b>${money(full.restVendor)}</b> went in smaller amounts to ${full.restCount.toLocaleString()} more recipients.</p>` : "")
+      ? (full ? (restVendor >= 1 ? `<p class="note">The biggest are listed. Another <b>${money(restVendor)}</b> went in smaller amounts to ${restCount.toLocaleString()} more recipients.</p>` : "")
           + `<p class="note">Payroll companies and credit cards (such as Rippling or American Express) include pay passed on to staff and others. To look up one person, use the box below.</p>`
         : loadedNote(other.rows.length, other.total)) + findPaidBox(id, cycle) + `<div class="scroll"><table data-nocsv><tr><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
          ${vendorRows.slice(0, 50).map(v => `<tr><td>${vendorLink(v.key)}${memoNote(v.sample)}${eachPayBtn(id, cycle, v)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
          </table></div>
-         ${allVendorsCsv(vendorRows, v => v.key, full ? full.restVendor : 0, full ? full.restCount : 0, full ? full.restVendor <= 0 : !partialOther)}${paysCsv(otherItems, [id], cycle, kindOf, [other.next], [...other.rows, ...extra.rows])}${paysDetails(byAmount(vendorItems))}`
+         ${allVendorsCsv(vendorRows, v => v.key, restVendor >= 1 ? restVendor : 0, restCount, full ? restVendor < 1 : !partialOther)}${paysCsv(otherItems, [id], cycle, kindLabel, [other.next], [...other.rows, ...extra.rows])}${paysDetails(byAmount(vendorItems))}`
       : `<p class="msg">None reported this cycle.</p>`;
     html += `<div id="gstaff"></div>`;
     if (giftRows.length) html += `<h3>Money sent to other groups</h3><p class="note">Gifts and transfers to other PACs, super PACs, parties and campaigns. "Affiliated" groups are part of the same organization. Click a name to see what that group spent.</p>
       <div class="scroll"><table data-nocsv><tr><th>Sent to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${giftRows.slice(0, 50).map(g => `<tr><td>${g.sample.recipient_committee_id ? groupLink(g.sample.recipient_committee_id, g.sample.recipient_name || g.sample.recipient_committee_id) : esc(g.sample.recipient_name || "")}</td><td><small class="msg">${esc(g.sample.disbursement_description || "")}</small></td><td class="amt">${g.count.toLocaleString()}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
-      </table></div>${allGiftsCsv(giftRows, full ? full.restGift : 0, [id], cycle)}`;
+      </table></div>${allGiftsCsv(giftRows, restGift, [id], cycle)}`;
+    if (passRows.length) html += `<h3>${PASS_LABEL}</h3><p class="note">Donors gave this money through the group and chose the candidate or committee it was for (earmarked gifts). The group forwarded it, so it isn't counted as the group's own giving. Found by the words "earmarked" or "conduit" on its FEC reports.${passPartial ? " This group has too many gift lines to read in full, so the amounts for smaller gifts come from the FEC's bulk files and may run low." : ""}</p>
+      <div class="scroll"><table data-nocsv><tr><th>Passed along to</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
+      ${passRows.slice(0, 50).map(g => `<tr><td>${g.sample?.recipient_committee_id ? groupLink(g.sample.recipient_committee_id, g.sample.recipient_name || g.sample.recipient_committee_id) : esc(g.sample?.recipient_name || g.key || "")}</td><td class="amt">${g.count.toLocaleString()}</td><td class="amt">${money(g.total)}</td></tr>`).join("")}
+      </table></div>${passRows.length > 50 ? `<p class="msg no-print" style="margin-top:4px">The 50 biggest of ${passRows.length.toLocaleString()}. The spreadsheet lists every one.</p>` : ""}${allPassedCsv(passRows, [id], cycle)}`;
     if (restRows.length) html += `<h3>Loan repayments, refunds and other</h3><p class="note">Not spending on vendors or other groups: paying back loans, refunding donors and moving money between the group's own accounts.</p>
       <div class="scroll"><table><tr><th>Paid to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${restRows.slice(0, 25).map(v => `<tr><td>${esc(v.key)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
@@ -2634,7 +2735,7 @@ async function showGroup(id, name) {
     $("results").innerHTML = html + `<span hidden data-fec-ids="${esc(id)}" data-fec-cycle="${cycle}"></span></div>`;
     // The FEC's totals name only the 100 biggest recipients; the spreadsheet asks for the rest when it's made (see fullRecipients)
     fullExport = full && full.restCount > 0 ? { ids: [id], cycle, aggs: [agg], loaded: [other.rows], kindOf, payers: [cmteInfo?.name || name],
-      rawVendor: byName(rawOf("vendor")), rawGift: byName(rawOf("gift")), done: false } : null;
+      rawVendor: byName(rawOf("vendor")), rawGift: byName(rawOf("gift")), passed, done: false } : null;
     staffFill($("gstaff"), [id], cycle);
     appendOrgReports(cycle, r => r.committee_id === id, r => r.committee_id === id);
   } catch (err) { showError($("results"), err); }
@@ -2653,34 +2754,40 @@ function candName(n) {   // "BROWN, SHERROD" -> "Sherrod Brown"
   const nice = x => (x || "").toLowerCase().replace(/(^|[\s\-'.])([a-z])/g, (m, a, b) => a + b.toUpperCase());
   return first ? `${nice(first.replace(/\b(MR|MRS|MS|DR|HON|THE HON|SEN|REP|JR|SR|III|II)\.?$/gi, ""))} ${nice(last)}`.trim() : nice(n);
 }
-function candidatesSection(d, id, cycle) {
+function candidatesSection(d, id, cycle, passByCand = new Map()) {
   if (!d) return "";
   const notice = useNotices(cycle);
-  const rows = (d.g[id] || []).map(r => {
-    const c = d.cn[r[0]] || [];
-    const gifts = r[1], forAds = notice ? r[4] : r[2], against = notice ? r[5] : r[3], coord = r[6];
-    return { cid: r[0], name: c[0] ? candName(c[0]) : `Candidate ${r[0]}`, raw: c[0] || r[0], party: c[1] || "", office: c[2] || r[0][0],
-             st: c[3] || "", dist: c[4] || "", gifts, forAds, against, coord, help: gifts + forAds + coord };
-  }).filter(r => r.help || r.against).sort((a, b) => (b.help + b.against) - (a.help + a.against));
+  // Candidates the group only forwarded donors' gifts to, on report lines the FEC's bulk files leave out: added with nothing else
+  const listed = new Set((d.g[id] || []).map(r => r[0]));
+  const extra = [...passByCand].filter(([cid, e]) => !listed.has(cid) && e.total >= 1).map(([cid]) => [cid, 0, 0, 0, 0, 0, 0, 0]);
+  const rows = [...(d.g[id] || []), ...extra].map(r => {
+    const c = d.cn[r[0]] || [], seen = passByCand.get(r[0]);
+    // r[7]: the part of the gifts that donors earmarked and the group only forwarded (see "Passed along from donors").
+    // The group's own gift lines, when they were read, can show more than the bulk files do.
+    const inBulk = Math.max(0, Math.min(r[7] || 0, r[1])), pass = Math.max(inBulk, seen ? Math.round(seen.total) : 0), gifts = r[1] - inBulk, forAds = notice ? r[4] : r[2], against = notice ? r[5] : r[3], coord = r[6];
+    return { cid: r[0], name: c[0] ? candName(c[0]) : seen?.name || `Candidate ${r[0]}`, raw: c[0] || r[0], party: c[1] || "", office: c[2] || r[0][0],
+             st: c[3] || "", dist: c[4] || "", gifts, pass, forAds, against, coord, help: gifts + forAds + coord };
+  }).filter(r => r.help || r.against || r.pass).sort((a, b) => (b.help + b.against + b.pass) - (a.help + a.against + a.pass));
   if (!rows.length) return `<h3>Candidates supported or opposed</h3><p class="msg">No gifts to candidates or ads about candidates reported this cycle.</p>`;
   const sum = (f, p) => rows.filter(r => !p || PARTY_SHORT[r.party] === p).reduce((a, r) => a + f(r), 0);
   const line = [["For Democrats", sum(r => r.help, "D")], ["Against Democrats", sum(r => r.against, "D")],
                 ["For Republicans", sum(r => r.help, "R")], ["Against Republicans", sum(r => r.against, "R")]].filter(x => x[1]);
   const other = sum(r => r.help + r.against) - line.reduce((a, x) => a + x[1], 0);
-  const hasCoord = rows.some(r => r.coord), hasGifts = rows.some(r => r.gifts);
+  const hasCoord = rows.some(r => r.coord), hasGifts = rows.some(r => r.gifts), hasPass = rows.some(r => r.pass);
+  const passSum = rows.reduce((a, r) => a + r.pass, 0), passN = rows.filter(r => r.pass).length;
   const where = r => [officeName[r.office] || r.office, r.office === "H" && r.st ? `${r.st}-${String(Number(r.dist) || "AL")}` : r.st].filter(Boolean).join(" · ");
   const pBadge = r => PARTY_SHORT[r.party] ? `<b title="${esc(partyWord(r.party) || r.party)}">${PARTY_SHORT[r.party]}</b> · ` : r.party ? `${esc(r.party)} · ` : "";
   const amt = n => n ? money(n) : `<span class="msg">–</span>`;
   const tr = r => `<tr><td><button class="link" data-cand="${esc(r.cid)}" data-name="${esc(r.raw)}">${esc(r.name)}</button><br><small class="msg">${pBadge(r)}${esc(where(r))}</small></td>
-    ${hasGifts ? `<td class="amt">${amt(r.gifts)}</td>` : ""}<td class="amt">${amt(r.forAds)}</td><td class="amt">${amt(r.against)}</td>${hasCoord ? `<td class="amt">${amt(r.coord)}</td>` : ""}</tr>`;
-  const head = `<tr><th>Candidate</th>${hasGifts ? `<th class="amt">Gave to campaign</th>` : ""}<th class="amt">${tag("S")}<br>Ads for</th><th class="amt">${tag("O")}<br>Ads against</th>${hasCoord ? `<th class="amt">Coordinated with campaign</th>` : ""}</tr>`;
+    ${hasGifts ? `<td class="amt">${amt(r.gifts)}</td>` : ""}${hasPass ? `<td class="amt">${amt(r.pass)}</td>` : ""}<td class="amt">${amt(r.forAds)}</td><td class="amt">${amt(r.against)}</td>${hasCoord ? `<td class="amt">${amt(r.coord)}</td>` : ""}</tr>`;
+  const head = `<tr><th>Candidate</th>${hasGifts ? `<th class="amt">Gave to campaign</th>` : ""}${hasPass ? `<th class="amt">${PASS_LABEL}</th>` : ""}<th class="amt">${tag("S")}<br>Ads for</th><th class="amt">${tag("O")}<br>Ads against</th>${hasCoord ? `<th class="amt">Coordinated with campaign</th>` : ""}</tr>`;
   return `<h3>Candidates supported or opposed</h3>
-    <p class="msg">${plural(rows.filter(r => r.help).length, "candidate", "candidates")} supported, ${rows.filter(r => r.against).length.toLocaleString()} opposed.
-      ${line.map(([l, v]) => `${l}: <b>${money(v)}</b>`).join(" · ")}${other >= 1 ? ` · Other or unknown party: <b>${money(other)}</b>` : ""}</p>
+    <p class="msg">${rows.some(r => r.help || r.against) ? `${plural(rows.filter(r => r.help).length, "candidate", "candidates")} supported, ${rows.filter(r => r.against).length.toLocaleString()} opposed.` : "None supported or opposed with the group's own money."}
+      ${[...line.map(([l, v]) => `${l}: <b>${money(v)}</b>`), other >= 1 ? `Other or unknown party: <b>${money(other)}</b>` : "", hasPass ? `Passed along from donors to ${plural(passN, "candidate", "candidates")}: <b>${money(passSum)}</b>` : ""].filter(Boolean).join(" · ")}</p>
     <div class="scroll"${rows.length > 15 ? ` style="max-height:560px;overflow-y:auto"` : ""}><table>${head}${rows.map(tr).join("")}</table></div>
     ${rows.length > 15 ? `<p class="msg no-print" style="margin-top:4px">Scroll the table to see all ${rows.length.toLocaleString()} candidates.</p>` : ""}
     <p class="note">Counts every gift to a candidate's campaign${hasCoord ? ", party spending coordinated with the campaign" : ""} and every ad or outreach the group reported as for or against a candidate
-      (ads from ${notice ? "24- and 48-hour reports" : "regular reports"}, to match the rest of this page). Gifts to other PACs and parties aren't counted here.
+      (ads from ${notice ? "24- and 48-hour reports" : "regular reports"}, to match the rest of this page). Gifts to other PACs and parties aren't counted here.${hasPass ? ` "${PASS_LABEL}" is money donors earmarked for the candidate and the group forwarded: it isn't the group's own gift, so it isn't counted as support.` : ""}
       Money a group spends on its own staff, fundraising and overhead isn't tied to a candidate, so it isn't included.
       Shown as filed: now and then a report lists the wrong candidate ID, so an odd entry (such as a Democratic group "supporting" a Republican) may be a filing error.
       From the FEC's bulk data files; click a name to see all spending about that candidate.</p>`;
@@ -3267,7 +3374,7 @@ const printStamp = (srcs = ["fec"], st = "") => `<p class="print-only note">${PR
 const limitRows = (rowsHtml, limit) => rowsHtml.map((r, i) => i < limit ? r : r.replace(/^<tr/, '<tr class="more"')).join("");
 const showAllBtn = (n, limit, what) => n > limit ? `<button class="secondary showall" data-showall>Show all ${n.toLocaleString()} ${what}</button>` : "";
 // The sections a one-page summary keeps (by heading), and how many rows of each list
-const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most|Who paid for it the most|Top spenders in |Top paid contractors|Money given to other nonprofits|Money received from other nonprofits|Coordinated with candidates' campaigns)/;
+const SUMMARY_KEEP = /^(Latest return|Vendors and people paid|Money sent to other groups|Passed along from donors|Paid for ads & outreach|Money given to PACs and campaigns|Recent years|Vendors the campaign paid|Vendors the group paid|Money given to candidates|What the money was for|Who paid them|Groups that spent money|The campaign's own spending|Top 5 vendors|Candidates supported or opposed|Top vendors$|Who paid vendors the most|Who paid for it the most|Top spenders in |Top paid contractors|Money given to other nonprofits|Money received from other nonprofits|Coordinated with candidates' campaigns)/;
 // "Print summary": page 1 is a fact sheet with the same layout for every page (title, totals, the top rows of up to four main
 // lists, the largest payments), shrunk if needed to fit one page. A candidate's fact sheet also lists who's on the team, and may take two. The detailed printout (printed instead, not after) has the top 50 of every main list after it.
 const SHEET_ROWS = [[20], [20, 20], [20, 10, 8], [20, 8, 5, 5]];   // the first list always shows its top 20   // rows per list on the fact sheet, by how many lists there are
@@ -3324,17 +3431,19 @@ function summarySections(root) {
   // so the printout can add up everything it leaves out in one line
   for (const s of out) {
     const csv = /^(Vendors and people paid|The campaign's own spending)/.test(s.heading) ? root.querySelector("table[data-vendors]")
-      : /^Money sent to other groups/.test(s.heading) ? root.querySelector("table[data-gifts]") : null;
+      : /^Money sent to other groups/.test(s.heading) ? root.querySelector("table[data-gifts]")
+      : s.heading.startsWith(PASS_LABEL) ? root.querySelector("table[data-passed]") : null;
     if (!csv) continue;
     const rows = [...csv.rows].filter(tr => !tr.querySelector("th"));
     const restRow = rows.find(tr => !tr.cells[0].textContent.trim());
     const restN = restRow ? +(restRow.cells[1].textContent.match(/^([\d,]+) more/)?.[1] || "0").replace(/,/g, "") : 0;
-    s.grand = rows.reduce((a, tr) => a + moneyNum(tr.cells[tr.cells.length - 1].textContent), 0);
+    const totalCol = [...csv.rows[0].cells].findIndex(c => c.textContent.trim() === "Total");
+    s.grand = rows.reduce((a, tr) => a + moneyNum(tr.cells[totalCol < 0 ? tr.cells.length - 1 : totalCol].textContent), 0);
     s.count = rows.length - (restRow ? 1 : 0) + restN;
     s.countKnown = !restRow || restN > 0;
-    s.noun = /^Money sent/.test(s.heading) ? "groups" : "vendors and people";
+    s.noun = /^Money sent/.test(s.heading) || s.heading.startsWith(PASS_LABEL) ? "groups" : "vendors and people";
     // Rows are rounded to whole dollars, so use the page's own total when it's within rounding of the rows' sum
-    const tile = [...root.querySelectorAll(".totals > .total")].find(x => (s.noun === "groups" ? /^Sent to other groups/ : /^(Paid to vendors and people|Spent by the campaign)/).test(x.textContent.trim()));
+    const tile = [...root.querySelectorAll(".totals > .total")].find(x => (s.heading.startsWith(PASS_LABEL) ? /^Passed along from donors/ : s.noun === "groups" ? /^Sent to other groups/ : /^(Paid to vendors and people|Spent by the campaign)/).test(x.textContent.trim()));
     const tv = tile ? moneyNum(tile.querySelector(".num")?.textContent) : 0;
     if (tv && Math.abs(tv - s.grand) < Math.max(100, rows.length)) s.grand = tv;
   }
@@ -5419,7 +5528,7 @@ const JUMP_SHORT = [
   [/^Groups that spent money/, "Outside groups"], [/^Vendors paid for outside ads/, "Outside-ad vendors"], [/^Issue ads/, "Issue ads"],
   [/^Messages to members|^Organizations messaging/, "Member messages"], [/^The campaign's own spending/, "Campaign spending"],
   [/^Gifts to the campaign/, "Gifts"], [/^Who gave to the campaign/, "Who gave"], [/^Vendors (the|and people)/, "Vendors"], [/^What the money was for/, "Purposes"],
-  [/^Candidates supported or opposed/, "Candidates"], [/^Money (sent to other groups|given to candidates and other groups)/, "Money to groups"],
+  [/^Candidates supported or opposed/, "Candidates"], [/^Money (sent to other groups|given to candidates and other groups)/, "Money to groups"], [/^Passed along from donors/, "Passed along"],
   [/^Money (given )?to PACs/, "To PACs & campaigns"], [/^Money given to other nonprofits/, "Grants given"], [/^Money received from other nonprofits/, "Grants received"],
   [/^Grants from private foundations/, "Foundation grants"], [/^Individual payments|largest payments$/, "Payments"], [/^Paid through cards/, "Cards & payroll"],
   [/^Paid for ads & outreach/, "Ads & outreach"], [/^Loan repayments/, "Loans & refunds"], [/^Coordinated with/, "Coordinated"],
@@ -5704,7 +5813,8 @@ const TAB_WHAT = [
   [/^Candidates supported or opposed/i, "Candidates the group spent money to support or oppose."],
   [/^Vendors the .* paid$|^(Top [\d,]+|All) vendors and people/i, "Each vendor or person paid, with all their payments added up."],
   [/^What the money was for/i, "Spending added up by the purpose words written on the reports."],
-  [/^Money (given|sent) to/i, "Money passed on to candidates and other committees, not paid to vendors."],
+  [/^Money (given|sent) to/i, "The group's own gifts and transfers to candidates and other committees."],
+  [/^Passed along from donors/i, "Gifts donors earmarked for a candidate or committee, which the group forwarded. Not the group's own money."],
   [/^Individual payments/i, "The payments themselves, one per row."],
   [/^[\d,]+ largest payments/i, "The largest payments of every kind, one per row. Not every payment."],
   [/^Paid through cards/i, "Vendors paid through a credit card, payroll company or other go-between."],
@@ -5721,7 +5831,7 @@ const COL_WHAT = [
   [/^What it was for$/i, "The purpose words written on the reports: the three with the most money."],
   [/^Purpose( as filed)?$/i, "The words the committee wrote on its report to say what the payment was for."],
   [/^Kind$/i, "What kind of payer or giver it is, such as a candidate campaign, outside group, party committee, 527 group, nonprofit or state committee.", "", /^Who (paid|gave)|^Top spenders/i],
-  [/^Kind$/i, "What kind of payment it is: to a vendor or person, to another group, or other (a transfer, refund or loan).", "", /payments$/i],
+  [/^Kind$/i, "What kind of payment it is: to a vendor or person, to another group, passed along from a donor, or other (a transfer, refund or loan).", "", /payments$/i],
   [/^Example purpose$/i, "One of the purposes the committee wrote on its reports for this vendor."],
   [/^Paid through$/i, "The card, payroll company or other go-between the payment went through."],
   [/^Vendor rank$/i, "The vendor's place in the list, by money received."],
@@ -5912,7 +6022,7 @@ async function resultsXlsx() {
   const sheets = [], used = new Set();
   // Tab colors from the "Modern Copenhagen" palette, grouped by theme: summary deep navy; anything about candidates (ads, candidates,
   // coordinated) terracotta; vendors and payments steel blue; money sent to other groups pale blue; FEC summary, refunds and other cream
-  const tabColor = n => /\bads?\b|outreach|coordinated|candidate|race/i.test(n) ? "C47756" : /sent to other|groups|gifts|given/i.test(n) ? "A9C5D6"
+  const tabColor = n => /\bads?\b|outreach|coordinated|candidate|race/i.test(n) ? "C47756" : /sent to other|passed along|groups|gifts|given/i.test(n) ? "A9C5D6"
     : /loan|refund/i.test(n) ? "F1EDE4" : /vendor|payment|paid|cards|expense|purpose|money was for/i.test(n) ? "527C9B" : "";
   const name = t => {   // Excel sheet names: 31 characters, no : \ / ? * [ ], each different
     const full = String(t).replace(/[:\\/?*[\]]/g, " ").replace(/\s+/g, " ").trim();
@@ -6002,7 +6112,7 @@ async function resultsXlsx() {
   }
   const tables = page.tables.map(tidy);
   // A group's (PAC's) file: the tabs people open most come first, in this order; every other tab follows in the page's order
-  const TAB_FIRST = [/^(top [\d,]+|all) vendors and people/i, /^staff on the payroll/i, /^candidates supported or opposed/i, /^money sent to other groups/i, /^paid through cards/i, /^loan repayments, refunds/i];
+  const TAB_FIRST = [/^(top [\d,]+|all) vendors and people/i, /^staff on the payroll/i, /^candidates supported or opposed/i, /^money sent to other groups/i, /^passed along from donors/i, /^paid through cards/i, /^loan repayments, refunds/i];
   const tabRank = t => { const i = TAB_FIRST.findIndex(re => re.test(t.heading)); return i < 0 ? TAB_FIRST.length : i; };
   const here = new URLSearchParams(location.search);
   if (here.get("view") === "group" && here.get("id")) tables.sort((a, b) => tabRank(a) - tabRank(b));
@@ -6238,13 +6348,17 @@ async function fullRecipients(fx, progress) {
   const vendors = mergeNamed(...vendorLists, fx.rawVendor), gifts = mergeNamed(...giftLists, fx.rawGift);
   const vt = $("results").querySelector("table[data-vendors]"), gt = $("results").querySelector("table[data-gifts]");
   const swap = (old, html) => { if (!old) return; const tmp = document.createElement("div"); tmp.innerHTML = html; old.previousElementSibling?.matches("h3.csv-only") && old.previousElementSibling.remove(); old.replaceWith(...tmp.children); };
+  const sp = fx.passed?.length ? splitPassed(gifts, restGift, fx.passed, restVendor) : null;
+  if (sp) { restVendor -= sp.fromVendor; restCount = Math.max(0, restCount - sp.nFromVendor); if (restVendor < 1) restVendor = 0; }
   swap(vt, allVendorsCsv(vendors, v => v.key, restVendor, restCount, restVendor <= 0));
-  swap(gt, allGiftsCsv(gifts, restGift, fx.ids, fx.cycle));
+  const ownGifts = sp ? sp.own : gifts, ownRest = sp ? sp.rest : restGift;
+  swap(gt, allGiftsCsv(ownGifts, ownRest, fx.ids, fx.cycle));
+  if (sp) swap($("results").querySelector("table[data-passed]"), allPassedCsv(sp.pass, fx.ids, fx.cycle));
   // The tiles were split using only the 100 biggest names; the full lists sort the rest more exactly, so move the tiles to match
   // (the total stays the same), so the spreadsheet's summary agrees with its tabs
   if (gt) {
     const sumOf = l => l.reduce((a, e) => a + (e.total || 0), 0);
-    retile({ "Paid to vendors and people": sumOf(vendors) + restVendor, "Sent to other groups": sumOf(gifts) + restGift });
+    retile({ "Paid to vendors and people": sumOf(vendors) + restVendor, "Sent to other groups": sumOf(ownGifts) + ownRest, ...(sp ? { [PASS_LABEL]: sp.passTotal } : {}) });
   }
   fx.done = true;
 }
