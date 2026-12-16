@@ -3107,6 +3107,13 @@ async function showVendor(q) {
     let fecErr = null;
     const soft = (promise, empty = none) => promise.catch(e => { fecErr = fecErr || e; return empty; });
     const keys = spellings.map(vendorMatchKey).filter(Boolean);
+    // A name matches when it contains a spelling (spaces and "LLC" etc. ignored), or, for a two- or three-word
+    // spelling such as a person's name, when it has all of its words in any order ("Kenny, Abigail" for "Abigail Kenny")
+    const wordSpellings = spellings.filter(sp => { const n = vendorKey(sp).split(" ").filter(w => w.length >= 2).length; return n >= 2 && n <= 3; });
+    const nameMatch = n => keys.some(k => mk(n).includes(k)) || wordSpellings.some(sp => nameInEitherOrder(sp, n));
+    // A close match starts with what was typed or has all its words; other matches ("Canal Media Partners" for
+    // "AL Media") are listed under Spellings found but not counted until ticked
+    const isClose = n => keys.some(k => mk(n).startsWith(k)) || wordSpellings.some(sp => nameInEitherOrder(sp, n));
     // The FEC lookups are the slowest part (several seconds), so they run in the background: the 527, 990 and
     // state results are drawn as soon as their files are loaded, and the FEC results are added when they arrive.
     const fecWanted = who.camp || who.outside || who.party, otherWanted = who.irs || who.npo || who.state;
@@ -3127,7 +3134,7 @@ async function showVendor(q) {
       who.irs ? getIrs(cycle) : null,
       who.npo ? get990(cycle) : null,
       who.npo ? get990Staff(cycle) : null,
-      who.state ? getStateVendors(cycle, keys) : null,
+      who.state ? getStateVendors(cycle, keys, nameMatch) : null,
     ]);
     if (!otherWanted) await fecP;   // nothing to show before the FEC answers
     if (fecErr && !otherWanted) throw fecErr;
@@ -3151,14 +3158,14 @@ async function showVendor(q) {
         ...ecRows.map(r => ({ r, kind: "outside", how: "Issue ad (electioneering)", amt: r.amount, gid: r.committee_id, gname: r.committee_name, name: r.payee_name, date: r.disbursement_date, desc: r.purpose_description, cand: r.candidate_name })),
       ].filter(p => p.name).map(p => ({ ...p, src: "fec" }));
       // 527 groups' IRS payments to a name matching any of the spellings
-      const irsMatch = irsInfo ? irsInfo.rows.filter(p => keys.some(k => mk(p.name).includes(k))) : [];
+      const irsMatch = irsInfo ? irsInfo.rows.filter(p => nameMatch(p.name)) : [];
       const irsLeftOut = irsMatch.filter(irsSkip);
       const irsLean2 = { dem: "DEM", rep: "REP" };
       const { keep: irsPay, dup: irsDup } = irsOverlap(irsMatch.filter(p => !irsSkip(p)).map(p => ({
         r: {}, kind: "irs", src: "irs", how: "527 group spending", amt: p.amt, gid: "irs:" + p.ein, gname: p.org, party: irsLean2[p.side], city: p.city, pst: p.st, ein: p.ein, fid: p.fid,
         name: p.name, date: p.date, why: p.purpose, desc: [p.purpose, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · ") })), fecPay);
       // Nonprofits' top contractors (Form 990): yearly totals
-      const npoMatch = npoInfo ? npoInfo.rows.filter(p => keys.some(k => mk(p.name).includes(k))) : [];
+      const npoMatch = npoInfo ? npoInfo.rows.filter(p => nameMatch(p.name)) : [];
       const { keep: npoPay, cut: npoCut } = npoOverlap(npoMatch.map(p => ({
         r: {}, kind: "npo", src: "npo", how: "Top contractor, yearly total", amt: p.amt, ein: p.ein, gid: "npo:" + p.ein, gname: p.org, party: irsLean2[p.side], city: p.city, pst: p.st,
         name: p.name, date: p.end, why: p.what, desc: [p.what, [p.city, p.st].filter(Boolean).join(", ")].filter(Boolean).join(" · "), sub: p.sub })), fecPay);
@@ -3170,7 +3177,7 @@ async function showVendor(q) {
         desc: [p.title, p.hours && Number(p.hours) ? `${Number(p.hours)} hours/week` : "",
                p.rel ? `also ${money(p.rel)} from related groups` : "", p.oth ? `${money(p.oth)} other compensation (benefits, retirement, etc.)` : ""].filter(Boolean).join(" · ") }));
       // State committees' payments (see STATES)
-      const stMatch = stInfo ? stInfo.rows.filter(p => keys.some(k => mk(p.name).includes(k)) && !stSkip(p)) : [];
+      const stMatch = stInfo ? stInfo.rows.filter(p => nameMatch(p.name) && !stSkip(p)) : [];
       const { keep: stPay, dup: stDup } = irsOverlap(stMatch.map(p => ({
         r: {}, kind: "state", src: "state", how: "State campaign spending", amt: p.amt, gid: `st:${p.st}:${p.id}`, gname: p.org, party: irsLean2[p.side], city: p.city, pst: p.pst,
         sub: `${STATE_NAME[p.st]} ${STATE_KIND[p.kind]}`, name: p.name, date: p.date,
@@ -3194,7 +3201,9 @@ async function showVendor(q) {
     const srcWord = { fec: "in FEC reports", irs: "in IRS 527 reports", npo: "in nonprofits' 990s", state: "in state reports" };
 
     // Draws the results. It runs again whenever a spelling is ticked or unticked, without searching again.
-    const excluded = new Set();
+    // Spellings not counted: look-alikes (see isClose) to start with, plus or minus whatever the person ticks
+    const excluded = new Set(), userOn = new Set(), userOff = new Set();
+    let autoOff = 0, autoOffSum = 0;
     let spellingsOpen = false, hint = "";
     const render = () => {
       const { ie, other, sf, fake, pay, sideOff, irsLeftOut, irsDup, npoCut, staffMatch, stPay, stDup } = cur;
@@ -3217,6 +3226,14 @@ async function showVendor(q) {
       if (!pay.length) {
         $("results").innerHTML = html + (fecPending() ? `<p>Nothing found yet outside the FEC. Waiting for the FEC results…</p></div>` : `${frHtml || `<p>No payments found. Try a shorter name (for example, one distinctive word), a different cycle, or tick more boxes.</p>`}</div>`);
         return;
+      }
+      // Look-alikes start unticked, but only when there's at least one close match (otherwise nothing would be counted)
+      const names = [...new Set(pay.map(p => p.name))], anyClose = names.some(isClose);
+      excluded.clear(); autoOff = 0; autoOffSum = 0;
+      for (const n of names) {
+        const auto = anyClose && !isClose(n);
+        if (userOff.has(n) || (auto && !userOn.has(n))) excluded.add(n);
+        if (auto && !userOn.has(n) && !userOff.has(n)) { autoOff++; autoOffSum += pay.filter(p => p.name === n).reduce((a, p) => a + (p.amt || 0), 0); }
       }
       // Only payments to the spellings that are ticked in the "Spellings found" list are counted
       const active = pay.filter(p => !excluded.has(p.name));
@@ -3255,7 +3272,7 @@ async function showVendor(q) {
       const offSum = pay.filter(p => excluded.has(p.name)).reduce((a, p) => a + (p.amt || 0), 0);
       html += `<h3>Spellings found</h3><p class="note">Untick any spelling that's a different company or person. Everything on this page, including the totals above, counts only the ticked spellings.</p>
         ${spelled.length > 1 ? `<p class="no-print" style="margin:6px 0"><button type="button" class="secondary showall" data-spellall="1">Tick all</button> <button type="button" class="secondary showall" data-spellall="0">Untick all</button></p>` : ""}
-        ${excluded.size ? `<p class="note"><b>${excluded.size} spelling${excluded.size === 1 ? "" : "s"} not counted</b> (${money(offSum)}).</p>` : ""}
+        ${excluded.size ? `<p class="note"><b>${excluded.size} spelling${excluded.size === 1 ? "" : "s"} not counted</b> (${money(offSum)}).${autoOff ? ` ${autoOff === excluded.size ? "They" : `${autoOff} of them (${money(autoOffSum)})`} only contain “${esc(q)}” inside a longer name, such as a different company, so they start unticked. Tick any that are the same vendor.` : ""}</p>` : ""}
         <div class="limited${spellingsOpen ? " expanded" : ""}"><div class="scroll"><table><tr><th>Count it?</th><th>Name as filed</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
         ${limitRows(spelled.map(n => `<tr${excluded.has(n.key) ? ' style="opacity:.5"' : ""}><td><input type="checkbox" data-spelling="${esc(n.key)}"${excluded.has(n.key) ? "" : " checked"} aria-label="Count payments to ${esc(n.key)}">${excluded.has(n.key) ? `<span class="print-only">Not counted</span>` : ""}</td>
           <td>${esc(n.key)}${showSrc ? " " + [...new Set(pay.filter(p => p.name === n.key).map(p => p.src))].map(srcBadge).join(" ") : ""}</td><td class="amt">${n.count}</td><td class="amt">${money(n.total)}${relNote(pay.filter(p => p.name === n.key))}</td></tr>`), 20)}
@@ -3315,8 +3332,8 @@ async function showVendor(q) {
     };
     let frHtml = "";
     vendorView = {
-      toggle(name, on) { on ? excluded.delete(name) : excluded.add(name); },
-      all(on) { excluded.clear(); if (!on) for (const p of cur.pay) excluded.add(p.name); },
+      toggle(name, on) { if (on) { userOff.delete(name); userOn.add(name); } else { userOn.delete(name); userOff.add(name); } },
+      all(on) { userOn.clear(); userOff.clear(); for (const p of cur.pay) (on ? userOn : userOff).add(p.name); },
       redraw() { spellingsOpen = !!document.querySelector("[data-spelling]")?.closest(".limited")?.classList.contains("expanded"); const y = window.scrollY; render(); window.scrollTo(0, y); },
     };
     render();
@@ -3794,13 +3811,13 @@ async function getBytes(url, start, end) {
   wholeFile[url] ||= r.arrayBuffer().then(b => new Uint8Array(b));
   return (await wholeFile[url]).subarray(start, end);
 }
-async function getStateVendors(cycle, keys) {
+async function getStateVendors(cycle, keys, match = n => keys.some(k => mk(n).includes(k))) {
   if (stateCache[cycle] || !STATE_CYCLES.includes(Number(cycle))) return getStates(cycle);
   const [idx, cm] = await Promise.all([getVnames(cycle), getStateCmtes(cycle)]);
   if (!idx || !cm) return getStates(cycle);   // index files not on the site: load every state file, as before
   const orgOf = cm.byKey ||= new Map(cm.map(c => [c.st + "|" + c.id, c]));
   const want = [];
-  idx.b.forEach((names, i) => { if (names.some(n => keys.some(k => mk(n).includes(k)))) want.push(i); });
+  idx.b.forEach((names, i) => { if (names.some(match)) want.push(i); });
   // Blocks not downloaded yet, as runs of neighbours in the same file (gaps of up to 3 blocks are fetched too: fewer requests)
   const runs = [];
   for (const i of want.filter(i => !vblockCache[cycle + "_" + i])) {
@@ -3883,10 +3900,25 @@ function get990Staff(cycle) {
 }
 // People's names are written in different orders ("JANE DOE", "DOE, JANE"), so a name matches
 // when it contains every word of a spelling, in any order.
+// (Checked against about 300,000 state names per search, so a quick "are the letters there at all" test comes first.)
+const spellingWords = new Map();
 const nameHasWords = (spelling, name) => {
-  const want = vendorKey(spelling).split(" ").filter(w => w.length >= 2);
+  let want = spellingWords.get(spelling);
+  if (!want) { want = vendorKey(spelling).split(" ").filter(w => w.length >= 2); spellingWords.set(spelling, want); }
+  if (!want.length) return false;
+  const up = String(name || "").toUpperCase();
+  if (!want.every(w => up.includes(w))) return false;
   const have = new Set(vendorKey(name).split(" "));
-  return want.length > 0 && want.every(w => have.has(w));
+  return want.every(w => have.has(w));
+};
+// Stricter, for vendor searches: the words must be in a person's-name pattern, last name first ("KENNY, ABIGAIL",
+// "SMITH JOHN R JR") or first name first with at most a middle initial ("JOHN Q SMITH"). That way "New Media"
+// doesn't pick up "New York Media Partners".
+const nameInEitherOrder = (spelling, name) => {
+  if (!nameHasWords(spelling, name)) return false;
+  const want = spellingWords.get(spelling), have = vendorKey(name).split(" ");
+  return (have[0] === want[want.length - 1] && have.length <= want.length + 2)
+    || (have[0] === want[0] && have.length <= want.length + 1 && have.every(w => want.includes(w) || w.length === 1));   // an extra word only if it's an initial
 };
 const yearEnding = end => { const d = new Date(end + "T12:00:00"); return isNaN(d) ? end : `year ending ${d.toLocaleString("en-US", { month: "short", year: "numeric" })}`; };
 // A nonprofit that also reports to the FEC (for example its ad spending) may list the same vendor in both places.
