@@ -4103,14 +4103,14 @@ async function showVendor(q) {
       // Same cleanup as the leaderboard: no fake filers, transfers, loan repayments, own-account moves or ActBlue/WinRed
       const fake = [...ie.rows, ...other.rows].filter(r => !isRegistered(r)).length;
       const ieRows = applyMemos(ie.rows.filter(r => isRegistered(r) && who[kindOf(r)]), "expenditure_amount", "payee_name");
-      const bRows = applyMemos(other.rows.filter(r => isRegistered(r) && conduitOk(r) && !isTransfer(r) && !isSelfPayment(r)),
+      const bRows = applyMemos(other.rows.filter(r => isRegistered(r) && conduitOk(r) && (!isTransfer(r) || isLoanCost(r)) && !isSelfPayment(r)),
                                "disbursement_amount", "recipient_name");
       const fRows = applyMemos(sf.rows, "expenditure_amount", "payee_name");
 
       // One list of every payment, tagged with who paid, how, and where it was reported (FEC or IRS)
       const fecPay = [
         ...ieRows.map(r => ({ r, kind: kindOf(r), how: "Independent expenditure (ads & outreach)", amt: r.expenditure_amount, gid: r.committee_id, gname: r.committee?.name, party: r.committee?.party, name: r.payee_name, date: r.expenditure_date || r.dissemination_date, desc: r.expenditure_description, cand: r.candidate_name, so: r.support_oppose_indicator })),
-        ...bRows.map(r => ({ r, kind: kindOf(r), how: "Regular spending", amt: r.disbursement_amount, gid: r.committee_id, gname: r.committee?.name, party: r.committee?.party, name: r.recipient_name, date: r.disbursement_date, desc: r.disbursement_description })),
+        ...bRows.map(r => ({ r, kind: kindOf(r), loan: isLoanCost(r), how: isLoanCost(r) ? "Loan or interest" : "Regular spending", amt: r.disbursement_amount, gid: r.committee_id, gname: r.committee?.name, party: r.committee?.party, name: r.recipient_name, date: r.disbursement_date, desc: r.disbursement_description })),
         ...fRows.map(r => ({ r, kind: "party", how: "Party coordinated spending", amt: r.expenditure_amount, gid: r.committee_id, gname: r.committee?.name || r.committee_name, party: r.committee?.party, name: r.payee_name, date: r.expenditure_date, desc: r.expenditure_purpose_full, cand: r.candidate_name })),
         ...ecRows.map(r => ({ r, kind: "outside", how: "Issue ad (electioneering)", amt: r.amount, gid: r.committee_id, gname: r.committee_name, name: r.payee_name, date: r.disbursement_date, desc: r.purpose_description, cand: r.candidate_name })),
       ].filter(p => p.name).map(p => ({ ...p, src: "fec" }));
@@ -4207,6 +4207,8 @@ async function showVendor(q) {
       // Pay that went through a payroll company or credit card (memo lines): counted here, but under that company in Top vendors
       const memoPay = active.filter(p => p.src === "fec" && p.r?.memo_code === "X");
       const memoSum = memoPay.reduce((a, p) => a + (p.amt || 0), 0);
+      // Interest and loan repayments (see isLoanCost): in the total, and in a tile of their own
+      const loanPay = active.filter(p => p.loan), loanSum = loanPay.reduce((a, p) => a + (p.amt || 0), 0);
       // Nonprofit staff pay that came from related groups: shown, not added
       const relPay = active.filter(p => p.staff && p.rel > 0);
       const relSum = relPay.reduce((a, p) => a + p.rel, 0);
@@ -4218,6 +4220,8 @@ async function showVendor(q) {
           ${kinds.map(k => `<div class="total ${k === "irs" || k === "npo" || k === "state" ? k : "n"}"><div><i class="sw k-${k}"></i>${KIND[k].col}${showSrc ? ` ${srcBadge(KIND[k].src)}` : ""}</div><div class="num">${money(byKind(k))}</div>${total > 0 ? `<div class="share">${(() => { const x = 100 * byKind(k) / total; return x > 0 && x < 1 ? "under 1" : Math.round(x); })()}% of the total</div>` : ""}${k === "npo" && relSum > 0 ? `<div class="what">Listed as staff on ${plural(relPay.length, "Form 990", "Form 990s")}: ${money(relSum)} paid by related groups. Not added: some of it may be in the payments above, and some may come from groups that don't report to the FEC, so this person's full pay may be higher than the total.</div>` : ""}</div>`).join("")}
           </div>
         </div>
+        ${loanSum >= 1 ? `<div class="totals"><div class="total n"><div>Fees and services</div><div class="num">${money(total - loanSum)}</div>${total > 0 ? `<div class="share">${Math.round(100 * (total - loanSum) / total)}% of the total</div>` : ""}</div>
+          <div class="total n"><div>Loans and interest</div><div class="num">${money(loanSum)}</div>${total > 0 ? `<div class="share">${Math.round(100 * loanSum / total)}% of the total</div>` : ""}<div class="what">Interest and loan repayments (${plural(loanPay.length, "payment", "payments")}). Counted in the total above. On the payers' own pages this is under "Loan repayments, refunds and other", not vendor pay.</div></div></div>` : ""}
         ${showSrc ? `<p class="note">Reported in: ${srcs.map(x => `${srcBadge(x)} <b>${money(bySrc(x))}</b>`).join(" · ")}</p>` : ""}
         ${want ? `<p class="note">Showing payments from <b>${sideWord}-side</b> payers only, judged the same way as Top vendors. Left out: <b>${money(sideOff.other)}</b> from ${want === "dem" ? "Republican" : "Democratic"}-side payers${sideOff.unknown ? ` and <b>${money(sideOff.unknown)}</b> from payers whose side can't be told (such as ballot measure committees and most nonprofits)` : ""}. Pick <b>Both parties</b> to see everything.</p>` : ""}`;
       if (!fecPending()) {
@@ -4470,7 +4474,7 @@ async function fillFromTotals(other, totals, spenderTypes) {
     const a = r.disbursement_amount || 0;
     if (r.memo_code === "X") { e.memo += a; e.memoN++; } else { e.amt += a; e.n++; }
     e.all += Math.abs(a);
-    if (isTransfer(r) || isSelfPayment(r)) e.xfer += Math.abs(a);
+    if ((isTransfer(r) && !isLoanCost(r)) || isSelfPayment(r)) e.xfer += Math.abs(a);
     if (r.recipient_committee_id) e.isCmte = true;
     m.set(k, e);
   };
@@ -5395,9 +5399,21 @@ const isSharedPayroll = r => !r.recipient_committee_id && /PAYROLL ESCROW/i.test
 // Goods and services donated to a group (America PAC's "IN-KIND CONTRIBUTION" lines on its operating-costs line, paid "to" the donor):
 // real spending, but the vendors aren't named, so they get their own line on the group's page, not the vendor list (user, 2026-12-17)
 const isDonated = r => !r.recipient_committee_id && /\bIN[- ]?KIND\b/i.test(purposeText(r)) && /(^|-)(17|21B|29)$/i.test(String(r.line_number || ""));
+// Interest a group paid on a loan, line of credit or credit card (not taxes on interest it earned, and not a card bill that
+// only mentions interest among other things). Counted like the loan itself: not vendor pay on group pages or Top vendors,
+// but shown on the lender's own vendor page (see isLoanCost). The user's call, 2026-12-17.
+const INTEREST_SKIP = /TAX|INCOME|EARN|RECEIV|CATERING|WEBSITE|SUPPLIES|FOOD|PHONE|PMT|VOID|CONTRIBUTION|SERVICES|PUBLIC|SPECIAL|GROUP|CONSULT/i;
+const isInterest = r => { const d = String(r.disbursement_description || ""); return /\bINTEREST\b/i.test(d) && !INTEREST_SKIP.test(d); };
 const isTransfer = r => !isPrepayUse(r) && !isSharedPayroll(r) && (!!r.recipient_committee_id
   || /^(F3-20|F3[XP]-28)[ABC]$/i.test(String(r.line_number || ""))   // refund lines: money handed back to donors, whatever the purpose says
-  || /CONTRIBUTION|DONATION|TRANSFER|LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|REALIZED LOSS|LOSS ON INVESTMENT|INVESTMENT LOSS|LIQUIDAT/i.test(purposeText(r)));
+  || /CONTRIBUTION|DONATION|TRANSFER|LOAN|REFUND|LINE OF CREDIT|CREDIT LINE|REALIZED LOSS|LOSS ON INVESTMENT|INVESTMENT LOSS|LIQUIDAT/i.test(purposeText(r))
+  || isInterest(r));
+// Interest and loan repayments paid to a lender (a bank, or a person who lent the money). A vendor page counts them in what the
+// lender received, in a "Loans and interest" tile of their own; group pages keep them out of vendor pay (user, 2026-12-17).
+// Not loans a group made to someone (line 27), and not refunds, gifts or transfers.
+const isLoanCost = r => !r.recipient_committee_id && !/(^|-)27$/.test(String(r.line_number || ""))
+  && (isInterest(r) || /\bLOANS?\b|LINE OF CREDIT|CREDIT LINE/i.test(purposeText(r)))
+  && !/REFUND|CONTRIBUT|DONAT|TRANSFER|PROCEEDS|REALIZED LOSS|LOSS ON INVESTMENT|INVESTMENT LOSS|LIQUIDAT/i.test(purposeText(r));
 // A payment to another committee stays under "Sent to other groups" even when it bought something (Swing Left paid the
 // Washington State Democratic Central Committee $25,000 for "voter file access"; presidential campaigns pay state parties
 // far more for the same). The user's call, 2026-12-16: the money went to a party, and the Purpose column says what it was for.
