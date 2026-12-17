@@ -4455,6 +4455,8 @@ async function loadGz(url) {
                       : new TextDecoder().decode(bytes);
   return JSON.parse(text);
 }
+// A payment dated before a cycle's first year (a late or amended report of earlier spending) isn't counted in that cycle
+const beforeCycle = (date, cycle) => !!date && String(date).slice(0, 10) < `${Number(cycle) - 1}-01-01`;
 function getIrs(cycle) {
   if (!irsCache[cycle]) {
     irsCache[cycle] = loadGz(`irs-data/irs527_${cycle}.json.gz`).then(d => {
@@ -4463,6 +4465,7 @@ function getIrs(cycle) {
       const rows = d.rows.map(([ein, name, city, st, amt, date, purpose, fid]) => ({ ein, org: d.orgs[ein], name, city, st, amt, purpose, fid,
         date: /^\d{8}$/.test(date) ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}` : date }));
       const side = irsSides(d.orgs, rows);
+      for (let i = rows.length - 1; i >= 0; i--) if (beforeCycle(rows[i].date, cycle)) rows.splice(i, 1);   // reported this cycle, spent earlier
       for (const r of rows) r.side = side.get(r.ein) || null;
       return { built: d.built_from, rows };
     });
@@ -4620,6 +4623,7 @@ function getStates(cycle, sts = STATES) {
         for (const [from, to, amt] of d.gifts || []) gifts.push({ st: sts[i], from, to, amt });
         for (const [from, to, so, amt, date, vendor, purpose] of d.ies || []) ies.push({ st: sts[i], from, to, so, amt, date, vendor: fixEnc(vendor), purpose });
         for (const [id, name, city, pst, amt, date, purpose] of d.rows) {
+          if (beforeCycle(date, cycle)) continue;
           const o = d.orgs[id] || [];
           rows.push({ st: sts[i], id, org: o[0] || id, kind: o[1] || "outside", side: o[2] || null, name: fixEnc(name), city, pst, amt, date, purpose });
         }
@@ -4687,7 +4691,7 @@ async function getStateVendors(cycle, keys, match = n => keys.some(k => mk(n).in
       for (const i of run.ids) {
         const [, s, n] = idx.blocks[i];
         vblockCache[cycle + "_" + i] = JSON.parse(await unpack(bytes.subarray(s - run.start, s - run.start + n)))
-          .map(([st, id, name, city, pst, amt, date, purpose]) => {
+          .filter(r => !beforeCycle(r[6], cycle)).map(([st, id, name, city, pst, amt, date, purpose]) => {
             const o = orgOf.get(st + "|" + id) || {};
             return { st, id, org: o.org || id, kind: o.kind || "outside", side: o.side || null, name: fixEnc(name), city, pst, amt, date, purpose };
           });
@@ -4745,10 +4749,17 @@ const STATE_CYCLES = [2024, 2026];
 // These are yearly totals per contractor, not individual dated payments.
 const npoCache = {};
 const NPO_TYPES = ["501(c)(4)", "501(c)(5)", "501(c)(6)"];
+// A cycle's nonprofit money is the tax years that START in its two years (2025–2026: tax years starting January 2025
+// to December 2026), so a year that ran mostly during an earlier election isn't counted in a later one. Each file holds
+// the years that ENDED in its cycle, so a cycle takes its own file's later years and the next file's earlier ones.
+const startsIn = (end, cycle) => end >= `${cycle - 1}-12-31` && end <= `${cycle + 1}-12-30`;
 function get990(cycle) {
   if (!npoCache[cycle]) {
-    npoCache[cycle] = loadGz(`irs-data/irs990_${cycle}.json.gz`).then(d => {
-      if (!d) return { missing: true, rows: [], orgs: {} };
+    cycle = Number(cycle);
+    npoCache[cycle] = Promise.all([loadGz(`irs-data/irs990_${cycle}.json.gz`), loadGz(`irs-data/irs990_${cycle + 2}.json.gz`).catch(() => null)]).then(([own, next]) => {
+      if (!own && !next) return { missing: true, rows: [], orgs: {} };
+      const d = { built_from: (own || next).built_from, orgs: { ...(next?.orgs || {}), ...(own?.orgs || {}) },
+        rows: [...(own?.rows || []), ...(next?.rows || [])].filter(r => startsIn(r[1], cycle)) };
       // Only advocacy groups (501(c)(4)), unions (c)(5) and trade groups (c)(6). Hospitals, insurers, co-ops and
       // credit unions sometimes tick the political-activity box too, but their contractors aren't political vendors.
       const rows = d.rows.map(([ein, end, name, city, st, what, amt]) => {
@@ -4825,7 +4836,7 @@ function npoOverlap(npoPays, fecPays) {
   return { keep, cut };
 }
 const npoNote = (info, extra = "") => `<p class="note">${srcBadge("npo")} <b>Nonprofits (Form 990):</b> each year, a nonprofit lists only its <b>five highest-paid contractors</b> that got more than $100,000, so these figures are a floor, not everything the group paid.
-  They are <b>yearly totals</b> per contractor, not single payments, and are grouped into the election cycle in which the group's fiscal year ended.
+  They are <b>yearly totals</b> per contractor, not single payments, and each tax year is counted in the election cycle in which it began, so a year that ran mostly during an earlier election isn't counted in a later one.
   Only nonprofits that told the IRS they did political campaign activity are included, and only advocacy groups (501(c)(4)), unions (501(c)(5)) and trade groups (501(c)(6)).
   Returns arrive 1–2 years late, so the newest cycle is incomplete. Amended returns replace the originals. ${extra}
   ${info?.missing ? `<b>No 990 data is downloaded for this cycle.</b>` : info?.built ? `Source: ${esc(info.built)}.` : ""}</p>`;
@@ -5039,11 +5050,12 @@ async function showTop(opts = {}) {
 // (all payments, every box ticked) as irs-data/top_board_<cycle>.json.gz, with the size of each data file it used.
 // It's used only while every one of those files on the site is still the same size; otherwise the page adds everything up itself.
 const boards = {};
+const BOARD_RULES = 2;   // 2: payments dated before a cycle and nonprofit tax years that began before it are left out
 function getBoard(cycle) {
   if (!(cycle in boards)) boards[cycle] = (async () => {
     if (Number(cycle) < 2010) return null;
     const b = await loadGz(`irs-data/top_board_${cycle}.json.gz`).catch(() => null);
-    if (!b?.files) return null;
+    if (!b?.files || b.rules !== BOARD_RULES) return null;   // built before the current counting rules: add up live instead
     const same = await Promise.all(Object.entries(b.files).map(([name, size]) =>
       fetch(`irs-data/${name}`, { method: "HEAD", cache: "no-cache" }).then(r => r.ok && Number(r.headers.get("content-length")) === size).catch(() => false)));
     return same.every(Boolean) ? b : null;
@@ -5117,7 +5129,7 @@ function fromTopFile(t, min, split = false) {
   };
   const cand = id => t.cn[id] || ["", ""];
   // Refunds and corrections are negative lines; keep the big ones (-$25,000 or more) so totals net them out
-  const b = t.b.filter(r => Math.abs(r[2]) >= min).map(r => ({
+  const b = t.b.filter(r => Math.abs(r[2]) >= min && !beforeCycle(r[3], t.cycle)).map(r => ({
     committee_id: r[0], committee: cmte(r[0]), recipient_name: r[1], disbursement_amount: r[2], disbursement_date: r[3],
     line_number: r[4], disbursement_description: r[5], disbursement_purpose_category: r[6], memo_code: r[7] || null,
     transaction_id: r[8], back_reference_transaction_id: r[9] || null, file_number: r[10],
@@ -5135,13 +5147,13 @@ function fromTopFile(t, min, split = false) {
   const typed = types => b.filter(r => types.includes(r.committee?.committee_type));
   // Memo lines in these files don't say which payment they break down, so count the payment itself and skip its memo lines
   const ie = useNotices(t.cycle)
-    ? t.ien.filter(r => r[2] >= min).map(r => ({ committee_id: r[0], committee: cmte(r[0]), payee_name: r[1], expenditure_amount: r[2],
+    ? t.ien.filter(r => r[2] >= min && !beforeCycle(r[4] || r[3], t.cycle)).map(r => ({ committee_id: r[0], committee: cmte(r[0]), payee_name: r[1], expenditure_amount: r[2],
         expenditure_date: r[3], dissemination_date: r[4], candidate_id: r[5], support_oppose_indicator: r[6], election_type: r[7],
         transaction_id: r[8], file_number: r[9], candidate_name: r[10], candidate_party: r[11] || null, expenditure_description: r[12] || "" }))
-    : t.ier.filter(r => r[2] >= min && r[7] !== "X").map(r => ({ committee_id: r[0], committee: cmte(r[0]), payee_name: r[1], expenditure_amount: r[2],
+    : t.ier.filter(r => r[2] >= min && r[7] !== "X" && !beforeCycle(r[3], t.cycle)).map(r => ({ committee_id: r[0], committee: cmte(r[0]), payee_name: r[1], expenditure_amount: r[2],
         expenditure_date: r[3], candidate_id: r[4], support_oppose_indicator: r[5], election_type: r[6],
         transaction_id: r[8], file_number: r[9], candidate_name: cand(r[4])[0], candidate_party: cand(r[4])[1] || null, expenditure_description: r[10] || "" }));
-  const f = t.f.filter(r => r[2] >= min && r[4] !== "X").map(r => ({ committee_id: r[0], committee: cmte(r[0]), committee_name: cmte(r[0])?.name,
+  const f = t.f.filter(r => r[2] >= min && r[4] !== "X" && !beforeCycle(r[3], t.cycle)).map(r => ({ committee_id: r[0], committee: cmte(r[0]), committee_name: cmte(r[0])?.name,
     payee_name: r[1], expenditure_amount: r[2], expenditure_date: r[3], transaction_id: r[5], file_number: r[6], candidate_id: r[7] || null }));
   const ec = t.ec.map(r => ({ committee_id: r[0], committee_name: r[1], payee_name: r[2], amount: r[3], disbursement_amount: r[4], disbursement_date: r[5] }));
   const cc = t.cc.map(r => ({ committee_id: r[0], committee_name: r[1], candidate_id: r[2], candidate_name: r[3], candidate_party: r[4] || null,
