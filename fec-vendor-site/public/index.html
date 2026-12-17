@@ -3019,10 +3019,17 @@ async function showGroup(id, name) {
       <div class="scroll"><table data-donated><tr><th>Given by</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${donatedRows.map(v => `<tr><td>${esc(v.key)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
       </table></div>`;
-    const restShown = restRows.slice(0, 25).reduce((a, v) => a + Math.round(v.total), 0), restLeft = Math.round(tile.rest) - restShown;   // whole dollars, as shown
-    if (restRows.length || restLeft >= 1) html += `<h3>Loan repayments, refunds and other</h3><p class="note">Not spending on vendors or other groups: paying back loans, refunding donors and moving money between the group's own accounts.</p>
+    const restShown = restRows.slice(0, 25).reduce((a, v) => a + Math.round(v.total), 0);   // whole dollars, as shown
+    // ActBlue and WinRed: refunds to donors are thousands of small payments to people, too many to load one by one. Their own
+    // report gives the total, so it gets a line of its own, less any refunds already listed by name (the user's call, 2026-12-17)
+    const isRefundRow = v => /REFUND/i.test(v.sample?.disbursement_description || "") || /^(F3-20|F3[XP]-28)[ABC]$/i.test(String(v.sample?.line_number || ""));
+    const refundNamed = restRows.slice(0, 25).filter(isRefundRow).reduce((a, v) => a + Math.round(v.total), 0);
+    const refundLeft = off && conduit ? Math.max(0, Math.min(Math.round(tile.rest) - restShown, Math.round(off.contribution_refunds || 0) - refundNamed)) : 0;
+    const restLeft = Math.round(tile.rest) - restShown - refundLeft;
+    if (restRows.length || restLeft >= 1 || refundLeft >= 1) html += `<h3>Loan repayments, refunds and other</h3><p class="note">Not spending on vendors or other groups: paying back loans, refunding donors and moving money between the group's own accounts.</p>
       <div class="scroll"><table data-rest><tr><th>Paid to</th><th>Purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
       ${restRows.slice(0, 25).map(v => `<tr><td>${esc(v.key)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
+      ${refundLeft >= 1 ? `<tr><td>Refunds to donors (too many to list by name)</td><td>From the group's own FEC reports</td><td class="amt"></td><td class="amt">${money(refundLeft)}</td></tr>` : ""}
       ${restLeft >= 1 ? `<tr><td>Everything else of this kind (not listed by name)</td><td></td><td class="amt"></td><td class="amt">${money(restLeft)}</td></tr>` : ""}
       </table></div>`;
     $("results").innerHTML = html + `<span hidden data-fec-ids="${esc(id)}" data-fec-cycle="${cycle}"></span></div>`;
