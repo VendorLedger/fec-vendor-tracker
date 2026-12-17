@@ -2331,6 +2331,66 @@ function teamPaysFromTop(t, ids) {
   }
   return out;
 }
+// ActBlue and WinRed: the page loads only their largest payments, which are mostly gifts passed along, so most of their vendors
+// (Amalgamated Bank's 80 bank charges to ActBlue, say) were missing by name. They're filled in from the ready-made FEC file:
+// every payment of $25,000 or more, and smaller ones added up per vendor, sorted the same way as the loaded ones. A payment
+// already loaded isn't counted again. Returns the vendor list with them added, and how much was added. (Amy, 2026-12-17)
+function conduitBulkVendors(t, id, loaded, rows, kindOf) {
+  const name = t.cm[id]?.[0] || "", min = t.min || 25000;
+  const mk = (n, amt, pur, cat, line, more = {}) => ({ committee_id: id, committee: { name }, recipient_name: n, disbursement_amount: amt,
+    disbursement_description: pur, disbursement_purpose_category: cat, line_number: line, recipient_committee_id: null, memo_code: null, ...more });
+  const day = d => String(d || "").slice(0, 10), amtKey = a => Math.round(a || 0);
+  const tx = new Set(loaded.map(r => `${r.transaction_id}|${amtKey(r.disbursement_amount)}`));
+  const same = new Set(loaded.map(r => `${vendorKey(r.recipient_name)}|${amtKey(r.disbursement_amount)}|${day(r.disbursement_date)}`));
+  // Loaded payments under the file's cut-off: the file's small-payment totals already include them
+  const smallLoaded = new Map();
+  for (const r of loaded) {
+    if (r.memo_code === "X" || r.raw || Math.abs(r.disbursement_amount || 0) >= min) continue;
+    const k = vendorKey(r.recipient_name), e = smallLoaded.get(k) || { amt: 0, n: 0 };
+    e.amt += r.disbursement_amount || 0; e.n++; smallLoaded.set(k, e);
+  }
+  const add = [];
+  // notVendor: money on the running-costs line (21B) that isn't a vendor payment, such as ActBlue paying its own company or
+  // losing money on investments. The FEC counts it as running costs; this site moves it to "other" (Amy, 2026-12-17).
+  let notVendor = 0;
+  const bulkTx = new Set(), bulkSame = new Set();
+  for (const r of t.b) {
+    if (r[0] !== id || r[7] === "X" || beforeCycle(r[3], t.cycle)) continue;
+    const x = mk(r[1], r[2], r[5], r[6], r[4], { recipient_committee_id: r[11] || null, disbursement_date: r[3], transaction_id: r[8], file_number: r[10] });
+    bulkTx.add(`${r[8]}|${amtKey(r[2])}`); bulkSame.add(`${vendorKey(r[1])}|${amtKey(r[2])}|${day(r[3])}`);
+    const isVendor = kindOf(x) === "vendor";
+    if (!isVendor && conduitOk(x)) notVendor += r[2];
+    if (tx.has(`${r[8]}|${amtKey(r[2])}`) || same.has(`${vendorKey(r[1])}|${amtKey(r[2])}|${day(r[3])}`)) continue;
+    if (isVendor) add.push(x);
+  }
+  // processed payments the page loaded that are newer than the file
+  for (const r of loaded) {
+    if (r.raw || r.memo_code === "X" || !conduitOk(r) || kindOf(r) === "vendor") continue;
+    if (bulkTx.has(`${r.transaction_id}|${amtKey(r.disbursement_amount)}`) || bulkSame.has(`${vendorKey(r.recipient_name)}|${amtKey(r.disbursement_amount)}|${day(r.disbursement_date)}`)) continue;
+    notVendor += r.disbursement_amount || 0;
+  }
+  for (const r of t.s || []) {
+    if (r[0] !== id) continue;
+    let amt = r[2], n = r[3];
+    const parts = [];
+    for (const [pur, a, k] of r[6] || []) { amt -= a; n -= k; parts.push([pur, a, k]); }
+    parts.unshift([r[4], amt, n]);
+    let vAmt = 0, vN = 0, pur = null;
+    for (const [p, a, k] of parts) if (kindOf(mk(r[1], a, p, r[5], "21B")) === "vendor") { vAmt += a; vN += k; if (pur === null) pur = p; } else notVendor += a;
+    const k = vendorKey(r[1]), seen = smallLoaded.get(k);
+    if (seen) { vAmt -= seen.amt; vN -= seen.n; smallLoaded.delete(k); }
+    if (vAmt >= 1) add.push(mk(r[1], Math.round(vAmt * 100) / 100, pur || "", r[5], "21B", { _n: Math.max(1, vN), _filler: true }));
+  }
+  const byK = new Map(rows.map(v => [vendorKey(v.key), v]));
+  let added = 0;
+  for (const x of add) {
+    const k = vendorKey(x.recipient_name);
+    let v = byK.get(k);
+    if (!v) { v = { key: x.recipient_name, total: 0, count: 0, sample: x }; byK.set(k, v); rows.push(v); }
+    v.total += x.disbursement_amount; v.count += x._n || 1; added += x.disbursement_amount;
+  }
+  return { rows: rows.sort((a, b) => b.total - a.total), added, notVendor };
+}
 // The loaded payments that aren't in the ready-made file (see teamFill)
 function teamNewer(t, ids, loaded) {
   const want = new Set(ids);
@@ -2840,6 +2900,12 @@ async function showGroup(id, name) {
     // read like a campaign or committee, even with none of their payments among the largest loaded (see completeSplit)
     const giftNames = passOwnOf ? new Set(passLines.map(r => vendorKey(r.recipient_name))) : null;
     if (giftNames) { full = completeSplit(agg, other.rows, kindOf, cmteInfo?.name || name, giftNames); lists(); }
+    // ActBlue and WinRed: vendors not among the payments loaded, from the ready-made FEC file (see conduitBulkVendors)
+    let bulkNamed = 0, ownOps = 0;
+    if (CONDUITS[id]) {
+      const t = await getTopFile(cycle).catch(() => null);
+      if (t) ({ rows: vendorRows, added: bulkNamed, notVendor: ownOps } = conduitBulkVendors(t, id, other.rows, vendorRows, kindOf));
+    }
     // ActBlue and WinRed do nothing but pass donors' gifts along, in hundreds of millions of lines: far too many to load. All their
     // gift lines are passed-along money, and the tiles use the totals on their own FEC reports (off) instead of the loaded lines.
     const conduit = CONDUITS[id] || "";
@@ -2878,6 +2944,8 @@ async function showGroup(id, name) {
     const tile = off && conduit ? { pay: offPay, gift: 0, pass: offPass, rest: Math.max(0, off.disbursements - offPay - offPass - ieSum) }
       : off ? officialTiles(off, ieSum, vendorNamed, giftTotal, ownOther, passListed)
       : { pay: vendorTotal, gift: giftTotal, pass: passTotal, rest: otherTotal };
+    // ActBlue and WinRed: running costs that aren't vendor payments (own company, investment losses) go under "other" (see conduitBulkVendors)
+    if (off && conduit && ownOps > 0) { const m = Math.min(ownOps, tile.pay); tile.pay -= m; tile.rest += m; }
     // with report totals, the vendors not listed by name are what's left of the operating costs (how many they are isn't known)
     if (off && !conduit) { restVendor = Math.max(0, tile.pay - vendorNamed); restCount = 0; }
     const tilesPartial = off ? false : partialOther;
@@ -2935,7 +3003,7 @@ async function showGroup(id, name) {
         : loadedNote(other.rows.length, other.total)) + findPaidBox(id, cycle) + `<div class="scroll"><table data-nocsv><tr><th>Paid to</th><th>Example purpose</th><th class="amt">Payments</th><th class="amt">Total</th></tr>
          ${vendorRows.slice(0, 50).map(v => `<tr><td>${vendorLink(v.key)}${memoNote(v.sample)}${eachPayBtn(id, cycle, v)}</td><td><small class="msg">${esc(v.sample.disbursement_description || "")}</small></td><td class="amt">${v.count.toLocaleString()}</td><td class="amt">${money(v.total)}</td></tr>`).join("")}
          </table></div>
-         ${allVendorsCsv(vendorRows, v => v.key, off && conduit ? Math.max(0, tile.pay - vendorTotal) : restVendor >= 1 ? restVendor : 0, restCount, full ? restVendor < 1 : !partialOther)}${paysCsv(otherItems, [id], cycle, kindLabel, [other.next], [...other.rows, ...extra.rows])}${paysDetails(byAmount(vendorItems))}`
+         ${allVendorsCsv(vendorRows, v => v.key, off && conduit ? Math.max(0, tile.pay - vendorTotal - bulkNamed) : restVendor >= 1 ? restVendor : 0, restCount, full ? restVendor < 1 : !partialOther)}${paysCsv(otherItems, [id], cycle, kindLabel, [other.next], [...other.rows, ...extra.rows])}${paysDetails(byAmount(vendorItems))}`
       : `<p class="msg">None reported this cycle.</p>`;
     html += `<div id="gstaff"></div>`;
     if (giftRows.length) html += `<h3>Money sent to other groups</h3><p class="note">Gifts and transfers to other PACs, super PACs, parties and campaigns. Money paid to a party or PAC for something, like voter file access, is here too: the Purpose column says what it was for. "Affiliated" groups are part of the same organization. Click a name to see what that group spent.</p>
